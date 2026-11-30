@@ -64,6 +64,7 @@ func iLike(ctx *sql.Context, left, right any, negate bool) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// TODO: the pattern is compiled again for every row; cache it for the lifetime of the query
 	matcher, err := likeRegexp(pattern)
 	if err != nil {
 		return nil, err

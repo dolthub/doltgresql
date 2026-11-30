@@ -4152,6 +4152,23 @@ func TestILike(t *testing.T) {
 			{Query: `SELECT 'abc' ILIKE 'ab\';`, ExpectedErr: "LIKE pattern must not end with escape character", ExpectedErrCode: "22025"},
 			{Query: `SELECT 123 ILIKE 'abc';`, ExpectedErr: "operator does not exist"},
 		},
+	}, {
+		Name: "ILIKE and NOT ILIKE in schema elements",
+		Assertions: []ScriptTestAssertion{
+			{Query: `CREATE TABLE gen (s text, ok boolean GENERATED ALWAYS AS (s ILIKE 'a%') STORED, not_ok boolean GENERATED ALWAYS AS (s NOT ILIKE 'a%') STORED);`},
+			{Query: `INSERT INTO gen (s) VALUES ('Alice'), ('bob');`},
+			{Query: `SELECT s, ok, not_ok FROM gen ORDER BY s;`, Expected: []sql.Row{{"Alice", "t", "f"}, {"bob", "f", "t"}}},
+			{Query: `CREATE DOMAIN starts_a AS text CHECK (VALUE ILIKE 'a%');`},
+			{Query: `SELECT 'Alice'::starts_a;`, Expected: []sql.Row{{"Alice"}}},
+			{Query: `SELECT 'bob'::starts_a;`, ExpectedErr: "starts_a"},
+			{Query: `CREATE TABLE def (id int PRIMARY KEY, ok boolean DEFAULT ('Abc' ILIKE 'a%'));`},
+			{Query: `INSERT INTO def (id) VALUES (1);`},
+			{Query: `SELECT ok FROM def;`, Expected: []sql.Row{{"t"}}},
+			{Query: `CREATE TABLE idx_input (id int PRIMARY KEY, s text);`},
+			{Query: `CREATE INDEX idx_a ON idx_input (s) WHERE s ILIKE 'a%';`},
+			{Query: `INSERT INTO idx_input VALUES (1, 'Alice'), (2, 'bob');`},
+			{Query: `SELECT id FROM idx_input WHERE s ILIKE 'a%' ORDER BY id;`, Expected: []sql.Row{{int32(1)}}},
+		},
 	}})
 }
 
