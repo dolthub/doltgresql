@@ -102,15 +102,15 @@ func (iter *pgIndexesRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 	return sql.Row{
 		index.schemaName,                        // schemaname
 		iter.indexes.tableNames[index.tableOid], // tablename
-		formatIndexName(index.index),            // indexname
+		FormatIndexName(index.index),            // indexname
 		"",                                      // tablespace
 		getIndexDef(ctx, index.index, index.schemaName, iter.indexes.tableSchemas[index.tableOid]), // indexdef
 	}, nil
 }
 
-// formatIndexName returns the definition of the index.
+// FormatIndexName returns the definition of the index.
 func getIndexDef(ctx *sql.Context, index sql.Index, schema string, tableSchema sql.Schema) string {
-	name := formatIndexName(index)
+	name := FormatIndexName(index)
 	using := strings.ToLower(index.IndexType())
 	unique := ""
 	if index.IsUnique() {

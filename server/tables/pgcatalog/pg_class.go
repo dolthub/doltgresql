@@ -109,7 +109,7 @@ func cachePgClasses(ctx *sql.Context, pgCatalogCache *pgCatalogCache) error {
 			class := &pgClass{
 				oid:             index.OID.AsId(),
 				oidNative:       id.Cache().ToOID(index.OID.AsId()),
-				name:            formatIndexName(index.Item),
+				name:            FormatIndexName(index.Item),
 				hasIndexes:      false,
 				kind:            "i",
 				schemaOid:       schemaOid.AsId(),
@@ -205,8 +205,8 @@ func cachePgClasses(ctx *sql.Context, pgCatalogCache *pgCatalogCache) error {
 	return nil
 }
 
-// formatIndexName returns the name of an index for display
-func formatIndexName(idx sql.Index) string {
+// FormatIndexName returns the name of an index for display
+func FormatIndexName(idx sql.Index) string {
 	if idx.ID() == "PRIMARY" {
 		return fmt.Sprintf("%s_pkey", idx.Table())
 	}

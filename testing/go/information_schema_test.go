@@ -1022,3 +1022,161 @@ func TestInfoSchemaTriggers(t *testing.T) {
 		},
 	})
 }
+
+func TestInfoSchemaConstraints(t *testing.T) {
+	RunScripts(t, []ScriptTest{
+		{
+			Name: "information_schema constraint views use Postgres columns",
+			SetUpScript: []string{
+				"CREATE TABLE t (id serial PRIMARY KEY, name text);",
+				"CREATE TABLE parent (a INT, b INT, c INT UNIQUE, PRIMARY KEY (a, b));",
+				"CREATE TABLE child (id INT PRIMARY KEY, pb INT, pa INT, pc INT, CONSTRAINT child_ab_fk FOREIGN KEY (pa, pb) REFERENCES parent (a, b) ON DELETE CASCADE, CONSTRAINT child_c_fk FOREIGN KEY (pc) REFERENCES parent (c) MATCH FULL ON UPDATE SET NULL, CONSTRAINT child_pc_chk CHECK (pc > 0));",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					// Query used by Cycle ORM to find a table's primary key
+					Query: `SELECT key_column_usage.column_name
+FROM information_schema.table_constraints
+JOIN information_schema.key_column_usage
+  ON key_column_usage.table_name = table_constraints.table_name
+ AND key_column_usage.table_schema = table_constraints.table_schema
+ AND key_column_usage.constraint_name = table_constraints.constraint_name
+WHERE table_constraints.constraint_type = 'PRIMARY KEY'
+  AND key_column_usage.table_schema = 'public'
+  AND key_column_usage.table_name = 't';`,
+					ExpectedColNames: []string{"column_name"},
+					Expected:         []sql.Row{{"id"}},
+				},
+				{
+					Query: "SELECT * FROM information_schema.table_constraints WHERE table_schema = 'public' AND constraint_name NOT LIKE '%_not_null' ORDER BY table_name, constraint_name;",
+					ExpectedColNames: []string{"constraint_catalog", "constraint_schema", "constraint_name", "table_catalog", "table_schema", "table_name",
+						"constraint_type", "is_deferrable", "initially_deferred", "enforced", "nulls_distinct"},
+					Expected: []sql.Row{
+						{"postgres", "public", "child_ab_fk", "postgres", "public", "child", "FOREIGN KEY", "NO", "NO", "YES", nil},
+						{"postgres", "public", "child_c_fk", "postgres", "public", "child", "FOREIGN KEY", "NO", "NO", "YES", nil},
+						{"postgres", "public", "child_pc_chk", "postgres", "public", "child", "CHECK", "NO", "NO", "YES", nil},
+						{"postgres", "public", "child_pkey", "postgres", "public", "child", "PRIMARY KEY", "NO", "NO", "YES", nil},
+						{"postgres", "public", "parent_c_key", "postgres", "public", "parent", "UNIQUE", "NO", "NO", "YES", "YES"},
+						{"postgres", "public", "parent_pkey", "postgres", "public", "parent", "PRIMARY KEY", "NO", "NO", "YES", nil},
+						{"postgres", "public", "t_pkey", "postgres", "public", "t", "PRIMARY KEY", "NO", "NO", "YES", nil},
+					},
+				},
+				{
+					// As in Postgres 15, NOT NULL columns are check constraints named <namespace oid>_<table oid>_<attnum>_not_null
+					Query: `SELECT tc.table_name, a.attname, tc.constraint_type, tc.enforced, tc.nulls_distinct, cc.check_clause
+FROM information_schema.table_constraints tc
+JOIN information_schema.check_constraints cc ON cc.constraint_schema = tc.constraint_schema AND cc.constraint_name = tc.constraint_name
+JOIN pg_catalog.pg_namespace n ON n.nspname = tc.table_schema
+JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = tc.table_name
+JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+WHERE tc.table_schema = 'public' AND tc.constraint_name = n.oid::text || '_' || c.oid::text || '_' || a.attnum::text || '_not_null'
+ORDER BY 1, 2;`,
+					Expected: []sql.Row{
+						{"child", "id", "CHECK", "YES", nil, "id IS NOT NULL"},
+						{"parent", "a", "CHECK", "YES", nil, "a IS NOT NULL"},
+						{"parent", "b", "CHECK", "YES", nil, "b IS NOT NULL"},
+						{"t", "id", "CHECK", "YES", nil, "id IS NOT NULL"},
+					},
+				},
+				{
+					// NOT NULL columns are not shown in constraint_column_usage or key_column_usage
+					Query:    "SELECT count(*) FROM information_schema.constraint_column_usage WHERE constraint_name LIKE '%_not_null';",
+					Expected: []sql.Row{{0}},
+				},
+				{
+					Query: "SELECT * FROM information_schema.key_column_usage WHERE table_schema = 'public' ORDER BY table_name, constraint_name, ordinal_position;",
+					ExpectedColNames: []string{"constraint_catalog", "constraint_schema", "constraint_name", "table_catalog", "table_schema", "table_name",
+						"column_name", "ordinal_position", "position_in_unique_constraint"},
+					Expected: []sql.Row{
+						{"postgres", "public", "child_ab_fk", "postgres", "public", "child", "pa", 1, 1},
+						{"postgres", "public", "child_ab_fk", "postgres", "public", "child", "pb", 2, 2},
+						{"postgres", "public", "child_c_fk", "postgres", "public", "child", "pc", 1, 1},
+						{"postgres", "public", "child_pkey", "postgres", "public", "child", "id", 1, nil},
+						{"postgres", "public", "parent_c_key", "postgres", "public", "parent", "c", 1, nil},
+						{"postgres", "public", "parent_pkey", "postgres", "public", "parent", "a", 1, nil},
+						{"postgres", "public", "parent_pkey", "postgres", "public", "parent", "b", 2, nil},
+						{"postgres", "public", "t_pkey", "postgres", "public", "t", "id", 1, nil},
+					},
+				},
+				{
+					Query: "SELECT * FROM information_schema.referential_constraints WHERE constraint_schema = 'public' ORDER BY constraint_name;",
+					ExpectedColNames: []string{"constraint_catalog", "constraint_schema", "constraint_name", "unique_constraint_catalog",
+						"unique_constraint_schema", "unique_constraint_name", "match_option", "update_rule", "delete_rule"},
+					Expected: []sql.Row{
+						{"postgres", "public", "child_ab_fk", "postgres", "public", "parent_pkey", "NONE", "NO ACTION", "CASCADE"},
+						{"postgres", "public", "child_c_fk", "postgres", "public", "parent_c_key", "FULL", "SET NULL", "NO ACTION"},
+					},
+				},
+			},
+		},
+	})
+}
+
+func TestInfoSchemaConstraintColumnUsage(t *testing.T) {
+	RunScripts(t, []ScriptTest{
+		{
+			// https://github.com/dolthub/doltgresql/issues/3752
+			Name: "information_schema foreign key metadata across schemas",
+			SetUpScript: []string{
+				"CREATE TABLE p (a INT, b INT, PRIMARY KEY (a, b));",
+				"CREATE TABLE c (id INT PRIMARY KEY, a INT, b INT, CONSTRAINT fk_c FOREIGN KEY (a, b) REFERENCES p (a, b));",
+				"CREATE SCHEMA s;",
+				"CREATE TABLE s.p (a INT, b INT, PRIMARY KEY (a, b));",
+				"CREATE TABLE s.c (id INT PRIMARY KEY, a INT, b INT, CONSTRAINT fk_c FOREIGN KEY (a, b) REFERENCES s.p (a, b));",
+				"CREATE TABLE k (x INT, y TEXT, z INT, CONSTRAINT k_chk CHECK (x > 0 AND y <> 'z'));",
+				"CREATE TABLE a (id INT PRIMARY KEY);",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: "SELECT * FROM information_schema.constraint_column_usage WHERE table_schema IN ('public', 's') AND table_name <> 'a' ORDER BY table_schema, table_name, constraint_name, column_name;",
+					ExpectedColNames: []string{"table_catalog", "table_schema", "table_name", "column_name",
+						"constraint_catalog", "constraint_schema", "constraint_name"},
+					Expected: []sql.Row{
+						{"postgres", "public", "c", "id", "postgres", "public", "c_pkey"},
+						{"postgres", "public", "k", "x", "postgres", "public", "k_chk"},
+						{"postgres", "public", "k", "y", "postgres", "public", "k_chk"},
+						{"postgres", "public", "p", "a", "postgres", "public", "fk_c"},
+						{"postgres", "public", "p", "b", "postgres", "public", "fk_c"},
+						{"postgres", "public", "p", "a", "postgres", "public", "p_pkey"},
+						{"postgres", "public", "p", "b", "postgres", "public", "p_pkey"},
+						{"postgres", "s", "c", "id", "postgres", "s", "c_pkey"},
+						{"postgres", "s", "p", "a", "postgres", "s", "fk_c"},
+						{"postgres", "s", "p", "b", "postgres", "s", "fk_c"},
+						{"postgres", "s", "p", "a", "postgres", "s", "p_pkey"},
+						{"postgres", "s", "p", "b", "postgres", "s", "p_pkey"},
+					},
+				},
+				{
+					Query: "SELECT constraint_schema, constraint_name, unique_constraint_schema, unique_constraint_name FROM information_schema.referential_constraints ORDER BY constraint_schema;",
+					Expected: []sql.Row{
+						{"public", "fk_c", "public", "p_pkey"},
+						{"s", "fk_c", "s", "p_pkey"},
+					},
+				},
+				{
+					// Common foreign key listing
+					Query: `SELECT kcu.column_name, ccu.table_name AS foreign_table_name, ccu.column_name AS foreign_column_name
+FROM information_schema.table_constraints tc
+JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
+JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
+WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = 'public'
+ORDER BY 1, 3;`,
+					Expected: []sql.Row{{"a", "p", "a"}, {"a", "p", "b"}, {"b", "p", "a"}, {"b", "p", "b"}},
+				},
+				{
+					Query:    "SELECT table_schema, column_name FROM information_schema.key_column_usage WHERE constraint_name IN (SELECT constraint_name FROM information_schema.table_constraints WHERE constraint_type = 'FOREIGN KEY') ORDER BY 1, 2;",
+					Expected: []sql.Row{{"public", "a"}, {"public", "b"}, {"s", "a"}, {"s", "b"}},
+				},
+				{
+					// Used to panic while planning the hash join
+					Query:    "SELECT tc.constraint_name FROM information_schema.table_constraints tc JOIN information_schema.constraint_column_usage ccu ON tc.constraint_name = ccu.constraint_name WHERE tc.table_name = 'a';",
+					Expected: []sql.Row{{"a_pkey"}},
+				},
+				{
+					Query:    "SELECT tc.constraint_name FROM information_schema.table_constraints tc JOIN information_schema.constraint_column_usage ccu ON tc.constraint_name = ccu.constraint_name WHERE (tc.table_schema, tc.table_name) = ('public', 'a');",
+					Expected: []sql.Row{{"a_pkey"}},
+				},
+			},
+		},
+	})
+}
