@@ -428,6 +428,48 @@ func TestBinaryLogic(t *testing.T) {
 				},
 			},
 		},
+		{
+			// https://github.com/dolthub/doltgresql/issues/3981
+			Name: "IS DISTINCT FROM and IS NOT DISTINCT FROM in CASE with simplifiable filter",
+			SetUpScript: []string{
+				`CREATE TABLE d0 (a INT, b INT);`,
+				`CREATE TABLE d1 (k INT, v INT);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: `SELECT CASE WHEN (d0.b IS NOT DISTINCT FROM -1) THEN d1.k ELSE d0.a END
+FROM d0 INNER JOIN d1 ON d0.a = d1.k
+WHERE (d0.b IS NULL OR ((-2 BETWEEN -2 AND 10) IS TRUE));`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query: `SELECT CASE WHEN (d0.b IS DISTINCT FROM -1) THEN d1.k ELSE d0.a END
+FROM d0 INNER JOIN d1 ON d0.a = d1.k
+WHERE (d0.b IS NULL OR ((-2 BETWEEN -2 AND 10) IS TRUE));`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `INSERT INTO d0 VALUES (1, -1), (2, NULL), (3, 5);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `INSERT INTO d1 VALUES (1, 10), (2, 20), (3, 30);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query: `SELECT CASE WHEN (d0.b IS NOT DISTINCT FROM -1) THEN d1.k ELSE d0.a * 10 END
+FROM d0 INNER JOIN d1 ON d0.a = d1.k
+WHERE (d0.b IS NULL OR ((-2 BETWEEN -2 AND 10) IS TRUE)) ORDER BY d0.a;`,
+					Expected: []sql.Row{{1}, {20}, {30}},
+				},
+				{
+					Query: `SELECT CASE WHEN (d0.b IS DISTINCT FROM -1) THEN d1.k ELSE d0.a * 10 END
+FROM d0 INNER JOIN d1 ON d0.a = d1.k
+WHERE (d0.b IS NULL OR ((-2 BETWEEN -2 AND 10) IS TRUE)) ORDER BY d0.a;`,
+					Expected: []sql.Row{{10}, {2}, {3}},
+				},
+			},
+		},
 	})
 }
 

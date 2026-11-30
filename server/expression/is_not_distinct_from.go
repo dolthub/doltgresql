@@ -74,12 +74,11 @@ func (n *IsNotDistinctFrom) Eval(ctx *sql.Context, row sql.Row) (any, error) {
 		return !distinct, err
 	}
 
-	n.staticLeftLiteral.Val = left
-	n.staticRightLiteral.Val = right
-
 	if n.equalFunc == nil {
 		return nil, errors.Errorf("input types do not match: %s %s", n.leftExpr.Type(ctx).String(), n.rightExpr.Type(ctx).String())
 	}
+	n.staticLeftLiteral.Val = left
+	n.staticRightLiteral.Val = right
 	return n.equalFunc.Eval(ctx, row)
 }
 
@@ -127,12 +126,15 @@ func (n *IsNotDistinctFrom) WithChildren(ctx *sql.Context, children ...sql.Expre
 
 	// This allows evaluating the arguments separate from function.Eval() in order to resolve NULL values.
 	// This follows the same logic as InTuple expression.
+	// Analyzer rules may replace a child with a GMS expression (such as BETWEEN becoming AND), so those are cast.
+	left := castToDoltgresExpression(ctx, children[0])
+	right := castToDoltgresExpression(ctx, children[1])
 	allAreWell := true
-	leftType, ok := children[0].Type(ctx).(*pgtypes.DoltgresType)
+	leftType, ok := left.Type(ctx).(*pgtypes.DoltgresType)
 	if !ok {
 		allAreWell = false
 	}
-	rightType, ok := children[1].Type(ctx).(*pgtypes.DoltgresType)
+	rightType, ok := right.Type(ctx).(*pgtypes.DoltgresType)
 	if !ok {
 		allAreWell = false
 	}
@@ -142,8 +144,8 @@ func (n *IsNotDistinctFrom) WithChildren(ctx *sql.Context, children ...sql.Expre
 	if allAreWell {
 		cf := framework.GetBinaryFunction(framework.Operator_BinaryEqual).Compile(ctx, "internal_binary_operator_func_=", staticLeftLiteral, staticRightLiteral)
 		return &IsNotDistinctFrom{
-			leftExpr:           children[0],
-			rightExpr:          children[1],
+			leftExpr:           left,
+			rightExpr:          right,
 			staticLeftLiteral:  staticLeftLiteral,
 			staticRightLiteral: staticRightLiteral,
 			equalFunc:          cf,
@@ -151,8 +153,8 @@ func (n *IsNotDistinctFrom) WithChildren(ctx *sql.Context, children ...sql.Expre
 	}
 
 	return &IsNotDistinctFrom{
-		leftExpr:  children[0],
-		rightExpr: children[1],
+		leftExpr:  left,
+		rightExpr: right,
 	}, nil
 }
 
