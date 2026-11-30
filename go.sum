@@ -248,8 +248,8 @@ github.com/dolthub/aws-sdk-go-ini-parser v0.0.0-20250305001723-2821c37f6c12 h1:I
 github.com/dolthub/aws-sdk-go-ini-parser v0.0.0-20250305001723-2821c37f6c12/go.mod h1:rN7X8BHwkjPcfMQQ2QTAq/xM3leUSGLfb+1Js7Y6TVo=
 github.com/dolthub/dolt-mcp v0.3.4 h1:AyG5cw+fNWXDHXujtQnqUPZrpWtPg6FN6yYtjv1pP44=
 github.com/dolthub/dolt-mcp v0.3.4/go.mod h1:bCZ7KHvDYs+M0e+ySgmGiNvLhcwsN7bbf5YCyillLrk=
-github.com/dolthub/dolt/go v0.40.5-0.20261125214419-d5a833f8df56 h1:3Xxv1Netvq7geZPOyePH0mp6NMr3a0x3CxyzH3jAz84=
-github.com/dolthub/dolt/go v0.40.5-0.20261125214419-d5a833f8df56/go.mod h1:To87l8CYTrSnBwyCDvHZQpi4uhJF1ZE4u884AyJ34FA=
+github.com/dolthub/dolt/go v0.40.5-0.20261130200451-82b7cbf13535 h1:J/OvcxLWfsak3ya8Llif75Xkro7JnwABax8nvfDrZBY=
+github.com/dolthub/dolt/go v0.40.5-0.20261130200451-82b7cbf13535/go.mod h1:To87l8CYTrSnBwyCDvHZQpi4uhJF1ZE4u884AyJ34FA=
 github.com/dolthub/eventsapi_schema v0.0.0-20261119125135-6b30707d614f h1:RrpwiZGxoZBFJFn8JuHHPJtGsugf2yWL2MMlNoTp0AI=
 github.com/dolthub/eventsapi_schema v0.0.0-20261119125135-6b30707d614f/go.mod h1:SSLraQS/jGLYFgff3vuZ+JbVUct6vyEeMzjLBqWqoyM=
 github.com/dolthub/file-locks v0.1.2 h1:D0eaII+636hkk7uJu++qaUT/XqDtRTQArWBQ6vEHfJU=
