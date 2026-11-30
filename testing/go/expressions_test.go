@@ -430,7 +430,7 @@ func TestBinaryLogic(t *testing.T) {
 		},
 		{
 			// https://github.com/dolthub/doltgresql/issues/3981
-			Name: "IS DISTINCT FROM and IS NOT DISTINCT FROM in CASE with simplifiable filter",
+			Name: "IS DISTINCT FROM, IS NOT DISTINCT FROM, and ANY with an operand rewritten by simplifyFilters",
 			SetUpScript: []string{
 				`CREATE TABLE d0 (a INT, b INT);`,
 				`CREATE TABLE d1 (k INT, v INT);`,
@@ -446,6 +446,18 @@ WHERE (d0.b IS NULL OR ((-2 BETWEEN -2 AND 10) IS TRUE));`,
 					Query: `SELECT CASE WHEN (d0.b IS DISTINCT FROM -1) THEN d1.k ELSE d0.a END
 FROM d0 INNER JOIN d1 ON d0.a = d1.k
 WHERE (d0.b IS NULL OR ((-2 BETWEEN -2 AND 10) IS TRUE));`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT d0.a FROM d0 INNER JOIN d1 ON d0.a = d1.k WHERE (d0.b IS NULL OR ((-2 BETWEEN -2 AND 10) = ANY(ARRAY[true])));`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT d0.a FROM d0 INNER JOIN d1 ON d0.a = d1.k WHERE (d0.b IS NULL OR ((-2 BETWEEN -2 AND 10) = ANY(SELECT true)));`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT d0.a FROM d0 INNER JOIN d1 ON d0.a = d1.k WHERE (d0.b IS NULL OR ((-2 BETWEEN -2 AND 10) <> ALL(ARRAY[false])));`,
 					Expected: []sql.Row{},
 				},
 				{
@@ -467,6 +479,14 @@ WHERE (d0.b IS NULL OR ((-2 BETWEEN -2 AND 10) IS TRUE)) ORDER BY d0.a;`,
 FROM d0 INNER JOIN d1 ON d0.a = d1.k
 WHERE (d0.b IS NULL OR ((-2 BETWEEN -2 AND 10) IS TRUE)) ORDER BY d0.a;`,
 					Expected: []sql.Row{{10}, {2}, {3}},
+				},
+				{
+					Query:    `SELECT d0.a FROM d0 INNER JOIN d1 ON d0.a = d1.k WHERE ((-2 BETWEEN -2 AND 10) = ANY(ARRAY[true])) ORDER BY d0.a;`,
+					Expected: []sql.Row{{1}, {2}, {3}},
+				},
+				{
+					Query:    `SELECT d0.a FROM d0 INNER JOIN d1 ON d0.a = d1.k WHERE ((-2 BETWEEN -2 AND 10) <> ALL(ARRAY[true])) ORDER BY d0.a;`,
+					Expected: []sql.Row{},
 				},
 			},
 		},
