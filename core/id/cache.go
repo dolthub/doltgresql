@@ -16,6 +16,7 @@ package id
 
 import (
 	"hash/crc32"
+	"math"
 	"sync"
 )
 
@@ -27,11 +28,7 @@ var (
 	// crcTable is the table that is used for our CRC operations.
 	crcTable = crc32.MakeTable(crc32.Castagnoli)
 	// globalCache is the cache structure that is used for the server session.
-	globalCache = &cacheStruct{
-		mutex:      &sync.RWMutex{},
-		toOID:      map[Id]uint32{Null: 0},
-		toInternal: map[uint32]Id{0: Null},
-	}
+	globalCache = newCache()
 )
 
 // cacheStruct is the cache structure that holds mappings between the internal ID and external OID (used by Postgres).
@@ -41,6 +38,15 @@ type cacheStruct struct {
 	mutex      *sync.RWMutex
 	toOID      map[Id]uint32
 	toInternal map[uint32]Id
+}
+
+// newCache returns a new cacheStruct initialized with the Null mapping.
+func newCache() *cacheStruct {
+	return &cacheStruct{
+		mutex:      &sync.RWMutex{},
+		toOID:      map[Id]uint32{Null: 0},
+		toInternal: map[uint32]Id{0: Null},
+	}
 }
 
 // Cache returns the global cache that is used for the server session.
@@ -57,11 +63,18 @@ func (cache *cacheStruct) ToOID(id Id) uint32 {
 		return oid
 	}
 	cache.mutex.RUnlock()
+
 	if id.Section() == Section_OID {
 		return Oid(id).OID()
 	}
+
 	cache.mutex.Lock()
 	defer cache.mutex.Unlock()
+
+	if oid, ok := cache.toOID[id]; ok {
+		return oid
+	}
+
 	underlyingBytes := id.UnderlyingBytes()
 	oid := crc32.Checksum(underlyingBytes, crcTable)
 	// If the generated OID is valid, then we'll add it to the cache and return it
@@ -70,27 +83,30 @@ func (cache *cacheStruct) ToOID(id Id) uint32 {
 		cache.toInternal[oid] = id
 		return oid
 	}
+
 	// In this case, the OID is not valid, so we'll run a small loop to generate an OID based on the actual ID.
 	// This retains some level of determinism for OID to ID relationships.
 	modifiedBytes := make([]byte, len(underlyingBytes)+1)
 	copy(modifiedBytes[1:], underlyingBytes)
-	for i := byte(0); i < 255; i++ {
-		modifiedBytes[0] = i
-		oid = crc32.Checksum(underlyingBytes, crcTable)
+	for i := 0; i <= 255; i++ {
+		modifiedBytes[0] = byte(i)
+		oid = crc32.Checksum(modifiedBytes, crcTable)
 		if _, ok := cache.toInternal[oid]; !ok && oid > builtinOidLimit {
 			cache.toOID[id] = oid
 			cache.toInternal[oid] = id
 			return oid
 		}
 	}
+
 	// If we're here, then we'll just search for an empty OID as a last resort
-	for i := uint32(4294967295); i > builtinOidLimit; i-- {
-		if _, ok := cache.toInternal[oid]; !ok {
-			cache.toOID[id] = oid
-			cache.toInternal[oid] = id
-			return oid
+	for i := uint32(math.MaxUint32); i > builtinOidLimit; i-- {
+		if _, ok := cache.toInternal[i]; !ok {
+			cache.toOID[id] = i
+			cache.toInternal[i] = id
+			return i
 		}
 	}
+
 	// We must have over 4 billion items in the database, so we'll panic since there's nothing we can do
 	panic("all OIDs have been taken")
 }
@@ -120,6 +136,10 @@ func (cache *cacheStruct) setBuiltIn(id Id, oid uint32) {
 	if oid > builtinOidLimit {
 		panic("oid is not a built-in")
 	}
+
+	cache.mutex.Lock()
+	defer cache.mutex.Unlock()
+
 	cache.toOID[id] = oid
 	cache.toInternal[oid] = id
 }
@@ -131,11 +151,22 @@ func (cache *cacheStruct) setBuiltIn(id Id, oid uint32) {
 func (cache *cacheStruct) update(old Id, new Id) {
 	cache.mutex.Lock()
 	defer cache.mutex.Unlock()
+
+	if old == new {
+		return
+	}
+
 	// If the old ID doesn't exist in the cache, then we don't have anything to update
 	oid, ok := cache.toOID[old]
 	if !ok {
 		return
 	}
+
+	// If the new ID already has a cached OID, remove its stale reverse mapping
+	if existingOID, exists := cache.toOID[new]; exists {
+		delete(cache.toInternal, existingOID)
+	}
+
 	// We'll delete the old entry and add the new entry, keeping the OID the same for the server session
 	delete(cache.toOID, old)
 	delete(cache.toInternal, oid)
