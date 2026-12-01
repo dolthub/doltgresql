@@ -4197,6 +4197,20 @@ AND c.relkind = 'r' ORDER BY c.relname;`,
 				Expected: []sql.Row{{"meta_like_tbl"}},
 			},
 		},
+	}, {
+		// Postgres parses ~~ and its siblings as generic operators: left-associative,
+		// same precedence as ||, and binding tighter than comparison, IN and LIKE.
+		Name: "~~ operator family precedence",
+		Assertions: []ScriptTestAssertion{
+			{Query: `SELECT 'abc' ~~ 'a' || '%';`, Expected: []sql.Row{{"false%"}}},
+			{Query: `SELECT 'abc' !~~ 'a' || '%', 'ABC' ~~* 'a' || '%', 'ABC' !~~* 'a' || '%';`, Expected: []sql.Row{{"true%", "false%", "true%"}}},
+			{Query: `SELECT 'a' ~~ 'b' IN (true);`, Expected: []sql.Row{{"f"}}},
+			{Query: `CREATE TABLE like_prec (id int PRIMARY KEY, s text);`},
+			{Query: `INSERT INTO like_prec VALUES (1, 'abc'), (2, 'xyz');`},
+			{Query: `SELECT id FROM like_prec WHERE s ~~ 'a' || '%';`, ExpectedErr: "argument of WHERE must be type boolean"},
+			{Query: `SELECT id FROM like_prec WHERE s ~~ ('a' || '%');`, Expected: []sql.Row{{int32(1)}}},
+			{Query: `SELECT 'abc' ~ 'a' || 'b';`, Expected: []sql.Row{{"trueb"}}},
+		},
 	}})
 }
 
