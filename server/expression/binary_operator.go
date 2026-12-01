@@ -107,9 +107,13 @@ func (b *BinaryOperator) String() string {
 }
 
 // sqlOperator returns the operator as it is written in SQL. String() output is stored in schema
-// elements and parsed again, and the parser does not accept the ~~* and !~~* spellings.
+// elements and parsed again, so the LIKE family is written with its keyword spellings.
 func (b *BinaryOperator) sqlOperator() string {
 	switch b.operator {
+	case framework.Operator_BinaryLike:
+		return "LIKE"
+	case framework.Operator_BinaryNotLike:
+		return "NOT LIKE"
 	case framework.Operator_BinaryILike:
 		return "ILIKE"
 	case framework.Operator_BinaryNotILike:
