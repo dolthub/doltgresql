@@ -21,6 +21,7 @@ import (
 	vitess "github.com/dolthub/vitess/go/vt/sqlparser"
 
 	"github.com/dolthub/doltgresql/postgres/parser/sem/tree"
+	"github.com/dolthub/doltgresql/server/auth"
 	pgnodes "github.com/dolthub/doltgresql/server/node"
 )
 
@@ -76,6 +77,11 @@ func nodeCopyFrom(ctx *Context, node *tree.CopyFrom) (vitess.Statement, error) {
 				Columns: columns,
 				Rows: &vitess.AliasedValues{
 					Values: stubValues,
+				},
+				Auth: vitess.AuthInformation{
+					AuthType:    auth.AuthType_INSERT,
+					TargetType:  auth.AuthTargetType_TableIdentifiers,
+					TargetNames: []string{tableName.DbQualifier.String(), tableName.SchemaQualifier.String(), tableName.Name.String()},
 				},
 			},
 		),
