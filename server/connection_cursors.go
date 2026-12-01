@@ -45,6 +45,7 @@ func (h *ConnectionHandler) declareCursor(declare *node.DeclareCursor, query Con
 		return pgerror.Newf(pgcode.DuplicateCursor, `cursor "%s" already exists`, declare.Name)
 	}
 	builder := planbuilder.New(sqlCtx, h.doltgresHandler.e.Analyzer.Catalog, nil)
+	builder.SetSubqueryEvaluator(h.doltgresHandler.e.Analyzer.EvalSubquery)
 	if declare.Bindings != nil {
 		builder.SetBindings(declare.Bindings)
 	}

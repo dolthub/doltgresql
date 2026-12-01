@@ -106,6 +106,7 @@ func (h *ConnectionHandler) handleCopyTo(copyTo *node.CopyTo) (err error) {
 
 	// Build and analyze the plan for the SELECT statement underlying this COPY TO statement.
 	builder := planbuilder.New(sqlCtx, h.doltgresHandler.e.Analyzer.Catalog, nil)
+	builder.SetSubqueryEvaluator(h.doltgresHandler.e.Analyzer.EvalSubquery)
 	boundNode, flags, err := builder.BindOnly(copyTo.SelectStub, "", nil)
 	if err != nil {
 		return err
