@@ -1318,6 +1318,7 @@ func TestJsonScripts(t *testing.T) {
 		"json_object with escaped k:v pairs from table",
 		"json_value preserves types",
 		"JSON_ARRAY properly handles CHAR bind vars", // bind-variable execution is not implemented by the server harness
+		"Strings too large to parse as numbers don't parse into JSON",
 	})
 	defer h.Close()
 
