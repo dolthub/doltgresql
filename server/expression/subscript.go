@@ -109,7 +109,12 @@ func (s Subscript) IsNullable(ctx *sql.Context) bool {
 
 // Eval implements sql.Expression.
 func (s Subscript) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
-	if dt, ok := s.childType(ctx); s.Slice && (!ok || !dt.IsArrayCategory()) {
+	dt, hasType := s.childType(ctx)
+	isName := hasType && dt.ID == types.Name.ID
+	if s.Slice && isName {
+		return nil, pgerror.New(pgcode.FeatureNotSupported, "slices of fixed-length arrays not implemented")
+	}
+	if s.Slice && (!hasType || !dt.IsArrayCategory()) {
 		return nil, pgerror.New(pgcode.DatatypeMismatch, "subscripted object is not an array")
 	}
 
@@ -124,6 +129,10 @@ func (s Subscript) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 	if s.Slice {
 		return s.evalSlice(ctx, row, childVal)
+	}
+
+	if name, ok := childVal.(string); ok && isName {
+		return s.evalName(ctx, row, name)
 	}
 
 	scalarElements := false
@@ -177,6 +186,35 @@ func (s Subscript) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	}
 
 	return childVal, nil
+}
+
+// evalName returns a byte of a name value as a "char". As in PostgreSQL, a name is subscripted as a fixed-length raw
+// array of "char", which is zero-based and always NAMEDATALEN bytes long, with the bytes past the end of the name being
+// zero. A subscript outside of that range, or more than one subscript, returns NULL.
+func (s Subscript) evalName(ctx *sql.Context, row sql.Row, name string) (any, error) {
+	if len(s.Indexes) != 1 {
+		return nil, nil
+	}
+	indexVal, err := s.Indexes[0].Eval(ctx, row)
+	if err != nil || indexVal == nil {
+		return nil, err
+	}
+	index, ok := indexVal.(int32)
+	if !ok {
+		converted, _, err := types.Int32.Convert(ctx, indexVal)
+		if err != nil {
+			return nil, err
+		}
+		index = converted.(int32)
+	}
+	if index < 0 || index >= int32(types.Name.TypLength) {
+		return nil, nil
+	}
+	if int(index) >= len(name) {
+		// A zero byte, which is the empty "char"
+		return "", nil
+	}
+	return name[index : index+1], nil
 }
 
 // childType returns the type of the subscripted expression, with a domain resolved to its underlying type.

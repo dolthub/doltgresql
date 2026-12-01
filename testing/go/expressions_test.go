@@ -578,6 +578,45 @@ func TestSubscript(t *testing.T) {
 				},
 			},
 		},
+		{
+			Name: "name subscripts",
+			SetUpScript: []string{
+				`CREATE TABLE names (id INT PRIMARY KEY, n NAME);`,
+				`INSERT INTO names VALUES (1, 'abc'), (2, NULL);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT ('abc'::name)[0], ('abc'::name)[1], ('abc'::name)[2]`,
+					Expected: []sql.Row{{"a", "b", "c"}},
+				},
+				{
+					// Bytes past the end of the name, up to NAMEDATALEN, are zero
+					Query:    `SELECT ('abc'::name)[3] = '', ('abc'::name)[63] = ''`,
+					Expected: []sql.Row{{"t", "t"}},
+				},
+				{
+					Query:    `SELECT ('abc'::name)[-1] IS NULL, ('abc'::name)[64] IS NULL, ('abc'::name)[0][0] IS NULL`,
+					Expected: []sql.Row{{"t", "t", "t"}},
+				},
+				{
+					Query:    `SELECT pg_typeof(('abc'::name)[0])`,
+					Expected: []sql.Row{{`"char"`}},
+				},
+				{
+					Query:    `SELECT id, n[0] FROM names ORDER BY id`,
+					Expected: []sql.Row{{1, "a"}, {2, nil}},
+				},
+				{
+					Query:       `SELECT ('abc'::name)[0:1]`,
+					ExpectedErr: "slices of fixed-length arrays not implemented",
+				},
+				{
+					// From pg_dump's query for types
+					Query:    `SELECT typname, typname[0] = '_' AND typelem != 0 AS isarray FROM pg_type WHERE typname IN ('int4', '_int4') ORDER BY typname`,
+					Expected: []sql.Row{{"_int4", "t"}, {"int4", "f"}},
+				},
+			},
+		},
 	})
 }
 
