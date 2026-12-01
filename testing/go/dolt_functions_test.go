@@ -1537,6 +1537,114 @@ func TestDoltDiff(t *testing.T) {
 				},
 			},
 		},
+		{
+			// https://github.com/dolthub/doltgresql/issues/3980
+			// text, bpchar, and unbounded varchar keys use adaptive encoding, so filtering a diff on
+			// them requires the diff index's key comparator to have a value store.
+			Name: "dolt_diff filters on adaptive-encoded primary keys against WORKING",
+			SetUpScript: []string{
+				"CREATE TABLE objects (id text PRIMARY KEY, body text);",
+				"INSERT INTO objects VALUES ('r5', 'a'), ('r6', 'b');",
+				"CREATE TABLE vc (id varchar PRIMARY KEY, body text);",
+				"INSERT INTO vc VALUES ('r5', 'a'), ('r6', 'b');",
+				"CREATE TABLE bp (id bpchar PRIMARY KEY, body text);",
+				"INSERT INTO bp VALUES ('r5', 'a'), ('r6', 'b');",
+				"CREATE TABLE long_keys (id text PRIMARY KEY, body text);",
+				"INSERT INTO long_keys VALUES (repeat('x', 5000), 'a'), (repeat('y', 5000), 'b');",
+				"SELECT dolt_commit('-Am', 'base');",
+				"UPDATE objects SET body = 'c' WHERE id = 'r6';",
+				"UPDATE vc SET body = 'c' WHERE id = 'r6';",
+				"UPDATE bp SET body = 'c' WHERE id = 'r6';",
+				"UPDATE long_keys SET body = 'c' WHERE id = repeat('y', 5000);",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "SELECT count(*) FROM dolt_diff('HEAD', 'WORKING', 'objects') AS w WHERE w.to_id <> 'r5';",
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    "SELECT count(*) FROM dolt_diff('HEAD', 'WORKING', 'objects') AS w WHERE w.to_id = 'r5';",
+					Expected: []sql.Row{{0}},
+				},
+				{
+					Query:    "SELECT to_id, to_body, from_body FROM dolt_diff('HEAD', 'WORKING', 'objects') AS w WHERE w.to_id = 'r6';",
+					Expected: []sql.Row{{"r6", "c", "b"}},
+				},
+				{
+					Query:    "SELECT from_id FROM dolt_diff('HEAD', 'WORKING', 'objects') AS w WHERE w.from_id = 'r6';",
+					Expected: []sql.Row{{"r6"}},
+				},
+				{
+					Query:    "SELECT count(*) FROM dolt_diff('HEAD', 'WORKING', 'objects') AS w WHERE w.diff_type <> 'removed' AND w.to_id NOT IN ('r5');",
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    "SELECT h.id FROM objects h WHERE NOT EXISTS (SELECT 1 FROM dolt_diff('HEAD', 'WORKING', 'objects') d WHERE d.to_id = h.id);",
+					Expected: []sql.Row{{"r5"}},
+				},
+				{
+					Query:    "SELECT to_id FROM dolt_diff_objects WHERE to_commit = 'WORKING' AND to_id <> 'r5';",
+					Expected: []sql.Row{{"r6"}},
+				},
+				{
+					Query:    "SELECT count(*) FROM dolt_diff('HEAD', 'WORKING', 'vc') AS w WHERE w.to_id <> 'r5';",
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    "SELECT to_id FROM dolt_diff('HEAD', 'WORKING', 'vc') AS w WHERE w.to_id = 'r6';",
+					Expected: []sql.Row{{"r6"}},
+				},
+				{
+					Query:    "SELECT count(*) FROM dolt_diff('HEAD', 'WORKING', 'bp') AS w WHERE w.to_id <> 'r5';",
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    "SELECT to_id FROM dolt_diff('HEAD', 'WORKING', 'bp') AS w WHERE w.to_id = 'r6';",
+					Expected: []sql.Row{{"r6"}},
+				},
+				{
+					Query:    "SELECT count(*) FROM dolt_diff('HEAD', 'WORKING', 'long_keys') AS w WHERE w.to_id <> repeat('x', 5000);",
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    "SELECT to_body FROM dolt_diff('HEAD', 'WORKING', 'long_keys') AS w WHERE w.to_id = repeat('y', 5000);",
+					Expected: []sql.Row{{"c"}},
+				},
+			},
+		},
+		{
+			// https://github.com/dolthub/doltgresql/issues/3980
+			Name: "dolt_diff filters on adaptive-encoded primary keys between commits",
+			SetUpScript: []string{
+				"CREATE TABLE objects (id text PRIMARY KEY, body text);",
+				"INSERT INTO objects VALUES ('r5', 'a'), ('r6', 'b');",
+				"SELECT dolt_commit('-Am', 'base');",
+				"UPDATE objects SET body = 'c' WHERE id = 'r6';",
+				"SELECT dolt_commit('-Am', 'head');",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "SELECT count(*) FROM dolt_diff('HEAD~1', 'HEAD', 'objects') AS w WHERE w.to_id <> 'r5';",
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    "SELECT to_id FROM dolt_diff('HEAD~1', 'HEAD', 'objects') AS w WHERE w.to_id = 'r6';",
+					Expected: []sql.Row{{"r6"}},
+				},
+				{
+					Query:    "SELECT count(*) FROM dolt_diff('HEAD~1', 'HEAD', 'objects') AS w WHERE w.diff_type <> 'removed' AND w.to_id NOT IN ('r5');",
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    "SELECT to_id FROM dolt_commit_diff_objects WHERE to_commit = HASHOF('HEAD') AND from_commit = HASHOF('HEAD~1') AND to_id > 'r5';",
+					Expected: []sql.Row{{"r6"}},
+				},
+				{
+					Query:    "SELECT to_id FROM dolt_commit_diff_objects WHERE to_commit = HASHOF('HEAD') AND from_commit = HASHOF('HEAD~1') AND to_id = 'r6';",
+					Expected: []sql.Row{{"r6"}},
+				},
+			},
+		},
 	})
 }
 
