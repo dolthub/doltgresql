@@ -51,6 +51,30 @@ func roleOid(roleName string) id.Id {
 	return id.NewId(id.Section_User, roleName)
 }
 
+// bootstrapOwnerOid returns the OID to report as the owner of objects whose owner is not tracked, such as schemas. As
+// in PostgreSQL, these belong to the bootstrap superuser, which is the server's configured superuser. If that role no
+// longer exists, the first superuser by name is used instead, so that the OID always refers to an existing role.
+func bootstrapOwnerOid() id.Id {
+	superUser, _ := auth.GetSuperUserAndPassword()
+	var owner string
+	auth.LockRead(func() {
+		if auth.RoleExists(superUser) {
+			owner = superUser
+			return
+		}
+		for _, role := range auth.AllRoles() {
+			if role.IsSuperUser {
+				owner = role.Name
+				return
+			}
+		}
+	})
+	if owner == "" {
+		return id.Null
+	}
+	return roleOid(owner)
+}
+
 // allRoles returns every role from the global auth database, sorted by name. This handles locking internally.
 func allRoles() []auth.Role {
 	var roles []auth.Role

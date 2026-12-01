@@ -27,6 +27,72 @@ import (
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
 
+func TestAclDefault(t *testing.T) {
+	RunScripts(t, []ScriptTest{
+		{
+			Name: "acldefault",
+			SetUpScript: []string{
+				`CREATE ROLE alice;`,
+				`CREATE ROLE "Weird Name";`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT acldefault('n', 'alice'::regrole::oid)`,
+					Expected: []sql.Row{{"{alice=UC/alice}"}},
+				},
+				{
+					Query:    `SELECT acldefault('r', 'alice'::regrole::oid)`,
+					Expected: []sql.Row{{"{alice=arwdDxt/alice}"}},
+				},
+				{
+					Query:    `SELECT acldefault('s', 'alice'::regrole::oid)`,
+					Expected: []sql.Row{{"{alice=rwU/alice}"}},
+				},
+				{
+					Query:    `SELECT acldefault('d', 'alice'::regrole::oid)`,
+					Expected: []sql.Row{{"{=Tc/alice,alice=CTc/alice}"}},
+				},
+				{
+					Query:    `SELECT acldefault('f', 'alice'::regrole::oid)`,
+					Expected: []sql.Row{{"{=X/alice,alice=X/alice}"}},
+				},
+				{
+					Query:    `SELECT acldefault('T', 'alice'::regrole::oid)`,
+					Expected: []sql.Row{{"{=U/alice,alice=U/alice}"}},
+				},
+				{
+					Query:    `SELECT acldefault('c', 'alice'::regrole::oid)`,
+					Expected: []sql.Row{{"{}"}},
+				},
+				{
+					Query:    `SELECT acldefault('n', '"Weird Name"'::regrole::oid)`,
+					Expected: []sql.Row{{`{"\"Weird Name\"=UC/\"Weird Name\""}`}},
+				},
+				{
+					Query:    `SELECT acldefault('n', 999999)`,
+					Expected: []sql.Row{{"{999999=UC/999999}"}},
+				},
+				{
+					Query:    `SELECT acldefault('n', 0)`,
+					Expected: []sql.Row{{"{=UC/0}"}},
+				},
+				{
+					Query:    `SELECT acldefault('n', NULL)`,
+					Expected: []sql.Row{{nil}},
+				},
+				{
+					Query:       `SELECT acldefault('x', 'alice'::regrole::oid)`,
+					ExpectedErr: "unrecognized objtype abbreviation: x",
+				},
+				{
+					Query:    `SELECT count(*) FROM (SELECT n.tableoid, n.oid, n.nspname, n.nspowner, n.nspacl, acldefault('n', n.nspowner) AS acldefault FROM pg_namespace n) s`,
+					Expected: []sql.Row{{4}},
+				},
+			},
+		},
+	})
+}
+
 func TestAggregateFunctions(t *testing.T) {
 	RunScripts(t, []ScriptTest{
 		{

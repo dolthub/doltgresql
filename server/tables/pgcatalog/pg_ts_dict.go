@@ -87,12 +87,12 @@ func (iter *pgTsDictRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 	dict := iter.dicts[iter.idx-1]
 
 	return sql.Row{
-		dict.oid,       // oid
-		dict.name,      // dictname
-		dict.namespace, // dictnamespace
-		id.Null,        // dictowner (TODO: owner)
-		dict.template,  // dicttemplate
-		nil,            // dictinitoption
+		dict.oid,            // oid
+		dict.name,           // dictname
+		dict.namespace,      // dictnamespace
+		bootstrapOwnerOid(), // dictowner (TODO: owner)
+		dict.template,       // dicttemplate
+		nil,                 // dictinitoption
 	}, nil
 }
 

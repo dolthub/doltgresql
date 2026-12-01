@@ -326,36 +326,36 @@ func (iter *pgProcRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 	iter.idx++
 
 	return sql.Row{
-		p.oid,        // oid
-		p.name,       // proname
-		p.schemaOid,  // pronamespace
-		id.Null,      // proowner
-		id.Null,      // prolang
-		float32(1),   // procost
-		float32(0),   // prorows
-		p.variadic,   // provariadic
-		nil,          // prosupport
-		p.kind,       // prokind
-		false,        // prosecdef
-		false,        // proleakproof
-		p.strict,     // proisstrict
-		p.retSet,     // proretset
-		p.volatile,   // provolatile
-		"u",          // proparallel // TODO: default to 'unsafe' for now
-		p.nArgs,      // pronargs
-		p.nArgDefs,   // pronargdefaults
-		p.retTyp,     // prorettype
-		p.argTypes,   // proargtypes
-		p.allArgTyps, // proallargtypes
-		p.argModes,   // proargmodes
-		p.argNames,   // proargnames
-		nil,          // proargdefaults
-		nil,          // protrftypes
-		p.src,        // prosrc
-		nil,          // probin
-		nil,          // prosqlbody
-		nil,          // proconfig
-		nil,          // proacl
+		p.oid,               // oid
+		p.name,              // proname
+		p.schemaOid,         // pronamespace
+		bootstrapOwnerOid(), // proowner
+		id.Null,             // prolang
+		float32(1),          // procost
+		float32(0),          // prorows
+		p.variadic,          // provariadic
+		nil,                 // prosupport
+		p.kind,              // prokind
+		false,               // prosecdef
+		false,               // proleakproof
+		p.strict,            // proisstrict
+		p.retSet,            // proretset
+		p.volatile,          // provolatile
+		"u",                 // proparallel // TODO: default to 'unsafe' for now
+		p.nArgs,             // pronargs
+		p.nArgDefs,          // pronargdefaults
+		p.retTyp,            // prorettype
+		p.argTypes,          // proargtypes
+		p.allArgTyps,        // proallargtypes
+		p.argModes,          // proargmodes
+		p.argNames,          // proargnames
+		nil,                 // proargdefaults
+		nil,                 // protrftypes
+		p.src,               // prosrc
+		nil,                 // probin
+		nil,                 // prosqlbody
+		nil,                 // proconfig
+		nil,                 // proacl
 	}, nil
 }
 

@@ -59,3 +59,20 @@ func TestInternal(t *testing.T) {
 		})
 	}
 }
+
+// TestCatalogTableOids checks that the system catalog tables have PostgreSQL's OIDs, and that no other built-in was
+// registered with the same OID, since a later registration would silently replace the earlier one.
+func TestCatalogTableOids(t *testing.T) {
+	require.Equal(t, uint32(2615), Cache().ToOID(NewTable("pg_catalog", "pg_namespace").AsId()))
+	require.Equal(t, uint32(1259), Cache().ToOID(NewTable("pg_catalog", "pg_class").AsId()))
+	tableOids := make(map[uint32]Id)
+	for _, tableID := range Cache().BuiltIns(Section_Table) {
+		tableOids[Cache().ToOID(tableID)] = tableID
+	}
+	require.Len(t, tableOids, 64)
+	for internalID, oid := range globalCache.toOID {
+		if tableID, ok := tableOids[oid]; ok {
+			require.Equal(t, tableID, internalID, "OID %d is registered to more than one built-in", oid)
+		}
+	}
+}

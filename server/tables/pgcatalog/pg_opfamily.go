@@ -144,7 +144,7 @@ func (iter *pgOpfamilyRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 		id.NewAccessMethod(family.am).AsId(), // opfmethod
 		family.name,                          // opfname
 		id.NewNamespace("pg_catalog").AsId(), // opfnamespace
-		id.Null,                              // opfowner (TODO: object ownership is not tracked)
+		bootstrapOwnerOid(),                  // opfowner (TODO: object ownership is not tracked)
 	}, nil
 }
 

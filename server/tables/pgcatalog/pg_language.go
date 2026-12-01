@@ -88,15 +88,15 @@ func (iter *pgLanguageRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 	lang := iter.languages[iter.idx-1]
 
 	return sql.Row{
-		lang.oid,       // oid
-		lang.name,      // lanname
-		id.Null,        // lanowner (TODO: owner)
-		lang.isPl,      // lanispl
-		lang.plTrusted, // lanpltrusted
-		id.Null,        // lanplcallfoid (TODO: call handler function)
-		id.Null,        // laninline (TODO: inline handler function)
-		id.Null,        // lanvalidator (TODO: validator function)
-		nil,            // lanacl
+		lang.oid,            // oid
+		lang.name,           // lanname
+		bootstrapOwnerOid(), // lanowner (TODO: owner)
+		lang.isPl,           // lanispl
+		lang.plTrusted,      // lanpltrusted
+		id.Null,             // lanplcallfoid (TODO: call handler function)
+		id.Null,             // laninline (TODO: inline handler function)
+		id.Null,             // lanvalidator (TODO: validator function)
+		nil,                 // lanacl
 	}, nil
 }
 

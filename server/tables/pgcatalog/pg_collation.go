@@ -123,7 +123,7 @@ func (iter *pgCollationRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 		coll,                                 // oid
 		collName,                             // collname
 		id.NewNamespace("pg_catalog").AsId(), // collnamespace
-		id.Null,                              // collowner (TODO: owner)
+		bootstrapOwnerOid(),                  // collowner (TODO: owner)
 		provider,                             // collprovider
 		true,                                 // collisdeterministic
 		int32(-1),                            // collencoding (TODO: -1 means the collation works for any encoding)

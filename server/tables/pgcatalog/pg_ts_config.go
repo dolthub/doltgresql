@@ -86,11 +86,11 @@ func (iter *pgTsConfigRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 	config := iter.configs[iter.idx-1]
 
 	return sql.Row{
-		config.oid,       // oid
-		config.name,      // cfgname
-		config.namespace, // cfgnamespace
-		id.Null,          // cfgowner (TODO: owner)
-		config.parser,    // cfgparser
+		config.oid,          // oid
+		config.name,         // cfgname
+		config.namespace,    // cfgnamespace
+		bootstrapOwnerOid(), // cfgowner (TODO: owner)
+		config.parser,       // cfgparser
 	}, nil
 }
 

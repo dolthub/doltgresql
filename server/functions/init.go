@@ -86,6 +86,7 @@ func Init() {
 	initTypeFunctions()
 	initInformationSchemaFunctions()
 	initAbs()
+	initAclDefault()
 	initAcos()
 	initAcosd()
 	initAcosh()

@@ -21,7 +21,6 @@ import (
 
 	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/core/extensions"
-	"github.com/dolthub/doltgresql/core/id"
 	"github.com/dolthub/doltgresql/core/rootobject/objinterface"
 	"github.com/dolthub/doltgresql/server/tables"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
@@ -124,7 +123,7 @@ func (iter *pgExtensionRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 	return sql.Row{
 		ext.ExtName.AsId(),   // oid
 		ext.ExtName.Name(),   // extname
-		id.Null,              // extowner // TODO: extension owner is not yet tracked
+		bootstrapOwnerOid(),  // extowner // TODO: extension owner is not yet tracked
 		ext.Namespace.AsId(), // extnamespace
 		ext.Relocatable,      // extrelocatable
 		ext.Version,          // extversion

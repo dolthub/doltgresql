@@ -115,23 +115,23 @@ func (iter *pgDatabaseRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 
 	// TODO: Add the rest of the pg_database columns
 	return sql.Row{
-		dbOid,     // oid
-		db.Name(), // datname
-		id.Null,   // datdba
-		int32(6),  // encoding
-		"i",       // datlocprovider
-		false,     // datistemplate
-		true,      // datallowconn
-		int32(-1), // datconnlimit
-		uint32(0), // datfrozenxid
-		uint32(0), // datminmxid
-		id.Null,   // dattablespace
-		"C",       // datcollate
-		"C",       // datctype
-		nil,       // daticulocale
-		"",        // daticurules
-		nil,       // datcollversion
-		nil,       // datacl
+		dbOid,               // oid
+		db.Name(),           // datname
+		bootstrapOwnerOid(), // datdba
+		int32(6),            // encoding
+		"i",                 // datlocprovider
+		false,               // datistemplate
+		true,                // datallowconn
+		int32(-1),           // datconnlimit
+		uint32(0),           // datfrozenxid
+		uint32(0),           // datminmxid
+		id.Null,             // dattablespace
+		"C",                 // datcollate
+		"C",                 // datctype
+		nil,                 // daticulocale
+		"",                  // daticurules
+		nil,                 // datcollversion
+		nil,                 // datacl
 	}, nil
 }
 

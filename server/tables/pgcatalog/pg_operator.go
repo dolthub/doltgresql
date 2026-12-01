@@ -116,18 +116,18 @@ func (iter *pgOperatorRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 		op.ID.AsId(),   // oid
 		op.ID.Symbol(), // oprname
 		id.NewNamespace(op.ID.SchemaName()).AsId(), // oprnamespace
-		id.Null,                  // oprowner
-		"b",                      // oprkind
-		op.Merges,                // oprcanmerge
-		op.Hashes,                // oprcanhash
-		op.ID.LeftType().AsId(),  // oprleft
-		op.ID.RightType().AsId(), // oprright
-		op.ReturnType.AsId(),     // oprresult
-		commutator,               // oprcom
-		negator,                  // oprnegate
-		op.Function.AsId(),       // oprcode
-		id.Null,                  // oprrest
-		id.Null,                  // oprjoin
+		bootstrapOwnerOid(),                        // oprowner
+		"b",                                        // oprkind
+		op.Merges,                                  // oprcanmerge
+		op.Hashes,                                  // oprcanhash
+		op.ID.LeftType().AsId(),                    // oprleft
+		op.ID.RightType().AsId(),                   // oprright
+		op.ReturnType.AsId(),                       // oprresult
+		commutator,                                 // oprcom
+		negator,                                    // oprnegate
+		op.Function.AsId(),                         // oprcode
+		id.Null,                                    // oprrest
+		id.Null,                                    // oprjoin
 	}, nil
 }
 
