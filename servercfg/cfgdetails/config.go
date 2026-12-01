@@ -590,6 +590,9 @@ func (cfg *DoltgresConfig) RemotesapiReadOnly() *bool {
 // MCPPort returns nil for Doltgres; MCP HTTP server is not configured here.
 func (cfg *DoltgresConfig) MCPPort() *int { return nil }
 
+// MCPHost returns nil for Doltgres; MCP is not configured here.
+func (cfg *DoltgresConfig) MCPHost() *string { return nil }
+
 // MCPUser returns nil for Doltgres; MCP is not configured here.
 func (cfg *DoltgresConfig) MCPUser() *string { return nil }
 
