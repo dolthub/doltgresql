@@ -1658,6 +1658,64 @@ func TestDoltDiff(t *testing.T) {
 				},
 			},
 		},
+		{
+			// https://github.com/dolthub/doltgresql/issues/3980
+			// <> and NOT IN on an adaptive-encoded key become ranges on both sides of the excluded value, and those
+			// ranges are compared against the diffed rows while the diff is being computed.
+			Name: "dolt_diff <> filters on adaptive-encoded primary keys",
+			SetUpScript: []string{
+				"CREATE TABLE objects (id text PRIMARY KEY, body text);",
+				"INSERT INTO objects VALUES ('r1', 'a'), ('r3', 'a'), ('r5', 'a'), ('r7', 'a');",
+				"CREATE TABLE long_keys (id text PRIMARY KEY, body text);",
+				"INSERT INTO long_keys VALUES (repeat('a', 5000), 'a'), (repeat('m', 5000), 'a'), (repeat('z', 5000), 'a');",
+				"SELECT dolt_commit('-Am', 'base');",
+				"UPDATE objects SET body = 'b' WHERE id IN ('r3', 'r5', 'r7');",
+				"DELETE FROM objects WHERE id = 'r1';",
+				"INSERT INTO objects VALUES ('r9', 'b');",
+				"UPDATE long_keys SET body = 'b';",
+				"SELECT dolt_commit('-Am', 'head');",
+				"UPDATE objects SET body = 'c' WHERE id = 'r5';",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "SELECT to_id, diff_type FROM dolt_diff('HEAD~1', 'HEAD', 'objects') WHERE to_id <> 'r5' ORDER BY to_id;",
+					Expected: []sql.Row{{"r3", "modified"}, {"r7", "modified"}, {"r9", "added"}},
+				},
+				{
+					Query:    "SELECT to_id FROM dolt_diff('HEAD~1', 'HEAD', 'objects') WHERE to_id != 'r5' ORDER BY to_id;",
+					Expected: []sql.Row{{"r3"}, {"r7"}, {"r9"}},
+				},
+				{
+					Query:    "SELECT from_id, diff_type FROM dolt_diff('HEAD~1', 'HEAD', 'objects') WHERE from_id <> 'r5' ORDER BY from_id;",
+					Expected: []sql.Row{{"r1", "removed"}, {"r3", "modified"}, {"r7", "modified"}},
+				},
+				{
+					Query:    "SELECT to_id FROM dolt_diff('HEAD~1', 'HEAD', 'objects') WHERE to_id <> 'r5' AND to_id <> 'r7' ORDER BY to_id;",
+					Expected: []sql.Row{{"r3"}, {"r9"}},
+				},
+				{
+					Query:    "SELECT to_id FROM dolt_diff('HEAD~1', 'HEAD', 'objects') WHERE to_id NOT IN ('r3', 'r9') ORDER BY to_id;",
+					Expected: []sql.Row{{"r5"}, {"r7"}},
+				},
+				{
+					Query:    "SELECT left(to_id, 1), length(to_id) FROM dolt_diff('HEAD~1', 'HEAD', 'long_keys') WHERE to_id <> repeat('m', 5000) ORDER BY to_id;",
+					Expected: []sql.Row{{"a", 5000}, {"z", 5000}},
+				},
+				{
+					Query:    "SELECT to_id, from_body, to_body FROM dolt_diff('HEAD', 'WORKING', 'objects') WHERE to_id <> 'r3';",
+					Expected: []sql.Row{{"r5", "b", "c"}},
+				},
+				{
+					// no diff between the revisions, so the table delta is constructed without matching
+					Query:    "SELECT count(*) FROM dolt_diff('HEAD', 'HEAD', 'objects') WHERE to_id <> 'r5';",
+					Expected: []sql.Row{{0}},
+				},
+				{
+					Query:    "SELECT to_id FROM dolt_diff_objects WHERE to_commit = HASHOF('HEAD') AND to_id <> 'r5' ORDER BY to_id;",
+					Expected: []sql.Row{{"r3"}, {"r7"}, {"r9"}},
+				},
+			},
+		},
 	})
 }
 
