@@ -1643,6 +1643,19 @@ func TestDoltDiff(t *testing.T) {
 					Query:    "SELECT to_id FROM dolt_commit_diff_objects WHERE to_commit = HASHOF('HEAD') AND from_commit = HASHOF('HEAD~1') AND to_id = 'r6';",
 					Expected: []sql.Row{{"r6"}},
 				},
+				{
+					Query:    "SELECT from_body, to_body FROM dolt_diff('HEAD~1', 'HEAD', 'objects') AS w WHERE w.from_id = 'r6';",
+					Expected: []sql.Row{{"b", "c"}},
+				},
+				{
+					Query:    "SELECT from_body, to_body FROM dolt_diff_objects WHERE to_commit = HASHOF('HEAD') AND to_id = 'r6';",
+					Expected: []sql.Row{{"b", "c"}},
+				},
+				{
+					// no diff between the revisions, so the table delta is constructed without matching
+					Query:    "SELECT count(*) FROM dolt_diff('HEAD', 'HEAD', 'objects') AS w WHERE w.to_id = 'r6';",
+					Expected: []sql.Row{{0}},
+				},
 			},
 		},
 	})
