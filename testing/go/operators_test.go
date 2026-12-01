@@ -4169,6 +4169,34 @@ func TestILike(t *testing.T) {
 			{Query: `INSERT INTO idx_input VALUES (1, 'Alice'), (2, 'bob');`},
 			{Query: `SELECT id FROM idx_input WHERE s ILIKE 'a%' ORDER BY id;`, Expected: []sql.Row{{int32(1)}}},
 		},
+	}, {
+		// https://github.com/dolthub/doltgresql/issues/3984
+		Name: "~~, !~~, ~~* and !~~* operators",
+		Assertions: []ScriptTestAssertion{
+			{Query: `SELECT 'pg_x' ~~ 'pg%', 'pg_x' !~~ 'pg%', 'PG_x' ~~* 'pg%', 'PG_x' !~~* 'pg%';`, Expected: []sql.Row{{"t", "f", "t", "f"}}},
+			{Query: `SELECT 'PG_x' ~~ 'pg%', 'PG_x' !~~ 'pg%';`, Expected: []sql.Row{{"f", "t"}}},
+			{Query: `SELECT 'pg_x'~~'pg%', 'pg_x'!~~'x%', 'PG_x'~~*'pg%', 'PG_x'!~~*'x%';`, Expected: []sql.Row{{"t", "t", "t", "t"}}},
+			{Query: `SELECT 'pg_x' OPERATOR(pg_catalog.~~) 'pg%', 'pg_x' OPERATOR(pg_catalog.!~~) 'pg%';`, Expected: []sql.Row{{"t", "f"}}},
+			{Query: `SELECT 'PG_x' OPERATOR(pg_catalog.~~*) 'pg%', 'PG_x' OPERATOR(pg_catalog.!~~*) 'pg%';`, Expected: []sql.Row{{"t", "f"}}},
+			{Query: `SELECT 'pg_x' OPERATOR(other.~~) 'pg%';`, ExpectedErr: "not allowed in OPERATOR syntax"},
+			{Query: `SELECT NULL ~~ 'a', 'a' !~~* NULL;`, Expected: []sql.Row{{nil, nil}}},
+			{Query: `SELECT 'a' ~ 'a', 'a' !~ 'b', 'A' ~* 'a', 'A' !~* 'b', ~ 5, 1 - ~ 5;`, Expected: []sql.Row{{"t", "t", "t", "t", int32(-6), int32(7)}}},
+			{Query: `CREATE TABLE meta_like_tbl (id int PRIMARY KEY, s text);`},
+			{Query: `INSERT INTO meta_like_tbl VALUES (1, 'Alice'), (2, 'bob'), (3, 'ALBERT');`},
+			{Query: `SELECT id FROM meta_like_tbl WHERE s ~~ 'A%' ORDER BY id;`, Expected: []sql.Row{{int32(1)}, {int32(3)}}},
+			{Query: `SELECT id FROM meta_like_tbl WHERE s OPERATOR(pg_catalog.~~*) 'al%' ORDER BY id;`, Expected: []sql.Row{{int32(1)}, {int32(3)}}},
+			{Query: `SELECT id FROM meta_like_tbl WHERE s !~~* 'al%' ORDER BY id;`, Expected: []sql.Row{{int32(2)}}},
+			{Query: `CREATE TABLE like_gen (s text, ok boolean GENERATED ALWAYS AS (s ~~* 'a%') STORED);`},
+			{Query: `INSERT INTO like_gen (s) VALUES ('Alice'), ('bob');`},
+			{Query: `SELECT s, ok FROM like_gen ORDER BY s;`, Expected: []sql.Row{{"Alice", "t"}, {"bob", "f"}}},
+			{
+				// The form of the pgjdbc 42.7.15 DatabaseMetaData.getTables query
+				Query: `SELECT c.relname FROM pg_catalog.pg_namespace n, pg_catalog.pg_class c
+WHERE c.relnamespace = n.oid AND n.nspname OPERATOR(pg_catalog.~~) 'public' AND c.relname OPERATOR(pg_catalog.~~) 'meta\_like%'
+AND c.relkind = 'r' ORDER BY c.relname;`,
+				Expected: []sql.Row{{"meta_like_tbl"}},
+			},
+		},
 	}})
 }
 
