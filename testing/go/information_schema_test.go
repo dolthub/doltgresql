@@ -120,6 +120,26 @@ var InfoSchemaRevisionDbScripts = []ScriptTest{
 			},
 		},
 	},
+	{
+		Name: "check_constraints catalog is the revision database name",
+		SetUpScript: []string{
+			"create table t (a int primary key, b int, constraint t_b_chk check (b > 0));",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "select constraint_catalog from information_schema.check_constraints where constraint_name = 't_b_chk';",
+				Expected: []sql.Row{{"postgres"}},
+			},
+			{
+				Query:            `use "postgres/main";`,
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select constraint_catalog from information_schema.check_constraints where constraint_name = 't_b_chk';",
+				Expected: []sql.Row{{"postgres/main"}},
+			},
+		},
+	},
 }
 
 func TestInfoSchemaPgCharMaxLength(t *testing.T) {
