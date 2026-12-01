@@ -4211,6 +4211,21 @@ AND c.relkind = 'r' ORDER BY c.relname;`,
 			{Query: `SELECT id FROM like_prec WHERE s ~~ ('a' || '%');`, Expected: []sql.Row{{int32(1)}}},
 			{Query: `SELECT 'abc' ~ 'a' || 'b';`, Expected: []sql.Row{{"trueb"}}},
 		},
+	}, {
+		Name: "~~ operator family with ANY and ALL",
+		Assertions: []ScriptTestAssertion{
+			{Query: `SELECT 'abc' ~~ ANY(ARRAY['x%','a%']), 'abc' ~~ ALL(ARRAY['x%','a%']), 'abc' !~~ ANY(ARRAY['x%','a%']), 'abc' !~~ ALL(ARRAY['x%','y%']);`, Expected: []sql.Row{{"t", "f", "t", "t"}}},
+			{Query: `SELECT 'ABC' ~~* ANY(ARRAY['x%','a%']), 'ABC' ~~* ALL(ARRAY['%b%','a%']), 'ABC' !~~* ANY(ARRAY['a%','A%']), 'ABC' !~~* ALL(ARRAY['x%','y%']);`, Expected: []sql.Row{{"t", "t", "f", "t"}}},
+			{Query: `SELECT 'abc' ~~ ANY(ARRAY['x%',NULL]), 'abc' ~~ ANY(ARRAY['a%',NULL]), 'abc' ~~ ALL(ARRAY['a%',NULL]);`, Expected: []sql.Row{{nil, "t", nil}}},
+			{Query: `SELECT 'abc' LIKE ANY(ARRAY['x%','a%']), 'ABC' NOT ILIKE ALL(ARRAY['x%','y%']);`, Expected: []sql.Row{{"t", "t"}}},
+			{Query: `CREATE TABLE like_any (id int PRIMARY KEY, s text);`},
+			{Query: `INSERT INTO like_any VALUES (1, 'Alice'), (2, 'bob'), (3, 'ALBERT'), (4, 'carol');`},
+			{Query: `CREATE TABLE like_pats (p text);`},
+			{Query: `INSERT INTO like_pats VALUES ('al%'), ('b%');`},
+			{Query: `SELECT id FROM like_any WHERE s ~~* ANY(ARRAY['al%','c%']) ORDER BY id;`, Expected: []sql.Row{{int32(1)}, {int32(3)}, {int32(4)}}},
+			{Query: `SELECT id FROM like_any WHERE s ~~ ANY(SELECT p FROM like_pats) ORDER BY id;`, Expected: []sql.Row{{int32(2)}}},
+			{Query: `SELECT id FROM like_any WHERE s !~~* ALL(SELECT p FROM like_pats) ORDER BY id;`, Expected: []sql.Row{{int32(4)}}},
+		},
 	}})
 }
 
