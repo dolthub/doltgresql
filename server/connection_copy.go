@@ -26,6 +26,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/planbuilder"
+	vitess "github.com/dolthub/vitess/go/vt/sqlparser"
 	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/sirupsen/logrus"
 
@@ -33,6 +34,7 @@ import (
 	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
 	"github.com/dolthub/doltgresql/postgres/parser/pgerror"
 	"github.com/dolthub/doltgresql/postgres/parser/sem/tree"
+	"github.com/dolthub/doltgresql/server/auth"
 	"github.com/dolthub/doltgresql/server/node"
 )
 
@@ -418,8 +420,17 @@ func (h *ConnectionHandler) closeForCopyInProtocolViolation(copyFrom *copyFromSt
 func (h *ConnectionHandler) handleCopyFromFileQuery(stmt *node.CopyFrom) error {
 	state := newCopyFromState(stmt, nil)
 
-	// TODO: security check for file path
-	// TODO: Privilege Checking: https://www.postgresql.org/docs/15/sql-copy.html
+	// The path must not be opened, or even checked for existence, before the role is authorized to read server files.
+	authCtx, err := h.doltgresHandler.NewContext(context.Background(), h.mysqlConn, "")
+	if err != nil {
+		return err
+	}
+	fileAuth := vitess.AuthInformation{AuthType: auth.AuthType_FILE, TargetType: auth.AuthTargetType_Ignore}
+	if err = h.doltgresHandler.e.Analyzer.Catalog.AuthorizationHandler().HandleAuth(authCtx, nil, fileAuth); err != nil {
+		return err
+	}
+
+	// TODO: honor secure_file_priv
 	f, err := os.Open(stmt.File)
 	if err != nil {
 		return err
