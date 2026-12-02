@@ -56,6 +56,10 @@ func Cache() *cacheStruct {
 
 // ToOID returns the OID associated with the given internal ID.
 func (cache *cacheStruct) ToOID(id Id) uint32 {
+	if id.Section() == Section_OID {
+		return Oid(id).OID()
+	}
+
 	// If the ID is in the cache, then we can just return its associated OID
 	cache.mutex.RLock()
 	if oid, ok := cache.toOID[id]; ok {
@@ -64,13 +68,10 @@ func (cache *cacheStruct) ToOID(id Id) uint32 {
 	}
 	cache.mutex.RUnlock()
 
-	if id.Section() == Section_OID {
-		return Oid(id).OID()
-	}
-
 	cache.mutex.Lock()
 	defer cache.mutex.Unlock()
 
+	// Re-check under the write lock in case another goroutine cached this ID between RUnlock and Lock
 	if oid, ok := cache.toOID[id]; ok {
 		return oid
 	}

@@ -237,3 +237,12 @@ func TestCacheUpdate(t *testing.T) {
 	require.False(t, cache.Exists(oldID))
 	require.True(t, cache.Exists(newID))
 }
+
+func TestCacheSectionOID(t *testing.T) {
+	cache := newCache()
+	rawID := NewOID(12345).AsId()
+
+	require.Equal(t, uint32(12345), cache.ToOID(rawID))
+	require.False(t, cache.Exists(rawID))
+	require.Equal(t, Id(""), cache.ToInternal(12345))
+}
