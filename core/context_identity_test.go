@@ -23,7 +23,6 @@ import (
 	"github.com/dolthub/dolt/go/libraries/doltcore/sqle/dsess"
 	"github.com/dolthub/dolt/go/libraries/utils/filesys"
 	"github.com/dolthub/go-mysql-server/sql"
-	sqltypes "github.com/dolthub/go-mysql-server/sql/types"
 
 	"github.com/dolthub/doltgresql/core/sessionstate"
 )
@@ -147,12 +146,6 @@ func TestIdentityJournalLifecycleAndCleanup(t *testing.T) {
 
 func TestIdentityJournalThroughDoltTransactions(t *testing.T) {
 	vars := sqle.NewEngineVariables()
-	if _, _, ok := vars.System.GetGlobal(dsess.TransactionsDisabledSysVar); !ok {
-		vars.System.AddSystemVariables([]sql.SystemVariable{&sql.MysqlSystemVariable{
-			Name: dsess.TransactionsDisabledSysVar, Scope: sql.GetMysqlScope(sql.SystemVariableScope_Session),
-			Dynamic: true, Type: sqltypes.NewSystemBoolType(dsess.TransactionsDisabledSysVar), Default: int8(0),
-		}})
-	}
 	sess := dsess.DefaultSessionWithVariables(identityTestProvider{}, nil, vars)
 	ctx := sql.NewContext(context.Background(), sql.WithSession(sess))
 	if err := InitializeIdentity(ctx, 17, true); err != nil {

@@ -166,11 +166,26 @@ func (in *InSubquery) NewJoinFilter(ctx *sql.Context, left, right sql.Expression
 		return nil, false, nil
 	}
 
+	if _, ok := left.Type(ctx).(*pgtypes.DoltgresType); !ok {
+		left = NewGMSCast(left)
+	}
+
+	if _, ok := right.Type(ctx).(*pgtypes.DoltgresType); !ok {
+		right = NewGMSCast(right)
+	}
+
 	// If we can't resolve an equality operator for these operands, then we leave the expression as-is.
 	filter, err := NewBinaryOperator(framework.Operator_BinaryEqual).WithChildren(ctx, left, right)
 	if err != nil {
 		return nil, false, nil
 	}
+
+	if binOp, ok := filter.(*BinaryOperator); ok {
+		if cf, ok := binOp.compiledFunc.(*framework.CompiledFunction); ok && cf.StashedError() != nil {
+			return nil, false, nil
+		}
+	}
+
 	return filter, true, nil
 }
 

@@ -1656,6 +1656,14 @@ WHERE to_commit = dolt_hashof('HEAD')
 					Query:    `SELECT to_id FROM dolt_commit_diff_bug6 WHERE to_commit = (SELECT commit_hash FROM dolt.log WHERE 1 = 0) AND from_commit = dolt_hashof('HEAD~');`,
 					Expected: []sql.Row{},
 				},
+				{
+					Query:    `SELECT count(*) FROM dolt_log('main') WHERE commit_hash = (SELECT commit_hash FROM dolt_log('main') LIMIT 1);`,
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    `SELECT count(*) FROM dolt_log('main') WHERE commit_hash IN (SELECT commit_hash FROM dolt_log('main'));`,
+					Expected: []sql.Row{{4}},
+				},
 			},
 		},
 		{
