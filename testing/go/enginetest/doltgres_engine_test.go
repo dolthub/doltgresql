@@ -644,6 +644,7 @@ func TestSetOperationsScripts(t *testing.T) {
 			"        FROM ladder JOIN rt WHERE ladder.foo = rt.foo\n" +
 			"    )\n" +
 			"SELECT * FROM ladder;", // syntax error
+		"AS sub0 WHERE (t1.c0)*(t1.c0)", // integer WHERE condition is invalid in Postgres: argument of WHERE must be type boolean
 	})
 	defer h.Close()
 	enginetest.TestSetOperationsScripts(t, h)
