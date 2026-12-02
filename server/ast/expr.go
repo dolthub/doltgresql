@@ -1205,6 +1205,13 @@ func nodeRowSubqueryComparison(ctx *Context, node *tree.ComparisonExpr, left *tr
 	if err != nil {
 		return nil, err
 	}
+	// Postgres only interprets row comparisons through btree operators.
+	switch fieldOperator {
+	case framework.Operator_BinaryEqual, framework.Operator_BinaryNotEqual, framework.Operator_BinaryLessThan,
+		framework.Operator_BinaryLessOrEqual, framework.Operator_BinaryGreaterThan, framework.Operator_BinaryGreaterOrEqual:
+	default:
+		return nil, pgerror.Newf(pgcode.FeatureNotSupported, "could not determine interpretation of row comparison operator %s", fieldOperator.String())
+	}
 	leftRow, err := nodeExpr(ctx, left)
 	if err != nil {
 		return nil, err

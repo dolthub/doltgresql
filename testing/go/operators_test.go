@@ -4226,6 +4226,15 @@ AND c.relkind = 'r' ORDER BY c.relname;`,
 			{Query: `SELECT id FROM like_any WHERE s ~~ ANY(SELECT p FROM like_pats) ORDER BY id;`, Expected: []sql.Row{{int32(2)}}},
 			{Query: `SELECT id FROM like_any WHERE s !~~* ALL(SELECT p FROM like_pats) ORDER BY id;`, Expected: []sql.Row{{int32(4)}}},
 		},
+	}, {
+		// Postgres allows only btree operators in row comparisons.
+		Name: "~~ operator family with ANY and ALL on row constructors",
+		Assertions: []ScriptTestAssertion{
+			{Query: `SELECT ('a','b') LIKE ANY(SELECT 'a','b');`, ExpectedErr: "could not determine interpretation of row comparison operator ~~", ExpectedErrCode: "0A000"},
+			{Query: `SELECT ('a','b') ~~ ANY(SELECT 'a','b');`, ExpectedErr: "could not determine interpretation of row comparison operator ~~", ExpectedErrCode: "0A000"},
+			{Query: `SELECT ('A','B') NOT ILIKE ALL(SELECT 'x','y');`, ExpectedErr: "could not determine interpretation of row comparison operator !~~*", ExpectedErrCode: "0A000"},
+			{Query: `SELECT ('a','b') !~~* ALL(SELECT 'x','y');`, ExpectedErr: "could not determine interpretation of row comparison operator !~~*", ExpectedErrCode: "0A000"},
+		},
 	}})
 }
 
