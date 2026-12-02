@@ -153,7 +153,10 @@ func getRowFromColumn(ctx *sql.Context, curOrdPos int, col *sql.Column, catName,
 	if err != nil {
 		return nil, err
 	}
-	columnDefault := information_schema.GetColumnDefault(ctx, displayedDefault)
+	var columnDefault interface{}
+	if formatted, ok := sql.DefaultMySQLSchemaFormatter.FormatColumnDefault(ctx, displayedDefault); ok {
+		columnDefault = formatted
+	}
 	if columnDefault != nil && col.Default.IsLiteral() {
 		columnType, _ := col.Type.(*pgtypes.DoltgresType)
 		var err error
