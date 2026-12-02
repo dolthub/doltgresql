@@ -15,12 +15,13 @@
 package analyzer
 
 import (
-	"github.com/cockroachdb/errors"
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/analyzer"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/transform"
 
+	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
+	"github.com/dolthub/doltgresql/postgres/parser/pgerror"
 	"github.com/dolthub/doltgresql/server/functions"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
@@ -47,7 +48,7 @@ func validateWhereBoolean(ctx *sql.Context, node sql.Node) error {
 				if fmtErr != nil {
 					err = fmtErr
 				} else {
-					err = errors.Errorf("argument of WHERE must be type boolean, not type %s", typName)
+					err = pgerror.Newf(pgcode.DatatypeMismatch, "argument of WHERE must be type boolean, not type %s", typName)
 				}
 				return false
 			}
