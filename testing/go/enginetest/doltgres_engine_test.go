@@ -1317,7 +1317,8 @@ func TestJsonScripts(t *testing.T) {
 		"json conversion works with escaped characters",
 		"json_object with escaped k:v pairs from table",
 		"json_value preserves types",
-		"JSON_ARRAY properly handles CHAR bind vars", // bind-variable execution is not implemented by the server harness
+		"JSON_ARRAY properly handles CHAR bind vars",                  // bind-variable execution is not implemented by the server harness
+		"Strings too large to parse as numbers don't parse into JSON", // Postgres can parse numbers in JSON as decimals with up to 131072 digits before the decimal point and up to 16383 digits after the decimal point
 	})
 	defer h.Close()
 

@@ -302,7 +302,8 @@ func (a *AnyExpr) WithChildren(ctx *sql.Context, children ...sql.Expression) (sq
 		return nil, sql.ErrInvalidChildrenNumber.New(a, len(children), 2)
 	}
 
-	leftExpr := children[0]
+	// Analyzer rules may replace the left child with a GMS expression (such as BETWEEN becoming AND), so it is cast.
+	leftExpr := castToDoltgresExpression(ctx, children[0])
 	rightExpr := children[1]
 	// Unmodified BindVars use deferred type resolution, so we replace the deference with the left's type in array form
 	if bv, ok := rightExpr.(*expression.BindVar); ok {

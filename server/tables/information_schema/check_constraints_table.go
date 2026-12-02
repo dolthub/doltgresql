@@ -15,11 +15,8 @@
 package information_schema
 
 import (
-	"github.com/dolthub/dolt/go/libraries/doltcore/doltdb"
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/information_schema"
-
-	"github.com/dolthub/doltgresql/server/functions"
 )
 
 // newCheckConstraintsTable returns an InformationSchemaTable for the information_schema.check_constraints table.
@@ -41,24 +38,23 @@ var checkConstraintsSchema = sql.Schema{
 
 // checkConstraintsRowIter implements the sql.RowIter for the information_schema.check_constraints table. Check
 // expressions are persisted with the schema of every function that they call, and are shown with their function calls
-// as Postgres shows them.
+// as Postgres shows them. As in Postgres 15, each NOT NULL column is shown as a check constraint too.
 func checkConstraintsRowIter(ctx *sql.Context, _ sql.Catalog) (sql.RowIter, error) {
-	var rows []sql.Row
-	catalogName, _ := doltdb.SplitRevisionDbName(ctx.GetCurrentDatabase())
-	err := functions.IterateCurrentDatabase(ctx, functions.Callbacks{
-		Check: func(ctx *sql.Context, schema functions.ItemSchema, table functions.ItemTable, check functions.ItemCheck) (cont bool, err error) {
-			tableName := doltdb.TableName{Schema: schema.Item.SchemaName(), Name: table.Item.Name()}
-			rows = append(rows, sql.Row{
-				catalogName,              // constraint_catalog
-				schema.Item.SchemaName(), // constraint_schema
-				check.Item.Name,          // constraint_name
-				functions.DisplayCheckExpression(ctx, tableName, check.Item.CheckExpression), // check_clause
-			})
-			return true, nil
-		},
-	})
+	tc, err := collectTableConstraints(ctx)
 	if err != nil {
 		return nil, err
+	}
+	var rows []sql.Row
+	for _, c := range tc.constraints {
+		if c.kind != constraintKindCheck {
+			continue
+		}
+		rows = append(rows, sql.Row{
+			c.catalog,          // constraint_catalog
+			c.schema,           // constraint_schema
+			c.name,             // constraint_name
+			c.checkClause(ctx), // check_clause
+		})
 	}
 	return sql.RowsToRowIter(rows...), nil
 }

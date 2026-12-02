@@ -25,6 +25,7 @@ const (
 	AuthType_DROPDATABASE   = "DROPDATABASE"
 	AuthType_DROPTABLE      = "DROPTABLE"
 	AuthType_EXECUTE        = "EXECUTE"
+	AuthType_FILE           = "FILE"
 	AuthType_INSERT         = "INSERT"
 	AuthType_REFERENCES     = "REFERENCES"
 	AuthType_SELECT         = "SELECT"
