@@ -1128,8 +1128,8 @@ func TestSequences(t *testing.T) {
 				{
 					Query: "SELECT * FROM dolt.status;",
 					Expected: []sql.Row{
-						{"public.test1", "t", "new table"},
-						{"public.test2", "f", "new table"},
+						{"public.test1", "t", "new sequence"},
+						{"public.test2", "f", "new sequence"},
 					},
 				},
 				{
@@ -1139,7 +1139,7 @@ func TestSequences(t *testing.T) {
 				{
 					Query: "SELECT * FROM dolt.status;",
 					Expected: []sql.Row{
-						{"public.test1", "t", "new table"},
+						{"public.test1", "t", "new sequence"},
 					},
 				},
 			},
@@ -1230,9 +1230,9 @@ func TestSequences(t *testing.T) {
 				{
 					Query: "SELECT * FROM information_schema.key_column_usage where constraint_schema <> 'pg_catalog';",
 					Expected: []sql.Row{
-						{"postgres", "public", "PRIMARY", "postgres", "public", "call", "id", 1, nil, nil, nil, nil},
-						{"postgres", "public", "PRIMARY", "postgres", "public", "user", "id", 1, nil, nil, nil, nil},
-						{"postgres", "public", "call_user_user_fk", "postgres", "public", "call", "user", 1, 1, "postgres", "user", "id"},
+						{"postgres", "public", "call_pkey", "postgres", "public", "call", "id", 1, nil},
+						{"postgres", "public", "call_user_user_fk", "postgres", "public", "call", "user", 1, 1},
+						{"postgres", "public", "user_pkey", "postgres", "public", "user", "id", 1, nil},
 					},
 				},
 				{
