@@ -50,6 +50,8 @@ func TestSelect(t *testing.T) {
 				{Query: "SELECT id FROM where_bool WHERE b::bool_dom;", Expected: []sql.Row{{1}}},
 				{Query: "SELECT id FROM where_bool WHERE NULL;", Expected: []sql.Row{}},
 				{Query: "SELECT id FROM where_bool WHERE id IN (SELECT id FROM where_bool WHERE s) ;", ExpectedErr: "argument of WHERE must be type boolean, not type text"},
+				{Query: "SELECT id FROM where_bool WHERE s;", ExpectedErr: "argument of WHERE must be type boolean, not type text", ExpectedErrCode: "42804"},
+				{Query: "DELETE FROM where_bool WHERE id;", ExpectedErr: "argument of WHERE must be type boolean, not type integer", ExpectedErrCode: "42804"},
 			},
 		},
 		{
