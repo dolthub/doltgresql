@@ -685,8 +685,8 @@ func TestPgClass(t *testing.T) {
 					Query: "SELECT relname from pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON c.relnamespace = n.oid  WHERE n.nspname = 'pg_catalog' LIMIT 3;",
 					Expected: []sql.Row{
 						{"pg_aggregate"},
+						{"pg_am_oid_index"},
 						{"pg_am"},
-						{"pg_amop"},
 					},
 				},
 				{
@@ -1806,6 +1806,39 @@ func TestPgIdentFileMappings(t *testing.T) {
 
 func TestPgIndex(t *testing.T) {
 	RunScripts(t, []ScriptTest{
+		{
+			Name: "system catalogs have a unique index on oid",
+			Assertions: []ScriptTestAssertion{
+				{
+					// From the sanity_check regression test
+					Query: `SELECT relname, nspname
+ FROM pg_class c LEFT JOIN pg_namespace n ON n.oid = relnamespace JOIN pg_attribute a ON (attrelid = c.oid AND attname = 'oid')
+ WHERE relkind = 'r' and c.oid < 16384
+     AND ((nspname ~ '^pg_') IS NOT FALSE)
+     AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE indrelid = c.oid
+                     AND indkey[0] = a.attnum AND indnatts = 1
+                     AND indisunique AND indimmediate);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT indexrelid::regclass, indrelid::regclass, indnatts, indkey, indisunique, indisprimary, indimmediate FROM pg_index WHERE indrelid = 'pg_catalog.pg_proc'::regclass;`,
+					Expected: []sql.Row{{"pg_proc_oid_index", "pg_proc", 1, "1", "t", "f", "t"}},
+				},
+				{
+					Query:    `SELECT relname, relkind FROM pg_class WHERE relname = 'pg_proc_oid_index';`,
+					Expected: []sql.Row{{"pg_proc_oid_index", "i"}},
+				},
+				{
+					Query:    `SELECT relhasindex FROM pg_class WHERE oid = 'pg_catalog.pg_am'::regclass;`,
+					Expected: []sql.Row{{"t"}},
+				},
+				{
+					// Catalog views do not have indexes
+					Query:    `SELECT count(*) FROM pg_index WHERE indrelid = 'pg_catalog.pg_roles'::regclass;`,
+					Expected: []sql.Row{{0}},
+				},
+			},
+		},
 		{
 			Name: "pg_index",
 			SetUpScript: []string{
