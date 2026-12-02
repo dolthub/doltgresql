@@ -1087,6 +1087,7 @@ func TestViews(t *testing.T) {
 		"show view",
 		"views with defaults",
 		"SHOW CREATE VIEW returns stored definition regardless of underlying object state",
+		"view referenced in subquery with filter on projected literal alias", // integer WHERE argument is invalid in Postgres
 	})
 	defer h.Close()
 
