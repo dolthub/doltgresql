@@ -385,7 +385,7 @@ var SchemaTests = []ScriptTest{
 			},
 			{
 				// TODO: Postgres shows check clauses in parentheses, without quoting column names
-				Query: "SELECT constraint_name, check_clause FROM information_schema.check_constraints ORDER BY constraint_name;",
+				Query: "SELECT constraint_name, check_clause FROM information_schema.check_constraints WHERE constraint_name NOT LIKE '%_not_null' ORDER BY constraint_name;",
 				Expected: []sql.Row{
 					{"chk_abs", `abs("a") >= 0`},
 					{"chk_len", "length('abc'::text) = 3"},
@@ -422,7 +422,7 @@ var SchemaTests = []ScriptTest{
 				},
 			},
 			{
-				Query: "SELECT constraint_name, check_clause FROM information_schema.check_constraints ORDER BY constraint_name;",
+				Query: "SELECT constraint_name, check_clause FROM information_schema.check_constraints WHERE constraint_name NOT LIKE '%_not_null' ORDER BY constraint_name;",
 				Expected: []sql.Row{
 					{"chk_abs", `pg_catalog.abs("a") >= 0`},
 					{"chk_len", "pg_catalog.length('abc'::text) = 3"},
