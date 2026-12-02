@@ -395,8 +395,8 @@ func TestMerge(t *testing.T) {
 			},
 			Assertions: []ScriptTestAssertion{
 				{
-					Query:            "SELECT DOLT_MERGE('src', '-m', 'merge src')",
-					SkipResultsCheck: true,
+					Query:    "SELECT strpos(DOLT_MERGE('src', '-m', 'merge src')::text, '0,0,\"merge successful\"') > 1",
+					Expected: []sql.Row{{"t"}},
 				},
 				{
 					Query:    "SELECT id, project_id, body, extra FROM objects",
@@ -424,8 +424,8 @@ func TestMerge(t *testing.T) {
 			},
 			Assertions: []ScriptTestAssertion{
 				{
-					Query:            "SELECT DOLT_MERGE('src', '-m', 'merge src')",
-					SkipResultsCheck: true,
+					Query:    "SELECT strpos(DOLT_MERGE('src', '-m', 'merge src')::text, '0,0,\"merge successful\"') > 1",
+					Expected: []sql.Row{{"t"}},
 				},
 				{
 					Query:       "INSERT INTO objects VALUES ('r2', '{\"left\": \"forbidden\"}', 'y')",
