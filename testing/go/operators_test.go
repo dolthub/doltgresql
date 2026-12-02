@@ -4169,6 +4169,72 @@ func TestILike(t *testing.T) {
 			{Query: `INSERT INTO idx_input VALUES (1, 'Alice'), (2, 'bob');`},
 			{Query: `SELECT id FROM idx_input WHERE s ILIKE 'a%' ORDER BY id;`, Expected: []sql.Row{{int32(1)}}},
 		},
+	}, {
+		// https://github.com/dolthub/doltgresql/issues/3984
+		Name: "~~, !~~, ~~* and !~~* operators",
+		Assertions: []ScriptTestAssertion{
+			{Query: `SELECT 'pg_x' ~~ 'pg%', 'pg_x' !~~ 'pg%', 'PG_x' ~~* 'pg%', 'PG_x' !~~* 'pg%';`, Expected: []sql.Row{{"t", "f", "t", "f"}}},
+			{Query: `SELECT 'PG_x' ~~ 'pg%', 'PG_x' !~~ 'pg%';`, Expected: []sql.Row{{"f", "t"}}},
+			{Query: `SELECT 'pg_x'~~'pg%', 'pg_x'!~~'x%', 'PG_x'~~*'pg%', 'PG_x'!~~*'x%';`, Expected: []sql.Row{{"t", "t", "t", "t"}}},
+			{Query: `SELECT 'pg_x' OPERATOR(pg_catalog.~~) 'pg%', 'pg_x' OPERATOR(pg_catalog.!~~) 'pg%';`, Expected: []sql.Row{{"t", "f"}}},
+			{Query: `SELECT 'PG_x' OPERATOR(pg_catalog.~~*) 'pg%', 'PG_x' OPERATOR(pg_catalog.!~~*) 'pg%';`, Expected: []sql.Row{{"t", "f"}}},
+			{Query: `SELECT 'pg_x' OPERATOR(other.~~) 'pg%';`, ExpectedErr: "not allowed in OPERATOR syntax"},
+			{Query: `SELECT NULL ~~ 'a', 'a' !~~* NULL;`, Expected: []sql.Row{{nil, nil}}},
+			{Query: `SELECT 'a' ~ 'a', 'a' !~ 'b', 'A' ~* 'a', 'A' !~* 'b', ~ 5, 1 - ~ 5;`, Expected: []sql.Row{{"t", "t", "t", "t", int32(-6), int32(7)}}},
+			{Query: `CREATE TABLE meta_like_tbl (id int PRIMARY KEY, s text);`},
+			{Query: `INSERT INTO meta_like_tbl VALUES (1, 'Alice'), (2, 'bob'), (3, 'ALBERT');`},
+			{Query: `SELECT id FROM meta_like_tbl WHERE s ~~ 'A%' ORDER BY id;`, Expected: []sql.Row{{int32(1)}, {int32(3)}}},
+			{Query: `SELECT id FROM meta_like_tbl WHERE s OPERATOR(pg_catalog.~~*) 'al%' ORDER BY id;`, Expected: []sql.Row{{int32(1)}, {int32(3)}}},
+			{Query: `SELECT id FROM meta_like_tbl WHERE s !~~* 'al%' ORDER BY id;`, Expected: []sql.Row{{int32(2)}}},
+			{Query: `CREATE TABLE like_gen (s text, ok boolean GENERATED ALWAYS AS (s ~~* 'a%') STORED);`},
+			{Query: `INSERT INTO like_gen (s) VALUES ('Alice'), ('bob');`},
+			{Query: `SELECT s, ok FROM like_gen ORDER BY s;`, Expected: []sql.Row{{"Alice", "t"}, {"bob", "f"}}},
+			{
+				// The form of the pgjdbc 42.7.15 DatabaseMetaData.getTables query
+				Query: `SELECT c.relname FROM pg_catalog.pg_namespace n, pg_catalog.pg_class c
+WHERE c.relnamespace = n.oid AND n.nspname OPERATOR(pg_catalog.~~) 'public' AND c.relname OPERATOR(pg_catalog.~~) 'meta\_like%'
+AND c.relkind = 'r' ORDER BY c.relname;`,
+				Expected: []sql.Row{{"meta_like_tbl"}},
+			},
+		},
+	}, {
+		// Postgres parses ~~ and its siblings as generic operators: left-associative,
+		// same precedence as ||, and binding tighter than comparison, IN and LIKE.
+		Name: "~~ operator family precedence",
+		Assertions: []ScriptTestAssertion{
+			{Query: `SELECT 'abc' ~~ 'a' || '%';`, Expected: []sql.Row{{"false%"}}},
+			{Query: `SELECT 'abc' !~~ 'a' || '%', 'ABC' ~~* 'a' || '%', 'ABC' !~~* 'a' || '%';`, Expected: []sql.Row{{"true%", "false%", "true%"}}},
+			{Query: `SELECT 'a' ~~ 'b' IN (true);`, Expected: []sql.Row{{"f"}}},
+			{Query: `CREATE TABLE like_prec (id int PRIMARY KEY, s text);`},
+			{Query: `INSERT INTO like_prec VALUES (1, 'abc'), (2, 'xyz');`},
+			{Query: `SELECT id FROM like_prec WHERE s ~~ 'a' || '%';`, ExpectedErr: "argument of WHERE must be type boolean, not type text"},
+			{Query: `SELECT id FROM like_prec WHERE s ~~ ('a' || '%');`, Expected: []sql.Row{{int32(1)}}},
+			{Query: `SELECT 'abc' ~ 'a' || 'b';`, Expected: []sql.Row{{"trueb"}}},
+		},
+	}, {
+		Name: "~~ operator family with ANY and ALL",
+		Assertions: []ScriptTestAssertion{
+			{Query: `SELECT 'abc' ~~ ANY(ARRAY['x%','a%']), 'abc' ~~ ALL(ARRAY['x%','a%']), 'abc' !~~ ANY(ARRAY['x%','a%']), 'abc' !~~ ALL(ARRAY['x%','y%']);`, Expected: []sql.Row{{"t", "f", "t", "t"}}},
+			{Query: `SELECT 'ABC' ~~* ANY(ARRAY['x%','a%']), 'ABC' ~~* ALL(ARRAY['%b%','a%']), 'ABC' !~~* ANY(ARRAY['a%','A%']), 'ABC' !~~* ALL(ARRAY['x%','y%']);`, Expected: []sql.Row{{"t", "t", "f", "t"}}},
+			{Query: `SELECT 'abc' ~~ ANY(ARRAY['x%',NULL]), 'abc' ~~ ANY(ARRAY['a%',NULL]), 'abc' ~~ ALL(ARRAY['a%',NULL]);`, Expected: []sql.Row{{nil, "t", nil}}},
+			{Query: `SELECT 'abc' LIKE ANY(ARRAY['x%','a%']), 'ABC' NOT ILIKE ALL(ARRAY['x%','y%']);`, Expected: []sql.Row{{"t", "t"}}},
+			{Query: `CREATE TABLE like_any (id int PRIMARY KEY, s text);`},
+			{Query: `INSERT INTO like_any VALUES (1, 'Alice'), (2, 'bob'), (3, 'ALBERT'), (4, 'carol');`},
+			{Query: `CREATE TABLE like_pats (p text);`},
+			{Query: `INSERT INTO like_pats VALUES ('al%'), ('b%');`},
+			{Query: `SELECT id FROM like_any WHERE s ~~* ANY(ARRAY['al%','c%']) ORDER BY id;`, Expected: []sql.Row{{int32(1)}, {int32(3)}, {int32(4)}}},
+			{Query: `SELECT id FROM like_any WHERE s ~~ ANY(SELECT p FROM like_pats) ORDER BY id;`, Expected: []sql.Row{{int32(2)}}},
+			{Query: `SELECT id FROM like_any WHERE s !~~* ALL(SELECT p FROM like_pats) ORDER BY id;`, Expected: []sql.Row{{int32(4)}}},
+		},
+	}, {
+		// Postgres allows only btree operators in row comparisons.
+		Name: "~~ operator family with ANY and ALL on row constructors",
+		Assertions: []ScriptTestAssertion{
+			{Query: `SELECT ('a','b') LIKE ANY(SELECT 'a','b');`, ExpectedErr: "could not determine interpretation of row comparison operator ~~", ExpectedErrCode: "0A000"},
+			{Query: `SELECT ('a','b') ~~ ANY(SELECT 'a','b');`, ExpectedErr: "could not determine interpretation of row comparison operator ~~", ExpectedErrCode: "0A000"},
+			{Query: `SELECT ('A','B') NOT ILIKE ALL(SELECT 'x','y');`, ExpectedErr: "could not determine interpretation of row comparison operator !~~*", ExpectedErrCode: "0A000"},
+			{Query: `SELECT ('a','b') !~~* ALL(SELECT 'x','y');`, ExpectedErr: "could not determine interpretation of row comparison operator !~~*", ExpectedErrCode: "0A000"},
+		},
 	}})
 }
 

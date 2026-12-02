@@ -33,6 +33,26 @@ func TestSelect(t *testing.T) {
 			},
 		},
 		{
+			Name: "WHERE argument must be boolean",
+			SetUpScript: []string{
+				"CREATE TABLE where_bool (id int PRIMARY KEY, s text, v varchar(10), b boolean);",
+				"INSERT INTO where_bool VALUES (1, 'a', 'x', true), (2, 'b', 'y', false);",
+				"CREATE DOMAIN bool_dom AS boolean;",
+			},
+			Assertions: []ScriptTestAssertion{
+				{Query: "SELECT id FROM where_bool WHERE s;", ExpectedErr: "argument of WHERE must be type boolean, not type text", ExpectedErrCode: "42804"},
+				{Query: "SELECT id FROM where_bool WHERE v;", ExpectedErr: "argument of WHERE must be type boolean, not type character varying", ExpectedErrCode: "42804"},
+				{Query: "SELECT id FROM where_bool WHERE id;", ExpectedErr: "argument of WHERE must be type boolean, not type integer", ExpectedErrCode: "42804"},
+				{Query: "SELECT id FROM where_bool WHERE 1;", ExpectedErr: "argument of WHERE must be type boolean, not type integer", ExpectedErrCode: "42804"},
+				{Query: "UPDATE where_bool SET b = true WHERE s;", ExpectedErr: "argument of WHERE must be type boolean, not type text", ExpectedErrCode: "42804"},
+				{Query: "DELETE FROM where_bool WHERE id;", ExpectedErr: "argument of WHERE must be type boolean, not type integer", ExpectedErrCode: "42804"},
+				{Query: "SELECT id FROM where_bool WHERE b;", Expected: []sql.Row{{1}}},
+				{Query: "SELECT id FROM where_bool WHERE b::bool_dom;", Expected: []sql.Row{{1}}},
+				{Query: "SELECT id FROM where_bool WHERE NULL;", Expected: []sql.Row{}},
+				{Query: "SELECT id FROM where_bool WHERE id IN (SELECT id FROM where_bool WHERE s) ;", ExpectedErr: "argument of WHERE must be type boolean, not type text", ExpectedErrCode: "42804"},
+			},
+		},
+		{
 			Name: "SELECT DISTINCT ON",
 			SetUpScript: []string{
 				"CREATE TABLE test (v1 INT4, v2 INT4);",
