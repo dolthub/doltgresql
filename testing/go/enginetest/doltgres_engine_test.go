@@ -602,6 +602,7 @@ func TestNumericScripts(t *testing.T) {
 		"Ensure proper DECIMAL support (found by fuzzer)",                                                       // unsupported type: SET
 		"arithmetic bit operations on int, float and decimal types",                                             // the power operator is not yet supported
 		"division and int division operation on negative, small and big value for decimal type column of table", // numeric keys broken
+		"comparisons between signed and unsigned integers are exact",                                            // uses unsigned bigint
 	})
 	defer h.Close()
 	enginetest.TestNumericScripts(t, h)
