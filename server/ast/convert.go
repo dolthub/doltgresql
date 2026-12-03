@@ -351,6 +351,8 @@ func ConvertWithOptions(postgresStmt parser.Statement, options ConvertOptions) (
 		return nodeShowVar(ctx, stmt)
 	case *tree.Split:
 		return nodeSplit(ctx, stmt)
+	case *tree.LockTable:
+		return nodeLockTable(ctx, stmt)
 	case *tree.Truncate:
 		return nodeTruncate(ctx, stmt)
 	case *tree.UnionClause:
