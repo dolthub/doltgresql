@@ -354,15 +354,38 @@ func encodeTableNameForAddressMap(name doltdb.TableName) string {
 }
 
 // decodeTableNameForAddressMap decodes a previously-encoded table name from storage.
-func decodeTableNameForAddressMap(encodedName, schemaName string) (string, bool) {
+func decodeTableNameForAddressMap(encodedName []byte, schemaName string) (string, bool) {
+	if len(encodedName) == 0 {
+		return "", false
+	}
+
 	if schemaName == "" && encodedName[0] != 0 {
-		return encodedName, true
+		return string(encodedName), true
 	} else if schemaName != "" && encodedName[0] == 0 &&
 		len(encodedName) > len(schemaName)+2 &&
-		encodedName[1:len(schemaName)+1] == schemaName {
-		return encodedName[len(schemaName)+2:], true
+		string(encodedName[1:len(schemaName)+1]) == schemaName &&
+		encodedName[len(schemaName)+1] == 0 {
+		return string(encodedName[len(schemaName)+2:]), true
 	}
+
 	return "", false
+}
+
+// schemaKeyRange returns the half-open [start, stop) key range in an address map
+// covering all tables belonging to |schemaName|.
+func schemaKeyRange(schemaName string) (start, stop []byte) {
+	if schemaName == "" {
+		return []byte{1}, nil
+	}
+
+	start = make([]byte, len(schemaName)+2)
+	copy(start[1:], schemaName)
+
+	stop = make([]byte, len(schemaName)+2)
+	copy(stop[1:], schemaName)
+	stop[len(stop)-1] = 1
+
+	return start, stop
 }
 
 // RootTableMap is an address map alongside a schema name.
@@ -378,14 +401,13 @@ func (m RootTableMap) Get(ctx context.Context, name string) (hash.Hash, error) {
 
 // Iter calls the given callback for each table and hash contained in the map.
 func (m RootTableMap) Iter(ctx context.Context, cb func(string, hash.Hash) (bool, error)) error {
-	var stop bool
-	return m.AddressMap.IterAll(ctx, func(n string, a hash.Hash) error {
-		n, ok := decodeTableNameForAddressMap(n, m.schemaName)
-		if !stop && ok {
-			var err error
-			stop, err = cb(n, a)
-			return err
+	start, stop := schemaKeyRange(m.schemaName)
+	return m.AddressMap.IterKeyRangeBytes(ctx, start, stop, func(n []byte, a hash.Hash) (bool, error) {
+		name, ok := decodeTableNameForAddressMap(n, m.schemaName)
+		if !ok {
+			return false, nil
 		}
-		return nil
+
+		return cb(name, a)
 	})
 }
