@@ -2642,6 +2642,78 @@ func TestSystemInformationFunctions(t *testing.T) {
 				},
 			},
 		},
+		{
+			Name: "pg_options_to_table",
+			SetUpScript: []string{
+				`CREATE TABLE opts (k INT PRIMARY KEY, o TEXT[]);`,
+				`INSERT INTO opts VALUES (1, ARRAY['b=1', 'a']), (2, NULL), (3, ARRAY[]::text[]), (4, ARRAY['z=it''s']);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					// Entries are split at the first "=", and an entry without one has a NULL value
+					Query:            `SELECT * FROM pg_options_to_table(ARRAY['fillfactor=70', 'a=b=c', 'noval'])`,
+					ExpectedColNames: []string{"option_name", "option_value"},
+					Expected:         []sql.Row{{"fillfactor", "70"}, {"a", "b=c"}, {"noval", nil}},
+				},
+				{
+					Query:    `SELECT option_value FROM pg_options_to_table('{x=1}'::text[])`,
+					Expected: []sql.Row{{"1"}},
+				},
+				{
+					Query:    `SELECT o.option_name FROM pg_options_to_table(ARRAY['x=1', 'y=2']) AS o WHERE o.option_value = '2'`,
+					Expected: []sql.Row{{"y"}},
+				},
+				{
+					Query:    `SELECT * FROM pg_options_to_table(NULL)`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT * FROM pg_options_to_table(ARRAY[NULL, 'x=1'])`,
+					Expected: []sql.Row{{"x", "1"}},
+				},
+				{
+					// In a SELECT list, each row is a record
+					Query:    `SELECT pg_options_to_table(ARRAY['x=1', 'y'])`,
+					Expected: []sql.Row{{[]any{"x", "1"}}, {[]any{"y", nil}}},
+				},
+				{
+					// The form that pg_dump uses, correlated with the outer table
+					Query: `SELECT k, array_to_string(ARRAY(SELECT quote_ident(option_name) || ' ' || quote_literal(option_value) FROM pg_options_to_table(o) ORDER BY option_name), ', ') FROM opts ORDER BY k`,
+					Expected: []sql.Row{
+						{1, `"b" '1'`},
+						{2, ""},
+						{3, ""},
+						{4, `"z" 'it''s'`},
+					},
+				},
+			},
+		},
+		{
+			Name: "quote_literal and quote_nullable",
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT quote_literal('abc'), quote_literal('it''s'), quote_literal(E'back\\slash'), quote_literal('')`,
+					Expected: []sql.Row{{`'abc'`, `'it''s'`, `E'back\\slash'`, `''`}},
+				},
+				{
+					// As in PostgreSQL, the value is converted using its cast to text, so true becomes 'true'
+					Query:    `SELECT quote_literal(42), quote_literal(1.5::numeric), quote_literal(true), quote_literal('2024-01-02'::date)`,
+					Expected: []sql.Row{{`'42'`, `'1.5'`, `'true'`, `'2024-01-02'`}},
+				},
+				{
+					Query:    `SELECT quote_literal(NULL::text) IS NULL, quote_literal(NULL::int) IS NULL`,
+					Expected: []sql.Row{{"t", "t"}},
+				},
+				{
+					Query:    `SELECT quote_nullable('it''s'), quote_nullable(42), quote_nullable(NULL::text), quote_nullable(NULL::int)`,
+					Expected: []sql.Row{{`'it''s'`, `'42'`, `NULL`, `NULL`}},
+				},
+				{
+					Query:    `SELECT pg_typeof(quote_literal('abc'))`,
+					Expected: []sql.Row{{"text"}},
+				},
+			},
+		},
 	})
 }
 
