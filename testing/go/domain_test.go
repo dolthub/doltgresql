@@ -273,6 +273,100 @@ func TestDomain(t *testing.T) {
 			},
 		},
 		{
+			Name: "drop domain with dependent types",
+			SetUpScript: []string{
+				`CREATE DOMAIN d_base AS integer;`,
+				`CREATE DOMAIN d_child AS d_base CHECK (VALUE > 0);`,
+				`CREATE DOMAIN d_arr AS d_base[];`,
+				`CREATE TYPE d_comp AS (f1 d_base, f2 text);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:       `DROP DOMAIN d_base;`,
+					ExpectedErr: `cannot drop type d_base because other objects depend on it`,
+				},
+				{
+					Query:    `SELECT typname FROM pg_type WHERE typname IN ('d_base', 'd_child', 'd_arr', 'd_comp') ORDER BY typname;`,
+					Expected: []sql.Row{{"d_arr"}, {"d_base"}, {"d_child"}, {"d_comp"}},
+				},
+				{
+					Query:    `DROP DOMAIN d_child;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:       `DROP DOMAIN d_base;`,
+					ExpectedErr: `cannot drop type d_base because other objects depend on it`,
+				},
+				{
+					Query:    `DROP DOMAIN d_arr;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:       `DROP DOMAIN d_base;`,
+					ExpectedErr: `cannot drop type d_base because other objects depend on it`,
+				},
+				{
+					Query:    `DROP TYPE d_comp;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `DROP DOMAIN d_base;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT count(*) FROM pg_type WHERE typname LIKE 'd\_%';`,
+					Expected: []sql.Row{{0}},
+				},
+			},
+		},
+		{
+			Name: "drop domain used by another domain keeps pg_type readable",
+			SetUpScript: []string{
+				`CREATE DOMAIN domaindroptest int4;`,
+				`CREATE DOMAIN dependenttypetest domaindroptest;`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:       `DROP DOMAIN domaindroptest;`,
+					ExpectedErr: `cannot drop type domaindroptest because other objects depend on it`,
+				},
+				{
+					// The total count changes whenever built-in types are added, so we only verify that pg_type can be read
+					Query:            `SELECT count(*) FROM pg_type;`,
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    `SELECT typname FROM pg_type WHERE typname IN ('domaindroptest', 'dependenttypetest') ORDER BY typname;`,
+					Expected: []sql.Row{{"dependenttypetest"}, {"domaindroptest"}},
+				},
+			},
+		},
+		{
+			Name: "drop type with dependent domain",
+			SetUpScript: []string{
+				`CREATE TYPE mood AS ENUM ('sad', 'happy');`,
+				`CREATE DOMAIN happy_mood AS mood;`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:       `DROP TYPE mood;`,
+					ExpectedErr: `cannot drop type mood because other objects depend on it`,
+				},
+				{
+					Query:    `SELECT typname FROM pg_type WHERE typname IN ('mood', 'happy_mood') ORDER BY typname;`,
+					Expected: []sql.Row{{"happy_mood"}, {"mood"}},
+				},
+				{
+					Query:    `DROP DOMAIN happy_mood;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `DROP TYPE mood;`,
+					Expected: []sql.Row{},
+				},
+			},
+		},
+		{
 			Name: "domain array type column",
 			SetUpScript: []string{
 				`CREATE DOMAIN vc4 AS varchar(4);`,

@@ -483,6 +483,9 @@ func (pgs *TypeCollection) IterateTypes(ctx context.Context, f func(typ *pgtypes
 			return nil
 		}
 	})
+	if err == io.EOF {
+		return nil
+	}
 	return err
 }
 
