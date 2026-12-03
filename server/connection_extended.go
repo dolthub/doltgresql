@@ -387,6 +387,11 @@ func extractBindVarTypes(ctx *sql.Context, queryPlan sql.Node) ([]uint32, error)
 
 	transform.InspectExpressionsWithNode(ctx, queryPlan, extractBindVars)
 
+	// EXPLAIN reports no children, so the walk above never reaches the query that it describes.
+	if describe, ok := queryPlan.(*plan.DescribeQuery); ok {
+		transform.InspectExpressionsWithNode(ctx, describe.Query(), extractBindVars)
+	}
+
 	// Insert source and duplicate-update expressions belong to disjoint child nodes.
 	if insert, ok := queryPlan.(*plan.InsertInto); ok {
 		transform.InspectExpressionsWithNode(ctx, insert.Source, extractBindVars)

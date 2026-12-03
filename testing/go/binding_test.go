@@ -689,3 +689,34 @@ func TestBindingExplicitCastToTimestamptzPreservesOffset(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 }
+
+// TestBindingExplain verifies that EXPLAIN of a statement with bind parameters reports its parameters and binds them,
+// rather than panicking (https://github.com/dolthub/doltgresql/issues/3875).
+func TestBindingExplain(t *testing.T) {
+	ctx, connection, controller := CreateServer(t, "postgres")
+	defer func() {
+		connection.Close(ctx)
+		controller.Stop()
+		require.NoError(t, controller.WaitForStop())
+	}()
+	conn := connection.Default
+
+	_, err := connection.Exec(ctx, "CREATE TABLE t (id INT PRIMARY KEY, v TEXT);")
+	require.NoError(t, err)
+
+	sql := "EXPLAIN SELECT v FROM t WHERE id = $1"
+	for _, paramOID := range []uint32{pgtype.Int4OID, 0} {
+		result := conn.PgConn().ExecParams(ctx, sql, [][]byte{[]byte("1")}, []uint32{paramOID}, []int16{0}, nil).Read()
+		require.NoError(t, result.Err, "parameter OID %d", paramOID)
+		assert.NotEmpty(t, result.Rows, "parameter OID %d", paramOID)
+	}
+
+	// The prepared statement must describe its parameter, which is what drivers such as pgx check before binding.
+	description, err := conn.PgConn().Prepare(ctx, "explain_bind", sql, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []uint32{pgtype.Int4OID}, description.ParamOIDs)
+
+	var plan string
+	require.NoError(t, conn.QueryRow(ctx, sql, 1).Scan(&plan))
+	assert.NotEmpty(t, plan)
+}

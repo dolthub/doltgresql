@@ -377,6 +377,10 @@ func (h *DoltgresHandler) convertBindParameters(ctx *sql.Context, types []uint32
 			return nil, err
 		}
 	}
+	// Each bound value needs a type, so a statement whose parameters were not all found cannot be bound.
+	if len(types) < len(values) {
+		return nil, errors.Errorf("bind message supplies %d parameters, but the prepared statement has %d", len(values), len(types))
+	}
 	for i := range values {
 		formatCode := formatCodes[i]
 		dgType, err := typeColl.GetType(ctx, id.Type(id.Cache().ToInternal(types[i])))
