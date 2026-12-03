@@ -28,6 +28,7 @@ import (
 	"github.com/dolthub/dolt/go/libraries/doltcore/doltdb"
 	"github.com/dolthub/dolt/go/libraries/doltcore/schema"
 	"github.com/dolthub/dolt/go/store/hash"
+	"github.com/dolthub/dolt/go/store/prolly"
 	"github.com/dolthub/dolt/go/store/prolly/tree"
 	"github.com/dolthub/dolt/go/store/types"
 
@@ -151,6 +152,10 @@ func validateSchemaForCreate(existingSchemas []schema.DatabaseSchema, dbSchema s
 		}
 	}
 	return nil
+}
+
+func (root *RootValue) TableAddressMap(ctx context.Context) (prolly.AddressMap, error) {
+	return root.st.GetAddressMap(root.vrw, root.ns)
 }
 
 func (root *RootValue) TableListHash() uint64 {

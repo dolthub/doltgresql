@@ -172,8 +172,8 @@ func (r RootStorage) GetFeatureVersion() doltdb.FeatureVersion {
 	return doltdb.FeatureVersion(r.SRV.FeatureVersion())
 }
 
-// getAddressMap returns the address map from within this storage object.
-func (r RootStorage) getAddressMap(vrw types.ValueReadWriter, ns tree.NodeStore) (prolly.AddressMap, error) {
+// GetAddressMap returns the address map from within this storage object.
+func (r RootStorage) GetAddressMap(vrw types.ValueReadWriter, ns tree.NodeStore) (prolly.AddressMap, error) {
 	tbytes := r.SRV.TablesBytes()
 	node, _, err := shim.NodeFromValue(types.SerialMessage(tbytes))
 	if err != nil {
@@ -184,7 +184,7 @@ func (r RootStorage) getAddressMap(vrw types.ValueReadWriter, ns tree.NodeStore)
 
 // GetTablesMap returns the tables map from within this storage object.
 func (r RootStorage) GetTablesMap(ctx context.Context, vrw types.ValueReadWriter, ns tree.NodeStore, databaseSchema string) (RootTableMap, error) {
-	am, err := r.getAddressMap(vrw, ns)
+	am, err := r.GetAddressMap(vrw, ns)
 	if err != nil {
 		return RootTableMap{}, err
 	}
@@ -216,7 +216,7 @@ func (r RootStorage) GetCollation(ctx context.Context) (schema.Collation, error)
 
 // EditTablesMap edits the table map within storage.
 func (r RootStorage) EditTablesMap(ctx context.Context, vrw types.ValueReadWriter, ns tree.NodeStore, edits []TableEdit) (RootStorage, error) {
-	am, err := r.getAddressMap(vrw, ns)
+	am, err := r.GetAddressMap(vrw, ns)
 	if err != nil {
 		return RootStorage{}, err
 	}
