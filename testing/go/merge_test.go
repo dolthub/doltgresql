@@ -378,5 +378,60 @@ func TestMerge(t *testing.T) {
 				},
 			},
 		},
+		{
+			Name: "merge a schema change into a table whose CHECK uses jsonb operators",
+			SetUpScript: []string{
+				"CREATE TABLE objects (id text PRIMARY KEY, project_id text NOT NULL, body jsonb NOT NULL, CHECK (body->>'left' <> 'forbidden'), CHECK (body ? 'left'), CHECK (body->'left' IS NOT NULL))",
+				"INSERT INTO objects VALUES ('r1', 'p1', '{\"left\": \"a\"}')",
+				"SELECT DOLT_COMMIT('-Am', 'base')",
+				"SELECT DOLT_BRANCH('src')",
+				"SELECT DOLT_CHECKOUT('src')",
+				"ALTER TABLE objects ADD COLUMN extra text",
+				"UPDATE objects SET extra = 'x' WHERE id = 'r1'",
+				"SELECT DOLT_COMMIT('-Am', 'add column')",
+				"SELECT DOLT_CHECKOUT('main')",
+				"UPDATE objects SET project_id = 'p2' WHERE id = 'r1'",
+				"SELECT DOLT_COMMIT('-Am', 'edit')",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "SELECT strpos(DOLT_MERGE('src', '-m', 'merge src')::text, '0,0,\"merge successful\"') > 1",
+					Expected: []sql.Row{{"t"}},
+				},
+				{
+					Query:    "SELECT id, project_id, body, extra FROM objects",
+					Expected: []sql.Row{{"r1", "p2", `{"left": "a"}`, "x"}},
+				},
+				{
+					Query:       "INSERT INTO objects VALUES ('r2', 'p1', '{\"left\": \"forbidden\"}', 'y')",
+					ExpectedErr: "violated",
+				},
+			},
+		},
+		{
+			Name: "merge a CHECK with a jsonb operator added on the other branch",
+			SetUpScript: []string{
+				"CREATE TABLE objects (id text PRIMARY KEY, body jsonb NOT NULL)",
+				"INSERT INTO objects VALUES ('r1', '{\"left\": \"a\"}')",
+				"SELECT DOLT_COMMIT('-Am', 'base')",
+				"SELECT DOLT_BRANCH('src')",
+				"SELECT DOLT_CHECKOUT('src')",
+				"ALTER TABLE objects ADD CONSTRAINT left_ok CHECK (body->>'left' <> 'forbidden')",
+				"SELECT DOLT_COMMIT('-Am', 'add check')",
+				"SELECT DOLT_CHECKOUT('main')",
+				"ALTER TABLE objects ADD COLUMN extra text",
+				"SELECT DOLT_COMMIT('-Am', 'add column')",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "SELECT strpos(DOLT_MERGE('src', '-m', 'merge src')::text, '0,0,\"merge successful\"') > 1",
+					Expected: []sql.Row{{"t"}},
+				},
+				{
+					Query:       "INSERT INTO objects VALUES ('r2', '{\"left\": \"forbidden\"}', 'y')",
+					ExpectedErr: "violated",
+				},
+			},
+		},
 	})
 }
