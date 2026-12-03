@@ -371,23 +371,6 @@ func decodeTableNameForAddressMap(encodedName []byte, schemaName string) (string
 	return "", false
 }
 
-// schemaKeyRange returns the half-open [start, stop) key range in an address map
-// covering all tables belonging to |schemaName|.
-func schemaKeyRange(schemaName string) (start, stop []byte) {
-	if schemaName == "" {
-		return []byte{1}, nil
-	}
-
-	start = make([]byte, len(schemaName)+2)
-	copy(start[1:], schemaName)
-
-	stop = make([]byte, len(schemaName)+2)
-	copy(stop[1:], schemaName)
-	stop[len(stop)-1] = 1
-
-	return start, stop
-}
-
 // RootTableMap is an address map alongside a schema name.
 type RootTableMap struct {
 	prolly.AddressMap
@@ -401,7 +384,7 @@ func (m RootTableMap) Get(ctx context.Context, name string) (hash.Hash, error) {
 
 // Iter calls the given callback for each table and hash contained in the map.
 func (m RootTableMap) Iter(ctx context.Context, cb func(string, hash.Hash) (bool, error)) error {
-	start, stop := schemaKeyRange(m.schemaName)
+	start, stop := doltdb.SchemaKeyRange(m.schemaName)
 	return m.AddressMap.IterKeyRangeBytes(ctx, start, stop, func(n []byte, a hash.Hash) (bool, error) {
 		name, ok := decodeTableNameForAddressMap(n, m.schemaName)
 		if !ok {
