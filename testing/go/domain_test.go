@@ -367,6 +367,34 @@ func TestDomain(t *testing.T) {
 			},
 		},
 		{
+			Name: "drop type with unresolvable domain in collection",
+			SetUpScript: []string{
+				`CREATE TEMP TABLE recur1 (f1 int);`,
+				`CREATE DOMAIN array_of_recur1 AS recur1[];`,
+				`DROP TABLE recur1;`,
+				`CREATE TYPE pp_colors AS ENUM ('green', 'blue', 'black');`,
+				`CREATE TYPE pp_rectype AS (a int, b int);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `DROP TYPE pp_colors;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CREATE TABLE pp_recpart (a pp_rectype);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `DROP TABLE pp_recpart;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `DROP TYPE pp_rectype;`,
+					Expected: []sql.Row{},
+				},
+			},
+		},
+		{
 			Name: "domain array type column",
 			SetUpScript: []string{
 				`CREATE DOMAIN vc4 AS varchar(4);`,
