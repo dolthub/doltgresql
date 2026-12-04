@@ -18,9 +18,8 @@ import (
 	"maps"
 	"strings"
 
-	"golang.org/x/text/cases"
-
 	vitess "github.com/dolthub/vitess/go/vt/sqlparser"
+	"golang.org/x/text/cases"
 
 	"github.com/dolthub/doltgresql/core/id"
 	"github.com/dolthub/doltgresql/postgres/parser/sem/tree"
