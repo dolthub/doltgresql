@@ -35,6 +35,7 @@ func InitPgParameterAcl() {
 type PgParameterAclHandler struct{}
 
 var _ tables.Handler = PgParameterAclHandler{}
+var _ tables.IndexedTableHandler = PgParameterAclHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgParameterAclHandler) Name() string {
@@ -43,10 +44,23 @@ func (p PgParameterAclHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgParameterAclHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// pg_parameter_acl is currently empty, since GRANT ... ON PARAMETER is not supported.
 	// This table is also empty in vanilla Postgres by default.
 	// TODO: fill this in when parameter privileges are supported
 	return emptyRowIter()
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgParameterAclHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgParameterAclName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgParameterAclHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

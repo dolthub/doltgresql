@@ -38,6 +38,7 @@ func InitPgDatabase() {
 type PgDatabaseHandler struct{}
 
 var _ tables.Handler = PgDatabaseHandler{}
+var _ tables.IndexedTableHandler = PgDatabaseHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgDatabaseHandler) Name() string {
@@ -46,6 +47,9 @@ func (p PgDatabaseHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgDatabaseHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// TODO: Should the catalog be passed to RowIter like it is for the information_schema tables RowIter?
 	doltSession := dsess.DSessFromSess(ctx.Session)
 	databases := doltSession.Provider().AllDatabases(ctx)
@@ -65,6 +69,16 @@ func (p PgDatabaseHandler) RowIter(ctx *sql.Context, partition sql.Partition) (s
 		dbs: dbs,
 		idx: 0,
 	}, nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgDatabaseHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgDatabaseName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgDatabaseHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

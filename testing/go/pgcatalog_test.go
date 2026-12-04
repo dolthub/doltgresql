@@ -685,8 +685,8 @@ func TestPgClass(t *testing.T) {
 					Query: "SELECT relname from pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON c.relnamespace = n.oid  WHERE n.nspname = 'pg_catalog' LIMIT 3;",
 					Expected: []sql.Row{
 						{"pg_aggregate"},
+						{"pg_am_oid_index"},
 						{"pg_am"},
-						{"pg_amop"},
 					},
 				},
 				{
@@ -1807,6 +1807,121 @@ func TestPgIdentFileMappings(t *testing.T) {
 func TestPgIndex(t *testing.T) {
 	RunScripts(t, []ScriptTest{
 		{
+			Name: "system catalogs have a unique index on oid",
+			Assertions: []ScriptTestAssertion{
+				{
+					// From the sanity_check regression test
+					Query: `SELECT relname, nspname
+ FROM pg_class c LEFT JOIN pg_namespace n ON n.oid = relnamespace JOIN pg_attribute a ON (attrelid = c.oid AND attname = 'oid')
+ WHERE relkind = 'r' and c.oid < 16384
+     AND ((nspname ~ '^pg_') IS NOT FALSE)
+     AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE indrelid = c.oid
+                     AND indkey[0] = a.attnum AND indnatts = 1
+                     AND indisunique AND indimmediate);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT indexrelid::regclass, indrelid::regclass, indnatts, indkey, indisunique, indisprimary, indimmediate FROM pg_index WHERE indrelid = 'pg_catalog.pg_proc'::regclass;`,
+					Expected: []sql.Row{{"pg_proc_oid_index", "pg_proc", 1, "1", "t", "f", "t"}},
+				},
+				{
+					Query:    `SELECT relname, relkind FROM pg_class WHERE relname = 'pg_proc_oid_index';`,
+					Expected: []sql.Row{{"pg_proc_oid_index", "i"}},
+				},
+				{
+					Query:    `SELECT relhasindex FROM pg_class WHERE oid = 'pg_catalog.pg_am'::regclass;`,
+					Expected: []sql.Row{{"t"}},
+				},
+				{
+					// Catalog views do not have indexes
+					Query:    `SELECT count(*) FROM pg_index WHERE indrelid = 'pg_catalog.pg_roles'::regclass;`,
+					Expected: []sql.Row{{0}},
+				},
+			},
+		},
+		{
+			Name: "system catalog oid indexes support lookups",
+			SetUpScript: []string{
+				`CREATE TYPE oid_idx_mood AS ENUM ('sad', 'ok', 'happy');`,
+				`CREATE FUNCTION oid_idx_fn() RETURNS INT AS $$ SELECT 1 $$ LANGUAGE sql;`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT oid, amname FROM pg_am WHERE oid = 403;`,
+					Expected: []sql.Row{{403, "btree"}},
+				},
+				{
+					Query: `EXPLAIN SELECT oid, amname FROM pg_am WHERE oid = 403;`,
+					Expected: []sql.Row{
+						{"Project"},
+						{" ├─ columns: [pg_am.oid, pg_am.amname]"},
+						{" └─ Filter"},
+						{"     ├─ pg_am.oid = 403"},
+						{"     └─ IndexedTableAccess(pg_am)"},
+						{"         ├─ index: [pg_am.oid]"},
+						{"         └─ filters: [{[{AccessMethod:[\"btree\"]}, {AccessMethod:[\"btree\"]}]}]"},
+					},
+				},
+				{
+					Query:    `SELECT amname FROM pg_am WHERE oid IN (2, 405, 1234567) ORDER BY 1;`,
+					Expected: []sql.Row{{"hash"}, {"heap"}},
+				},
+				{
+					Query:    `SELECT amname FROM pg_am WHERE oid > 403 AND oid <= 783 ORDER BY oid;`,
+					Expected: []sql.Row{{"hash"}, {"gist"}},
+				},
+				{
+					Query:    `SELECT amname FROM pg_am WHERE oid >= 403 AND oid < 783 ORDER BY oid;`,
+					Expected: []sql.Row{{"btree"}, {"hash"}},
+				},
+				{
+					Query:    `SELECT amname FROM pg_am WHERE oid < 403 ORDER BY oid;`,
+					Expected: []sql.Row{{"heap"}},
+				},
+				{
+					Query:    `SELECT proname FROM pg_proc WHERE oid = 'oid_idx_fn'::regproc;`,
+					Expected: []sql.Row{{"oid_idx_fn"}},
+				},
+				{
+					Query:    `SELECT p2.proname FROM pg_proc p1 JOIN pg_proc p2 ON p1.oid = p2.oid WHERE p1.proname = 'oid_idx_fn';`,
+					Expected: []sql.Row{{"oid_idx_fn"}},
+				},
+				{
+					Query: `EXPLAIN SELECT p2.proname FROM pg_proc p1 JOIN pg_proc p2 ON p1.oid = p2.oid WHERE p1.proname = 'oid_idx_fn';`,
+					Expected: []sql.Row{
+						{"Project"},
+						{" ├─ columns: [p2.proname]"},
+						{" └─ LookupJoin"},
+						{"     ├─ Filter"},
+						{"     │   ├─ p1.proname = 'oid_idx_fn'"},
+						{"     │   └─ TableAlias(p1)"},
+						{"     │       └─ Table"},
+						{"     │           └─ name: pg_proc"},
+						{"     └─ TableAlias(p2)"},
+						{"         └─ IndexedTableAccess(pg_proc)"},
+						{"             ├─ index: [pg_proc.oid]"},
+						{"             └─ keys: p1.oid"},
+					},
+				},
+				{
+					Query:    `SELECT datname FROM pg_database WHERE oid = (SELECT oid FROM pg_database WHERE datname = 'postgres');`,
+					Expected: []sql.Row{{"postgres"}},
+				},
+				{
+					Query:    `SELECT e2.enumlabel FROM pg_enum e1 JOIN pg_enum e2 ON e1.oid = e2.oid WHERE e1.enumlabel IN ('sad', 'happy') ORDER BY 1;`,
+					Expected: []sql.Row{{"happy"}, {"sad"}},
+				},
+				{
+					Query:    `SELECT (SELECT count(*) FROM pg_opclass c JOIN pg_am a ON a.oid = c.opcmethod) = (SELECT count(*) FROM pg_opclass);`,
+					Expected: []sql.Row{{"t"}},
+				},
+				{
+					Query:    `SELECT count(*) FROM pg_amop WHERE oid = 1;`,
+					Expected: []sql.Row{{0}},
+				},
+			},
+		},
+		{
 			Name: "pg_index",
 			SetUpScript: []string{
 				`CREATE SCHEMA testschema;`,
@@ -1822,9 +1937,9 @@ func TestPgIndex(t *testing.T) {
 						WHERE n.nspname = 'testschema' and left(c.relname, 5) <> 'dolt_'
 						ORDER BY 1;`,
 					Expected: []sql.Row{
-						{1067629180, 3120782595, 1, 1, "t", "f", "t", "f", "f", "f", "t", "f", "t", "t", "f", "1", "0", "15009", "0", nil, nil},
-						{2070175302, 3120782595, 1, 1, "t", "f", "f", "f", "f", "f", "t", "f", "t", "t", "f", "2", "0", "15009", "0", nil, nil},
-						{3185790121, 1784425749, 2, 2, "t", "f", "t", "f", "f", "f", "t", "f", "t", "t", "f", "1 2", "0 0", "15009 15009", "0 0", nil, nil},
+						{1067629180, 3120782595, 1, 1, "t", "f", "t", "f", "t", "f", "t", "f", "t", "t", "f", "1", "0", "15009", "0", nil, nil},
+						{2070175302, 3120782595, 1, 1, "t", "f", "f", "f", "t", "f", "t", "f", "t", "t", "f", "2", "0", "15009", "0", nil, nil},
+						{3185790121, 1784425749, 2, 2, "t", "f", "t", "f", "t", "f", "t", "f", "t", "t", "f", "1 2", "0 0", "15009 15009", "0 0", nil, nil},
 					},
 				},
 				{ // Different cases and quoted, so it fails
@@ -6152,7 +6267,7 @@ func TestPgIndexIndexes(t *testing.T) {
 					Query: `SELECT * FROM pg_catalog.pg_index i 
 WHERE i.indrelid = 1496157034 order by 1`,
 					Expected: []sql.Row{
-						{3992679530, 1496157034, 1, 1, "t", "f", "t", "f", "f", "f", "t", "f", "t", "t", "f", "1", "0", "15009", "0", nil, nil},
+						{3992679530, 1496157034, 1, 1, "t", "f", "t", "f", "t", "f", "t", "f", "t", "t", "f", "1", "0", "15009", "0", nil, nil},
 						{4052612617, 1496157034, 1, 1, "f", "f", "f", "f", "f", "f", "t", "f", "t", "t", "f", "2", "0", "15009", "0", nil, nil},
 					},
 				},

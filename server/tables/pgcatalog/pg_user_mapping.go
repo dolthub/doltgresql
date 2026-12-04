@@ -35,6 +35,7 @@ func InitPgUserMapping() {
 type PgUserMappingHandler struct{}
 
 var _ tables.Handler = PgUserMappingHandler{}
+var _ tables.IndexedTableHandler = PgUserMappingHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgUserMappingHandler) Name() string {
@@ -43,10 +44,23 @@ func (p PgUserMappingHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgUserMappingHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// pg_user_mapping is currently empty, since foreign data wrappers are not supported.
 	// This table is also empty in vanilla Postgres by default.
 	// TODO: fill this in when foreign data wrappers are supported
 	return emptyRowIter()
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgUserMappingHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgUserMappingName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgUserMappingHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

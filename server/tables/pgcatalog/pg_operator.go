@@ -38,6 +38,7 @@ func InitPgOperator() {
 type PgOperatorHandler struct{}
 
 var _ tables.Handler = PgOperatorHandler{}
+var _ tables.IndexedTableHandler = PgOperatorHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgOperatorHandler) Name() string {
@@ -46,6 +47,9 @@ func (p PgOperatorHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgOperatorHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// TODO: fill this in from the operator framework's built-in operators
 	operatorCollection, err := core.GetOperatorsCollectionFromContext(ctx, "")
 	if err != nil {
@@ -60,6 +64,16 @@ func (p PgOperatorHandler) RowIter(ctx *sql.Context, partition sql.Partition) (s
 		return nil, err
 	}
 	return &pgOperatorRowIter{ops: ops}, nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgOperatorHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgOperatorName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgOperatorHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

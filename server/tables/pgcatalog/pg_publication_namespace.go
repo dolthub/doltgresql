@@ -35,6 +35,7 @@ func InitPgPublicationNamespace() {
 type PgPublicationNamespaceHandler struct{}
 
 var _ tables.Handler = PgPublicationNamespaceHandler{}
+var _ tables.IndexedTableHandler = PgPublicationNamespaceHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgPublicationNamespaceHandler) Name() string {
@@ -43,9 +44,22 @@ func (p PgPublicationNamespaceHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgPublicationNamespaceHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// pg_publication_namespace is currently empty, since CREATE PUBLICATION (logical replication publishing) is not supported.
 	// TODO: fill this in when publications are supported
 	return emptyRowIter()
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgPublicationNamespaceHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgPublicationNamespaceName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgPublicationNamespaceHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

@@ -35,6 +35,7 @@ func InitPgDefaultAcl() {
 type PgDefaultAclHandler struct{}
 
 var _ tables.Handler = PgDefaultAclHandler{}
+var _ tables.IndexedTableHandler = PgDefaultAclHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgDefaultAclHandler) Name() string {
@@ -43,10 +44,23 @@ func (p PgDefaultAclHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgDefaultAclHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// pg_default_acl is currently empty, since ALTER DEFAULT PRIVILEGES is not supported.
 	// This table is also empty in vanilla Postgres until default privileges are altered.
 	// TODO: fill this in when ALTER DEFAULT PRIVILEGES is supported
 	return emptyRowIter()
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgDefaultAclHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgDefaultAclName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgDefaultAclHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

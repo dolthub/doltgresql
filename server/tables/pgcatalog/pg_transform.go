@@ -35,6 +35,7 @@ func InitPgTransform() {
 type PgTransformHandler struct{}
 
 var _ tables.Handler = PgTransformHandler{}
+var _ tables.IndexedTableHandler = PgTransformHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgTransformHandler) Name() string {
@@ -43,10 +44,23 @@ func (p PgTransformHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgTransformHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// pg_transform is currently empty, since transforms are not supported.
 	// This table is also empty in vanilla Postgres by default.
 	// TODO: fill this in when transforms are supported
 	return emptyRowIter()
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgTransformHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgTransformName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgTransformHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.
