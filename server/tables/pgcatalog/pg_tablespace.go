@@ -84,11 +84,11 @@ func (iter *pgTablespaceRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 	ts := iter.tablespaces[iter.idx-1]
 
 	return sql.Row{
-		ts.oid,  // oid
-		ts.name, // spcname
-		id.Null, // spcowner (TODO: owner)
-		nil,     // spcacl
-		nil,     // spcoptions
+		ts.oid,              // oid
+		ts.name,             // spcname
+		bootstrapOwnerOid(), // spcowner (TODO: owner)
+		nil,                 // spcacl
+		nil,                 // spcoptions
 	}, nil
 }
 

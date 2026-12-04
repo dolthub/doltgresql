@@ -639,21 +639,21 @@ func TestPgClass(t *testing.T) {
 				{
 					Query: `SELECT * FROM "pg_catalog"."pg_class" WHERE relname='testing' order by 1;`,
 					Expected: []sql.Row{
-						{3120782595, "testing", 2638679668, 1465967728, 0, 0, 2, 0, 0, 0, float32(0), 0, 0, "t", "f", "p", "r", 0, 0, "f", "f", "f", "f", "f", "t", "d", "f", 0, 0, 0, nil, nil, nil},
+						{3120782595, "testing", 2638679668, 1465967728, 0, 3676603549, 2, 0, 0, 0, float32(0), 0, 0, "t", "f", "p", "r", 0, 0, "f", "f", "f", "f", "f", "t", "d", "f", 0, 0, 0, nil, nil, nil},
 					},
 				},
 				// Index
 				{
 					Query: `SELECT * FROM "pg_catalog"."pg_class" WHERE relname='testing_pkey';`,
 					Expected: []sql.Row{
-						{1067629180, "testing_pkey", 2638679668, 0, 0, 0, 403, 0, 0, 0, float32(0), 0, 0, "f", "f", "p", "i", 0, 0, "f", "f", "f", "f", "f", "t", "d", "f", 0, 0, 0, nil, nil, nil},
+						{1067629180, "testing_pkey", 2638679668, 0, 0, 3676603549, 403, 0, 0, 0, float32(0), 0, 0, "f", "f", "p", "i", 0, 0, "f", "f", "f", "f", "f", "t", "d", "f", 0, 0, 0, nil, nil, nil},
 					},
 				},
 				// View
 				{
 					Query: `SELECT * FROM "pg_catalog"."pg_class" WHERE relname='testview';`,
 					Expected: []sql.Row{
-						{887295443, "testview", 2638679668, 1465967728, 0, 0, 0, 0, 0, 0, float32(0), 0, 0, "f", "f", "p", "v", 0, 0, "f", "f", "f", "f", "f", "t", "d", "f", 0, 0, 0, nil, nil, nil},
+						{887295443, "testview", 2638679668, 1465967728, 0, 3676603549, 0, 0, 0, 0, float32(0), 0, 0, "f", "f", "p", "v", 0, 0, "f", "f", "f", "f", "f", "t", "d", "f", 0, 0, 0, nil, nil, nil},
 					},
 				},
 				{ // Different cases and quoted, so it fails
@@ -757,19 +757,19 @@ func TestPgClass(t *testing.T) {
 				{
 					Query: `SELECT * FROM "pg_catalog"."pg_class" WHERE oid='testschema.testing'::regclass;`,
 					Expected: []sql.Row{
-						{3120782595, "testing", 2638679668, 1465967728, 0, 0, 2, 0, 0, 0, float32(0), 0, 0, "t", "f", "p", "r", 0, 0, "f", "f", "f", "f", "f", "t", "d", "f", 0, 0, 0, nil, nil, nil},
+						{3120782595, "testing", 2638679668, 1465967728, 0, 3676603549, 2, 0, 0, 0, float32(0), 0, 0, "t", "f", "p", "r", 0, 0, "f", "f", "f", "f", "f", "t", "d", "f", 0, 0, 0, nil, nil, nil},
 					},
 				},
 				{
 					Query: `SELECT * FROM "pg_catalog"."pg_class" WHERE oid='testschema.testing_pkey'::regclass;`,
 					Expected: []sql.Row{
-						{1067629180, "testing_pkey", 2638679668, 0, 0, 0, 403, 0, 0, 0, float32(0), 0, 0, "f", "f", "p", "i", 0, 0, "f", "f", "f", "f", "f", "t", "d", "f", 0, 0, 0, nil, nil, nil},
+						{1067629180, "testing_pkey", 2638679668, 0, 0, 3676603549, 403, 0, 0, 0, float32(0), 0, 0, "f", "f", "p", "i", 0, 0, "f", "f", "f", "f", "f", "t", "d", "f", 0, 0, 0, nil, nil, nil},
 					},
 				},
 				{
 					Query: `SELECT * FROM "pg_catalog"."pg_class" WHERE oid='testschema.testview'::regclass;`,
 					Expected: []sql.Row{
-						{887295443, "testview", 2638679668, 1465967728, 0, 0, 0, 0, 0, 0, float32(0), 0, 0, "f", "f", "p", "v", 0, 0, "f", "f", "f", "f", "f", "t", "d", "f", 0, 0, 0, nil, nil, nil},
+						{887295443, "testview", 2638679668, 1465967728, 0, 3676603549, 0, 0, 0, 0, float32(0), 0, 0, "f", "f", "p", "v", 0, 0, "f", "f", "f", "f", "f", "t", "d", "f", 0, 0, 0, nil, nil, nil},
 					},
 				},
 			},
@@ -1352,7 +1352,7 @@ func TestPgDatabase(t *testing.T) {
 				{
 					Query: "SELECT * FROM pg_catalog.pg_database WHERE datname='test';",
 					Expected: []sql.Row{
-						{258611842, "test", 0, 6, "i", "f", "t", -1, 0, 0, 0, "C", "C", nil, "", nil, nil},
+						{258611842, "test", 3676603549, 6, "i", "f", "t", -1, 0, 0, 0, "C", "C", nil, "", nil, nil},
 					},
 				},
 			},
@@ -1989,10 +1989,10 @@ func TestPgLanguage(t *testing.T) {
 				{
 					Query: `SELECT * FROM "pg_catalog"."pg_language" ORDER BY oid;`,
 					Expected: []sql.Row{
-						{12, "internal", 0, "f", "f", 0, 0, 0, nil},
-						{13, "c", 0, "f", "f", 0, 0, 0, nil},
-						{14, "sql", 0, "f", "t", 0, 0, 0, nil},
-						{14024, "plpgsql", 0, "t", "t", 0, 0, 0, nil},
+						{12, "internal", 3676603549, "f", "f", 0, 0, 0, nil},
+						{13, "c", 3676603549, "f", "f", 0, 0, 0, nil},
+						{14, "sql", 3676603549, "f", "t", 0, 0, 0, nil},
+						{14024, "plpgsql", 3676603549, "t", "t", 0, 0, 0, nil},
 					},
 				},
 				{ // Different cases and quoted, so it fails
@@ -2124,10 +2124,10 @@ func TestPgNamespace(t *testing.T) {
 				{
 					Query: `SELECT * FROM "pg_catalog"."pg_namespace" ORDER BY nspname;`,
 					Expected: []sql.Row{
-						{1882653564, "dolt", 0, nil},
-						{13183, "information_schema", 0, nil},
-						{11, "pg_catalog", 0, nil},
-						{2200, "public", 0, nil},
+						{1882653564, "dolt", 3676603549, nil},
+						{13183, "information_schema", 3676603549, nil},
+						{11, "pg_catalog", 3676603549, nil},
+						{2200, "public", 3676603549, nil},
 					},
 				},
 				{ // Different cases and quoted, so it fails
@@ -2154,11 +2154,11 @@ func TestPgNamespace(t *testing.T) {
 				{
 					Query: `SELECT * FROM "pg_catalog"."pg_namespace" ORDER BY nspname;`,
 					Expected: []sql.Row{
-						{1882653564, "dolt", 0, nil},
-						{13183, "information_schema", 0, nil},
-						{11, "pg_catalog", 0, nil},
-						{2200, "public", 0, nil},
-						{2638679668, "testschema", 0, nil},
+						{1882653564, "dolt", 3676603549, nil},
+						{13183, "information_schema", 3676603549, nil},
+						{11, "pg_catalog", 3676603549, nil},
+						{2200, "public", 3676603549, nil},
+						{2638679668, "testschema", 3676603549, nil},
 					},
 				},
 				// Test index lookups - first let's see what the actual OID values are
@@ -2226,6 +2226,19 @@ func TestPgNamespace(t *testing.T) {
 				{
 					Query:       "SELECT 'a.b'::REGNAMESPACE;",
 					ExpectedErr: "invalid name syntax",
+				},
+			},
+		},
+		{
+			Name: "pg_namespace nspowner",
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT DISTINCT r.rolname FROM pg_namespace n JOIN pg_roles r ON n.nspowner = r.oid`,
+					Expected: []sql.Row{{"postgres"}},
+				},
+				{
+					Query:    `SELECT acldefault('n', nspowner) FROM pg_namespace WHERE nspname = 'public'`,
+					Expected: []sql.Row{{"{postgres=UC/postgres}"}},
 				},
 			},
 		},
@@ -2899,8 +2912,8 @@ func TestPgProc(t *testing.T) {
 				{
 					Query: `SELECT * FROM "pg_catalog"."pg_proc";`,
 					Expected: []sql.Row{
-						{2891346960, "alt_func1", 2200, 0, 0, 1.0, 0.0, 0, nil, "f", "f", "f", "f", "f", "v", "u", 1, 0, 23, "23", nil, nil, nil, nil, nil, "SELECT $1 + 1", nil, nil, nil, nil},
-						{1886569565, "ptest5", 2200, 0, 0, 1.0, 0.0, 0, nil, "p", "f", "f", "f", "f", "v", "u", 3, 1, 2278, "23 25 23", nil, nil, "{a,b,c}", nil, nil, "INSERT INTO cp_test VALUES (a, b);INSERT INTO cp_test VALUES (c, b)", nil, nil, nil, nil}},
+						{2891346960, "alt_func1", 2200, 3676603549, 0, 1.0, 0.0, 0, nil, "f", "f", "f", "f", "f", "v", "u", 1, 0, 23, "23", nil, nil, nil, nil, nil, "SELECT $1 + 1", nil, nil, nil, nil},
+						{1886569565, "ptest5", 2200, 3676603549, 0, 1.0, 0.0, 0, nil, "p", "f", "f", "f", "f", "v", "u", 3, 1, 2278, "23 25 23", nil, nil, "{a,b,c}", nil, nil, "INSERT INTO cp_test VALUES (a, b);INSERT INTO cp_test VALUES (c, b)", nil, nil, nil, nil}},
 				},
 				{ // Different cases and quoted, so it fails
 					Query:       `SELECT * FROM "PG_catalog"."pg_proc";`,
@@ -5166,8 +5179,8 @@ func TestPgTablespace(t *testing.T) {
 				{
 					Query: `SELECT * FROM "pg_catalog"."pg_tablespace" ORDER BY oid;`,
 					Expected: []sql.Row{
-						{1663, "pg_default", 0, nil, nil},
-						{1664, "pg_global", 0, nil, nil},
+						{1663, "pg_default", 3676603549, nil, nil},
+						{1664, "pg_global", 3676603549, nil, nil},
 					},
 				},
 				{ // Different cases and quoted, so it fails
@@ -5342,7 +5355,7 @@ func TestPgTsConfig(t *testing.T) {
 				{
 					Query: `SELECT * FROM "pg_catalog"."pg_ts_config";`,
 					Expected: []sql.Row{
-						{3748, "simple", 11, 0, 3722},
+						{3748, "simple", 11, 3676603549, 3722},
 					},
 				},
 				{ // Different cases and quoted, so it fails
@@ -5396,7 +5409,7 @@ func TestPgTsDict(t *testing.T) {
 				{
 					Query: `SELECT * FROM "pg_catalog"."pg_ts_dict";`,
 					Expected: []sql.Row{
-						{3765, "simple", 11, 0, 3727, nil},
+						{3765, "simple", 11, 3676603549, 3727, nil},
 					},
 				},
 				{ // Different cases and quoted, so it fails
@@ -5479,7 +5492,7 @@ func TestPgType(t *testing.T) {
 			Assertions: []ScriptTestAssertion{
 				{
 					Query:    `SELECT * FROM "pg_catalog"."pg_type" WHERE typname = 'float8' order by 1;`,
-					Expected: []sql.Row{{701, "float8", 11, 0, 8, "t", "b", "N", "t", "t", ",", 0, "-", 0, 1022, "float8in", "float8out", "float8recv", "float8send", "-", "-", "-", "d", "p", "f", 0, -1, 0, 0, "", "", "{}"}},
+					Expected: []sql.Row{{701, "float8", 11, 3676603549, 8, "t", "b", "N", "t", "t", ",", 0, "-", 0, 1022, "float8in", "float8out", "float8recv", "float8send", "-", "-", "-", "d", "p", "f", 0, -1, 0, 0, "", "", "{}"}},
 				},
 				{ // Different cases and quoted, so it fails
 					Query:       `SELECT * FROM "PG_catalog"."pg_type";`,
@@ -5520,7 +5533,7 @@ func TestPgType(t *testing.T) {
 			Assertions: []ScriptTestAssertion{
 				{
 					Query:    `SELECT * FROM "pg_catalog"."pg_type" WHERE oid='float8'::regtype;`,
-					Expected: []sql.Row{{701, "float8", 11, 0, 8, "t", "b", "N", "t", "t", ",", 0, "-", 0, 1022, "float8in", "float8out", "float8recv", "float8send", "-", "-", "-", "d", "p", "f", 0, -1, 0, 0, "", "", "{}"}},
+					Expected: []sql.Row{{701, "float8", 11, 3676603549, 8, "t", "b", "N", "t", "t", ",", 0, "-", 0, 1022, "float8in", "float8out", "float8recv", "float8send", "-", "-", "-", "d", "p", "f", 0, -1, 0, 0, "", "", "{}"}},
 				},
 				{
 					Query:    `SELECT oid, typname FROM "pg_catalog"."pg_type" WHERE oid='double precision'::regtype;`,
@@ -5568,27 +5581,27 @@ func TestPgType(t *testing.T) {
 				},
 				{
 					Query:    `SELECT * FROM "pg_catalog"."pg_type" WHERE oid='integer[]'::regtype;`,
-					Expected: []sql.Row{{1007, "_int4", 11, 0, -1, "f", "b", "A", "f", "t", ",", 0, "array_subscript_handler", 23, 0, "array_in", "array_out", "array_recv", "array_send", "-", "-", "array_typanalyze", "i", "x", "f", 0, -1, 0, 0, "", "", "{}"}},
+					Expected: []sql.Row{{1007, "_int4", 11, 3676603549, -1, "f", "b", "A", "f", "t", ",", 0, "array_subscript_handler", 23, 0, "array_in", "array_out", "array_recv", "array_send", "-", "-", "array_typanalyze", "i", "x", "f", 0, -1, 0, 0, "", "", "{}"}},
 				},
 				{
 					Query:    `SELECT * FROM "pg_catalog"."pg_type" WHERE oid='anyarray'::regtype;`,
-					Expected: []sql.Row{{2277, "anyarray", 11, 0, -1, "f", "p", "P", "f", "t", ",", 0, "-", 0, 0, "anyarray_in", "anyarray_out", "anyarray_recv", "anyarray_send", "-", "-", "-", "d", "x", "f", 0, -1, 0, 0, "", "", "{}"}},
+					Expected: []sql.Row{{2277, "anyarray", 11, 3676603549, -1, "f", "p", "P", "f", "t", ",", 0, "-", 0, 0, "anyarray_in", "anyarray_out", "anyarray_recv", "anyarray_send", "-", "-", "-", "d", "x", "f", 0, -1, 0, 0, "", "", "{}"}},
 				},
 				{
 					Query:    `SELECT * FROM "pg_catalog"."pg_type" WHERE oid='anyelement'::regtype;`,
-					Expected: []sql.Row{{2283, "anyelement", 11, 0, 4, "t", "p", "P", "f", "t", ",", 0, "-", 0, 0, "anyelement_in", "anyelement_out", "-", "-", "-", "-", "-", "i", "p", "f", 0, -1, 0, 0, "", "", "{}"}},
+					Expected: []sql.Row{{2283, "anyelement", 11, 3676603549, 4, "t", "p", "P", "f", "t", ",", 0, "-", 0, 0, "anyelement_in", "anyelement_out", "-", "-", "-", "-", "-", "i", "p", "f", 0, -1, 0, 0, "", "", "{}"}},
 				},
 				{
 					Query:    `SELECT * FROM "pg_catalog"."pg_type" WHERE oid='json'::regtype;`,
-					Expected: []sql.Row{{114, "json", 11, 0, -1, "f", "b", "U", "f", "t", ",", 0, "-", 0, 199, "json_in", "json_out", "json_recv", "json_send", "-", "-", "-", "i", "x", "f", 0, -1, 0, 0, "", "", "{}"}},
+					Expected: []sql.Row{{114, "json", 11, 3676603549, -1, "f", "b", "U", "f", "t", ",", 0, "-", 0, 199, "json_in", "json_out", "json_recv", "json_send", "-", "-", "-", "i", "x", "f", 0, -1, 0, 0, "", "", "{}"}},
 				},
 				{
 					Query:    `SELECT * FROM "pg_catalog"."pg_type" WHERE oid='char'::regtype;`,
-					Expected: []sql.Row{{1042, "bpchar", 11, 0, -1, "f", "b", "S", "f", "t", ",", 0, "-", 0, 1014, "bpcharin", "bpcharout", "bpcharrecv", "bpcharsend", "bpchartypmodin", "bpchartypmodout", "-", "i", "x", "f", 0, -1, 0, 100, "", "", "{}"}},
+					Expected: []sql.Row{{1042, "bpchar", 11, 3676603549, -1, "f", "b", "S", "f", "t", ",", 0, "-", 0, 1014, "bpcharin", "bpcharout", "bpcharrecv", "bpcharsend", "bpchartypmodin", "bpchartypmodout", "-", "i", "x", "f", 0, -1, 0, 100, "", "", "{}"}},
 				},
 				{
 					Query:    `SELECT * FROM "pg_catalog"."pg_type" WHERE oid='"char"'::regtype;`,
-					Expected: []sql.Row{{18, "char", 11, 0, 1, "t", "b", "Z", "f", "t", ",", 0, "-", 0, 1002, "charin", "charout", "charrecv", "charsend", "-", "-", "-", "c", "p", "f", 0, -1, 0, 0, "", "", "{}"}},
+					Expected: []sql.Row{{18, "char", 11, 3676603549, 1, "t", "b", "Z", "f", "t", ",", 0, "-", 0, 1002, "charin", "charout", "charrecv", "charsend", "-", "-", "-", "c", "p", "f", 0, -1, 0, 0, "", "", "{}"}},
 				},
 			},
 		},
@@ -5601,19 +5614,19 @@ func TestPgType(t *testing.T) {
 			Assertions: []ScriptTestAssertion{
 				{
 					Query:    `SELECT * FROM "pg_catalog"."pg_type" WHERE typname = 'domain_type' order by 1;`,
-					Expected: []sql.Row{{2382076519, "domain_type", 2200, 0, 4, "t", "d", "N", "f", "t", ",", 0, "-", 0, 1297970968, "domain_in", "int4out", "domain_recv", "int4send", "-", "-", "-", "i", "p", "t", 23, -1, 0, 0, "", "", "{}"}},
+					Expected: []sql.Row{{2382076519, "domain_type", 2200, 3676603549, 4, "t", "d", "N", "f", "t", ",", 0, "-", 0, 1297970968, "domain_in", "int4out", "domain_recv", "int4send", "-", "-", "-", "i", "p", "t", 23, -1, 0, 0, "", "", "{}"}},
 				},
 				{
 					Query:    `SELECT * FROM "pg_catalog"."pg_type" WHERE typname = '_domain_type' order by 1;`,
-					Expected: []sql.Row{{1297970968, "_domain_type", 2200, 0, -1, "f", "b", "A", "f", "t", ",", 0, "array_subscript_handler", 2382076519, 0, "array_in", "array_out", "array_recv", "array_send", "-", "-", "array_typanalyze", "i", "x", "f", 0, -1, 0, 0, "", "", "{}"}},
+					Expected: []sql.Row{{1297970968, "_domain_type", 2200, 3676603549, -1, "f", "b", "A", "f", "t", ",", 0, "array_subscript_handler", 2382076519, 0, "array_in", "array_out", "array_recv", "array_send", "-", "-", "array_typanalyze", "i", "x", "f", 0, -1, 0, 0, "", "", "{}"}},
 				},
 				{
 					Query:    `SELECT * FROM "pg_catalog"."pg_type" WHERE typname = 'enum_type' order by 1;`,
-					Expected: []sql.Row{{2310414518, "enum_type", 2200, 0, 4, "t", "e", "E", "f", "t", ",", 0, "-", 0, 4245115549, "enum_in", "enum_out", "enum_recv", "enum_send", "-", "-", "-", "i", "p", "f", 0, -1, 0, 0, "", "", "{}"}},
+					Expected: []sql.Row{{2310414518, "enum_type", 2200, 3676603549, 4, "t", "e", "E", "f", "t", ",", 0, "-", 0, 4245115549, "enum_in", "enum_out", "enum_recv", "enum_send", "-", "-", "-", "i", "p", "f", 0, -1, 0, 0, "", "", "{}"}},
 				},
 				{
 					Query:    `SELECT * FROM "pg_catalog"."pg_type" WHERE typname = '_enum_type' order by 1;`,
-					Expected: []sql.Row{{4245115549, "_enum_type", 2200, 0, -1, "f", "b", "A", "f", "t", ",", 0, "array_subscript_handler", 2310414518, 0, "array_in", "array_out", "array_recv", "array_send", "-", "-", "array_typanalyze", "i", "x", "f", 0, -1, 0, 0, "", "", "{}"}},
+					Expected: []sql.Row{{4245115549, "_enum_type", 2200, 3676603549, -1, "f", "b", "A", "f", "t", ",", 0, "array_subscript_handler", 2310414518, 0, "array_in", "array_out", "array_recv", "array_send", "-", "-", "array_typanalyze", "i", "x", "f", 0, -1, 0, 0, "", "", "{}"}},
 				},
 			},
 		},
@@ -5623,8 +5636,8 @@ func TestPgType(t *testing.T) {
 				{
 					Query: `SELECT * FROM "pg_catalog"."pg_type" WHERE typname IN ('xml', '_xml') ORDER BY oid;`,
 					Expected: []sql.Row{
-						{142, "xml", 11, 0, -1, "f", "b", "U", "f", "t", ",", 0, "-", 0, 143, "xml_in", "xml_out", "xml_recv", "xml_send", "-", "-", "-", "i", "x", "f", 0, -1, 0, 0, "", "", "{}"},
-						{143, "_xml", 11, 0, -1, "f", "b", "A", "f", "t", ",", 0, "array_subscript_handler", 142, 0, "array_in", "array_out", "array_recv", "array_send", "-", "-", "array_typanalyze", "i", "x", "f", 0, -1, 0, 0, "", "", "{}"},
+						{142, "xml", 11, 3676603549, -1, "f", "b", "U", "f", "t", ",", 0, "-", 0, 143, "xml_in", "xml_out", "xml_recv", "xml_send", "-", "-", "-", "i", "x", "f", 0, -1, 0, 0, "", "", "{}"},
+						{143, "_xml", 11, 3676603549, -1, "f", "b", "A", "f", "t", ",", 0, "array_subscript_handler", 142, 0, "array_in", "array_out", "array_recv", "array_send", "-", "-", "array_typanalyze", "i", "x", "f", 0, -1, 0, 0, "", "", "{}"},
 					},
 				},
 				{
@@ -5869,7 +5882,7 @@ ORDER BY 1;`,
 				{
 					// This is to make sure a full range scan works (we don't support a full range scan on the index yet)
 					Query:    `SELECT relname from pg_catalog.pg_class order by oid limit 1;`,
-					Expected: []sql.Row{{"pg_publication_namespace"}},
+					Expected: []sql.Row{{"pg_default_acl"}},
 				},
 				{
 					Query: `EXPLAIN SELECT c.oid

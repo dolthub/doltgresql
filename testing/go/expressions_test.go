@@ -578,6 +578,144 @@ func TestSubscript(t *testing.T) {
 				},
 			},
 		},
+		{
+			Name: "name subscripts",
+			SetUpScript: []string{
+				`CREATE TABLE names (id INT PRIMARY KEY, n NAME);`,
+				`INSERT INTO names VALUES (1, 'abc'), (2, NULL);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT ('abc'::name)[0], ('abc'::name)[1], ('abc'::name)[2]`,
+					Expected: []sql.Row{{"a", "b", "c"}},
+				},
+				{
+					// Bytes past the end of the name, up to NAMEDATALEN, are zero
+					Query:    `SELECT ('abc'::name)[3] = '', ('abc'::name)[63] = ''`,
+					Expected: []sql.Row{{"t", "t"}},
+				},
+				{
+					Query:    `SELECT ('abc'::name)[-1] IS NULL, ('abc'::name)[64] IS NULL, ('abc'::name)[0][0] IS NULL`,
+					Expected: []sql.Row{{"t", "t", "t"}},
+				},
+				{
+					Query:    `SELECT pg_typeof(('abc'::name)[0])`,
+					Expected: []sql.Row{{`"char"`}},
+				},
+				{
+					Query:    `SELECT id, n[0] FROM names ORDER BY id`,
+					Expected: []sql.Row{{1, "a"}, {2, nil}},
+				},
+				{
+					Query:       `SELECT ('abc'::name)[0:1]`,
+					ExpectedErr: "slices of fixed-length arrays not implemented",
+				},
+				{
+					// From pg_dump's query for types
+					Query:    `SELECT typname, typname[0] = '_' AND typelem != 0 AS isarray FROM pg_type WHERE typname IN ('int4', '_int4') ORDER BY typname`,
+					Expected: []sql.Row{{"_int4", "t"}, {"int4", "f"}},
+				},
+			},
+		},
+		{
+			Name: "jsonb subscripts",
+			SetUpScript: []string{
+				`CREATE TABLE docs (id INT PRIMARY KEY, j JSONB);`,
+				`INSERT INTO docs VALUES (1, '{"a": {"b": [10, 20, 30]}, "1": "one"}'), (2, '[1, "two", {"c": 3}]'), (3, NULL);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT ('{"a": 1, "b": "two"}'::jsonb)['a'], ('{"a": 1, "b": "two"}'::jsonb)['b']`,
+					Expected: []sql.Row{{`1`, `"two"`}},
+				},
+				{
+					Query:    `SELECT ('[1, 2, 3]'::jsonb)[0], ('[1, 2, 3]'::jsonb)[2], ('[1, 2, 3]'::jsonb)[-1]`,
+					Expected: []sql.Row{{`1`, `3`, `3`}},
+				},
+				{
+					Query:    `SELECT j['a']['b'][1], j['a']['b'], j['1'], j[1] FROM docs WHERE id = 1`,
+					Expected: []sql.Row{{`20`, `[10, 20, 30]`, `"one"`, `"one"`}},
+				},
+				{
+					Query:    `SELECT j[1], j['1'], j[2]['c'] FROM docs WHERE id = 2`,
+					Expected: []sql.Row{{`"two"`, `"two"`, `3`}},
+				},
+				{
+					Query:    `SELECT id, j['a'] FROM docs ORDER BY id`,
+					Expected: []sql.Row{{1, `{"b": [10, 20, 30]}`}, {2, nil}, {3, nil}},
+				},
+				{
+					// Missing keys, out of range indexes, non-integer keys on arrays, and NULL subscripts are NULL
+					Query:    `SELECT ('{"a": 1}'::jsonb)['z'] IS NULL, ('[1]'::jsonb)[5] IS NULL, ('[1]'::jsonb)['x'] IS NULL, ('{"a": 1}'::jsonb)[NULL] IS NULL, ('1'::jsonb)['a'] IS NULL`,
+					Expected: []sql.Row{{"t", "t", "t", "t", "t"}},
+				},
+				{
+					Query:    `SELECT pg_typeof(('{"a": 1}'::jsonb)['a'])`,
+					Expected: []sql.Row{{"jsonb"}},
+				},
+				{
+					Query:           `SELECT ('[1, 2]'::jsonb)[0:1]`,
+					ExpectedErr:     "jsonb subscript does not support slices",
+					ExpectedErrCode: "42804",
+				},
+				{
+					Query:           `SELECT ('{"a": 1}'::jsonb)[1.5]`,
+					ExpectedErr:     "subscript type numeric is not supported",
+					ExpectedErrCode: "42804",
+				},
+				{
+					Query:    `SELECT j['a']['b'][$1::int] FROM docs WHERE id = 1`,
+					Expected: []sql.Row{{`10`}},
+					BindVars: []any{0},
+				},
+			},
+		},
+		{
+			Name: "int2vector and oidvector subscripts are zero-based",
+			SetUpScript: []string{
+				`CREATE TABLE vec (a INT, b INT);`,
+				`CREATE INDEX vec_idx ON vec (b, a);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT ('1 2 3'::int2vector)[0], ('1 2 3'::int2vector)[2], ('1 2 3'::int2vector)[3] IS NULL`,
+					Expected: []sql.Row{{1, 3, "t"}},
+				},
+				{
+					Query:    `SELECT ('4 5 6'::oidvector)[0], ('4 5 6'::oidvector)[1]`,
+					Expected: []sql.Row{{4, 5}},
+				},
+				{
+					Query:    `SELECT ('1 2 3'::int2vector)[1:2]`,
+					Expected: []sql.Row{{"2 3"}},
+				},
+				{
+					// pg_index.indkey is an int2vector, so its first column is at 0
+					Query:    `SELECT a0.attname, a1.attname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_attribute a0 ON a0.attrelid = i.indrelid AND a0.attnum = i.indkey[0] JOIN pg_attribute a1 ON a1.attrelid = i.indrelid AND a1.attnum = i.indkey[1] WHERE c.relname = 'vec_idx'`,
+					Expected: []sql.Row{{"b", "a"}},
+				},
+			},
+		},
+		{
+			Name: "types that do not support subscripting",
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:           `SELECT (1::int4)[1]`,
+					ExpectedErr:     "cannot subscript type integer because it does not support subscripting",
+					ExpectedErrCode: "42804",
+				},
+				{
+					Query:           `SELECT ('abc'::text)[1]`,
+					ExpectedErr:     "cannot subscript type text because it does not support subscripting",
+					ExpectedErrCode: "42804",
+				},
+				{
+					Query:           `SELECT ('{"a": 1}'::json)['a']`,
+					ExpectedErr:     "cannot subscript type json because it does not support subscripting",
+					ExpectedErrCode: "42804",
+				},
+			},
+		},
 	})
 }
 

@@ -285,7 +285,7 @@ func (iter *pgOpclassRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 		id.NewAccessMethod(class.am).AsId(), // opcmethod
 		class.name,                          // opcname
 		id.NewNamespace(namespace).AsId(),   // opcnamespace
-		id.Null,                             // opcowner (TODO: object ownership is not tracked)
+		bootstrapOwnerOid(),                 // opcowner (TODO: object ownership is not tracked)
 		operatorFamily{am: class.am, name: class.familyName}.oid(), // opcfamily
 		inputTypeID,     // opcintype
 		class.isDefault, // opcdefault
