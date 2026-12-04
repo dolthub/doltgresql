@@ -472,6 +472,15 @@ func (pgs *TypeCollection) IterateTypes(ctx context.Context, f func(typ *pgtypes
 		}
 		t, err := pgtypes.DeserializeTypeFromCollection(sqlCtx, pgs, data)
 		if err != nil {
+			// A type may reference another type that no longer exists (such as a domain over the row type of a
+			// temporary table from another session). Such a type cannot be loaded, so we skip it rather than
+			// preventing iteration over every other type.
+			// TODO: this is a workaround. Postgres tracks dependencies on table row types, so dropping a table (or
+			//  cleaning up temporary tables at session end) either errors or cascades to dependent types, meaning
+			//  such dangling types never exist. Once we track these dependencies, this check should be removed.
+			if errors.Is(err, pgtypes.ErrUnresolvedTypeDuringDeserialization) {
+				return nil
+			}
 			return err
 		}
 		stop, err := f(t.(*pgtypes.DoltgresType))
@@ -483,6 +492,9 @@ func (pgs *TypeCollection) IterateTypes(ctx context.Context, f func(typ *pgtypes
 			return nil
 		}
 	})
+	if err == io.EOF {
+		return nil
+	}
 	return err
 }
 
