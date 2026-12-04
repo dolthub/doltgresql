@@ -863,6 +863,94 @@ func TestForeignKeys(t *testing.T) {
 			},
 			{
 				// https://github.com/dolthub/doltgresql/issues/3749
+				Name: "FK tables outside search_path do not use same-named tables on search_path",
+				SetUpScript: []string{
+					"create schema s;",
+					"create table public.p (a varchar(10) primary key, x varchar(10));",
+					"create table public.c (id varchar(10) primary key, a varchar(10) references public.p (a) on update cascade on delete cascade);",
+					"create table s.p (a varchar(10) primary key, x varchar(10));",
+					"create table s.c (id varchar(10) primary key, a varchar(10) references s.p (a));",
+					"insert into public.p values ('1', 'pub1'), ('2', 'pub2'), ('pub_only', 'p');",
+					"insert into public.c values ('pc1', '1');",
+					"insert into s.p values ('1', 's1'), ('2', 's2');",
+					"insert into s.c values ('sc2', '2');",
+				},
+				Assertions: []ScriptTestAssertion{
+					{
+						// public.c references '1', but s.c does not: updating/deleting s.p('1') must succeed and not touch public.c.
+						Query:    "update s.p set a = '10' where a = '1';",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "delete from s.p where a = '10';",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "select id, a from public.c;",
+						Expected: []sql.Row{{"pc1", "1"}},
+					},
+					{
+						// s.c references '2', though public.c does not: updating/deleting s.p('2') must fail with 23503.
+						Query:           "update s.p set a = '20' where a = '2';",
+						ExpectedErr:     "Foreign key violation",
+						ExpectedErrCode: "23503",
+					},
+					{
+						Query:           "delete from s.p where a = '2';",
+						ExpectedErr:     "Foreign key violation",
+						ExpectedErrCode: "23503",
+					},
+					{
+						// 'pub_only' exists in public.p but not s.p: inserting into s.c must fail with 23503.
+						Query:           "insert into s.c values ('sc_bad', 'pub_only');",
+						ExpectedErr:     "Foreign key violation",
+						ExpectedErrCode: "23503",
+					},
+					{
+						// Dropping s.c and recreating with CASCADE must cascade only within schema s, leaving public.c untouched.
+						Query:    "drop table s.c;",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "create table s.c (id varchar(10) primary key, a varchar(10) references s.p (a) on update cascade on delete cascade);",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "insert into s.p values ('1', 's1_new');",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "insert into s.c values ('sc1', '1');",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "update s.p set a = '11' where a = '1';",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "select id, a from s.c;",
+						Expected: []sql.Row{{"sc1", "11"}},
+					},
+					{
+						Query:    "select id, a from public.c;",
+						Expected: []sql.Row{{"pc1", "1"}},
+					},
+					{
+						Query:    "delete from s.p where a = '11';",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "select count(*) from s.c;",
+						Expected: []sql.Row{{0}},
+					},
+					{
+						Query:    "select id, a from public.c;",
+						Expected: []sql.Row{{"pc1", "1"}},
+					},
+				},
+			},
+			{
+				// https://github.com/dolthub/doltgresql/issues/3749
 				Name: "FK tables in schema not on search_path: parent UPDATE, DELETE, and cascades",
 				SetUpScript: []string{
 					"create schema s;",
