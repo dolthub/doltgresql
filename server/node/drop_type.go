@@ -26,6 +26,7 @@ import (
 
 	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/core/id"
+	"github.com/dolthub/doltgresql/core/typecollection"
 	"github.com/dolthub/doltgresql/server/auth"
 	"github.com/dolthub/doltgresql/server/types"
 )
@@ -147,6 +148,10 @@ func (c *DropType) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, error) {
 		}
 	}
 
+	if err = checkTypeDependents(ctx, collection, typ.ID); err != nil {
+		return nil, err
+	}
+
 	if err = collection.DropType(ctx, typeID); err != nil {
 		return nil, err
 	}
@@ -184,4 +189,43 @@ func (c *DropType) WithResolvedChildren(ctx context.Context, children []any) (an
 		return nil, ErrVitessChildCount.New(0, len(children))
 	}
 	return c, nil
+}
+
+// checkTypeDependents returns an error if any other type in the collection depends on the type with the given ID. A type
+// depends on the target if it is a domain over the target (or over the target's array type), or a composite type with
+// an attribute of the target type (or its array type). The target's own array type is not considered a dependent, as it
+// is dropped alongside the target.
+func checkTypeDependents(ctx *sql.Context, collection *typecollection.TypeCollection, target id.Type) error {
+	refersToTarget := func(t *types.DoltgresType) bool {
+		if t == nil {
+			return false
+		}
+		return t.ID == target || (t.Elem != nil && t.Elem.ID == target)
+	}
+	var dependent *types.DoltgresType
+	err := collection.IterateTypes(ctx, func(t *types.DoltgresType) (stop bool, err error) {
+		if t.ID == target {
+			return false, nil
+		}
+		if t.TypType == types.TypeType_Domain && refersToTarget(t.BaseTypeType) {
+			dependent = t
+			return true, nil
+		}
+		for _, attr := range t.CompositeAttrs {
+			if refersToTarget(attr.Type) {
+				dependent = t
+				return true, nil
+			}
+		}
+		return false, nil
+	})
+	if err != nil {
+		return err
+	}
+	if dependent != nil {
+		// TODO: list all dependent objects in a DETAIL, and add a HINT once CASCADE is supported
+		return errors.Errorf(`cannot drop type %s because other objects depend on it - type %s depends on type %s`,
+			target.TypeName(), dependent.ID.TypeName(), target.TypeName())
+	}
+	return nil
 }
