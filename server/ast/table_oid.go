@@ -18,6 +18,8 @@ import (
 	"maps"
 	"strings"
 
+	"golang.org/x/text/cases"
+
 	vitess "github.com/dolthub/vitess/go/vt/sqlparser"
 
 	"github.com/dolthub/doltgresql/core/id"
@@ -48,7 +50,7 @@ func tableOidSourcesForTables(parent tableOidSources, tables tree.TableExprs) ta
 	var found []string
 	add := func(alias string, table *tree.TableName) {
 		name := regclassTableName(table)
-		sources.byAlias[strings.ToLower(alias)] = name
+		sources.byAlias[foldAlias(alias)] = name
 		found = append(found, name)
 	}
 	var visit func(tree.TableExpr)
@@ -68,7 +70,7 @@ func tableOidSourcesForTables(parent tableOidSources, tables tree.TableExprs) ta
 				add(alias, table)
 			} else {
 				if expr.As.Alias != "" {
-					sources.byAlias[strings.ToLower(string(expr.As.Alias))] = ""
+					sources.byAlias[foldAlias(string(expr.As.Alias))] = ""
 				}
 				found = append(found, "")
 			}
@@ -90,6 +92,12 @@ func tableOidSourcesForTables(parent tableOidSources, tables tree.TableExprs) ta
 	return sources
 }
 
+// foldAlias returns the Unicode case-folded form of the given alias, so that aliases which differ only by case map to
+// the same key.
+func foldAlias(alias string) string {
+	return cases.Fold().String(alias)
+}
+
 // regclassTableName returns the table's name as regclass input, quoting each part so that it is used as written.
 func regclassTableName(table *tree.TableName) string {
 	quote := func(s string) string {
@@ -109,7 +117,7 @@ func nodeTableOid(ctx *Context, qualifier string) (vitess.Expr, error) {
 	if qualifier == "" {
 		table = ctx.tableOidSources.unqualified
 	} else {
-		table = ctx.tableOidSources.byAlias[strings.ToLower(qualifier)]
+		table = ctx.tableOidSources.byAlias[foldAlias(qualifier)]
 	}
 	if table == "" {
 		return vitess.InjectedExpr{Expression: pgexprs.NewUnsafeLiteral(id.Null, pgtypes.Oid)}, nil
