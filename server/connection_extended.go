@@ -25,6 +25,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/transform"
+	"github.com/dolthub/vitess/go/vt/sqlparser"
 	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/lib/pq/oid"
 	"github.com/sirupsen/logrus"
@@ -135,6 +136,22 @@ func (h *ConnectionHandler) handleParse(message *pgproto3.Parse) error {
 	parsedQuery, fields, err := h.doltgresHandler.ComPrepareParsed(ctx, h.mysqlConn, query.String, parsed)
 	if err != nil {
 		return err
+	}
+	if parsedQuery == nil {
+		// Planning was deferred until Bind, so parameters without a client-specified type are treated as text.
+		bindVarTypes := make([]uint32, max(parameterCount(parsed), len(message.ParameterOIDs)))
+		for i := range bindVarTypes {
+			if i < len(message.ParameterOIDs) && message.ParameterOIDs[i] != 0 {
+				bindVarTypes[i] = message.ParameterOIDs[i]
+			} else {
+				bindVarTypes[i] = id.Cache().ToOID(pgtypes.Text.ID.AsId())
+			}
+		}
+		h.state.extendedQueryObjects.preparedStatements[message.Name] = preparedStatementData{
+			Query:        query,
+			BindVarTypes: bindVarTypes,
+		}
+		return h.send(&pgproto3.ParseComplete{})
 	}
 
 	analyzedPlan, ok := parsedQuery.(sql.Node)
@@ -437,6 +454,32 @@ func bindInsertSelect(ctx *sql.Context, insert *plan.InsertInto, types map[strin
 			types[bindVar.Name] = typOID
 		}
 	}
+}
+
+// hasTableFunctionParameter returns whether |stmt| passes a parameter as an argument to a table function.
+func hasTableFunctionParameter(stmt sqlparser.Statement) bool {
+	found := false
+	_ = sqlparser.Walk(func(node sqlparser.SQLNode) (bool, error) {
+		if tableFunc, ok := node.(*sqlparser.TableFuncExpr); ok {
+			found = parameterCount(tableFunc.Exprs) > 0
+		}
+		return !found, nil
+	}, stmt)
+	return found
+}
+
+// parameterCount returns the highest parameter number referenced within |node|.
+func parameterCount(node sqlparser.SQLNode) int {
+	count := 0
+	_ = sqlparser.Walk(func(node sqlparser.SQLNode) (bool, error) {
+		if val, ok := node.(*sqlparser.SQLVal); ok && val.Type == sqlparser.ValArg {
+			if n, err := strconv.Atoi(strings.TrimPrefix(string(val.Val), ":v")); err == nil && n > count {
+				count = n
+			}
+		}
+		return true, nil
+	}, node)
+	return count
 }
 
 // recordBindVarType records one inferred parameter type after checking repeated uses for compatibility.

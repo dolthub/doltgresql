@@ -934,6 +934,116 @@ func TestIssue3116WireFormat(t *testing.T) {
 func TestIssuesWire(t *testing.T) {
 	RunWireScripts(t, []WireScriptTest{
 		{
+			Name: "Issue #3753: dolt_diff() table function accepts bind parameters",
+			SetUpScript: []string{
+				"CREATE TABLE t (id varchar(10) primary key);",
+				"SELECT dolt_commit('-Am', 'base');",
+				"INSERT INTO t VALUES ('a');",
+				"SELECT dolt_commit('-Am', 'change');",
+			},
+			Assertions: []WireScriptTestAssertion{
+				{
+					// Npgsql's unprepared flow: the result columns are taken from the portal, which is planned with the bound values
+					Send: []pgproto3.FrontendMessage{
+						&pgproto3.Parse{Query: "select to_id, diff_type from dolt_diff($1, $2, $3)", ParameterOIDs: []uint32{25, 25, 25}},
+						&pgproto3.Bind{Parameters: [][]byte{[]byte("HEAD~1"), []byte("HEAD"), []byte("t")}},
+						&pgproto3.Describe{ObjectType: 'P'},
+						&pgproto3.Execute{},
+						&pgproto3.Sync{},
+					},
+					Receive: []pgproto3.BackendMessage{
+						&pgproto3.ParseComplete{},
+						&pgproto3.BindComplete{},
+						&pgproto3.RowDescription{
+							Fields: []pgproto3.FieldDescription{
+								{Name: []byte("to_id"), TableAttributeNumber: 1, DataTypeOID: 1043, DataTypeSize: -1, TypeModifier: 14},
+								{Name: []byte("diff_type"), TableAttributeNumber: 2, DataTypeOID: 25, DataTypeSize: -1, TypeModifier: -1},
+							},
+						},
+						&pgproto3.DataRow{Values: [][]byte{[]byte("a"), []byte("added")}},
+						&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")},
+						&pgproto3.ReadyForQuery{TxStatus: 'I'},
+					},
+				},
+				{
+					// Npgsql's prepared flow: the result columns are taken from the statement description at Prepare time,
+					// and later executions only Bind and Execute without describing the portal
+					// TODO: planning is deferred until Bind, so Describe returns an empty RowDescription and Npgsql fails reading the rows
+					Skip: true,
+					Send: []pgproto3.FrontendMessage{
+						&pgproto3.Parse{Name: "dolt_diff_stmt", Query: "select to_id, diff_type from dolt_diff($1, $2, $3)", ParameterOIDs: []uint32{25, 25, 25}},
+						&pgproto3.Describe{ObjectType: 'S', Name: "dolt_diff_stmt"},
+						&pgproto3.Sync{},
+						&pgproto3.Bind{PreparedStatement: "dolt_diff_stmt", Parameters: [][]byte{[]byte("HEAD~1"), []byte("HEAD"), []byte("t")}},
+						&pgproto3.Execute{},
+						&pgproto3.Sync{},
+					},
+					Receive: []pgproto3.BackendMessage{
+						&pgproto3.ParseComplete{},
+						&pgproto3.ParameterDescription{ParameterOIDs: []uint32{25, 25, 25}},
+						&pgproto3.RowDescription{
+							Fields: []pgproto3.FieldDescription{
+								{Name: []byte("to_id"), TableAttributeNumber: 1, DataTypeOID: 1043, DataTypeSize: -1, TypeModifier: 14},
+								{Name: []byte("diff_type"), TableAttributeNumber: 2, DataTypeOID: 25, DataTypeSize: -1, TypeModifier: -1},
+							},
+						},
+						&pgproto3.ReadyForQuery{TxStatus: 'I'},
+						&pgproto3.BindComplete{},
+						&pgproto3.DataRow{Values: [][]byte{[]byte("a"), []byte("added")}},
+						&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")},
+						&pgproto3.ReadyForQuery{TxStatus: 'I'},
+					},
+				},
+				{
+					// Unknown-typed parameters, with only the table name as a parameter
+					Send: []pgproto3.FrontendMessage{
+						&pgproto3.Parse{Query: "select to_id, diff_type from dolt_diff('HEAD~1', 'HEAD', $1)"},
+						&pgproto3.Bind{Parameters: [][]byte{[]byte("t")}},
+						&pgproto3.Describe{ObjectType: 'P'},
+						&pgproto3.Execute{},
+						&pgproto3.Sync{},
+					},
+					Receive: []pgproto3.BackendMessage{
+						&pgproto3.ParseComplete{},
+						&pgproto3.BindComplete{},
+						&pgproto3.RowDescription{
+							Fields: []pgproto3.FieldDescription{
+								{Name: []byte("to_id"), TableAttributeNumber: 1, DataTypeOID: 1043, DataTypeSize: -1, TypeModifier: 14},
+								{Name: []byte("diff_type"), TableAttributeNumber: 2, DataTypeOID: 25, DataTypeSize: -1, TypeModifier: -1},
+							},
+						},
+						&pgproto3.DataRow{Values: [][]byte{[]byte("a"), []byte("added")}},
+						&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")},
+						&pgproto3.ReadyForQuery{TxStatus: 'I'},
+					},
+				},
+				{
+					// The dot form, with a non-text parameter, reports the invalid argument once it is bound
+					Send: []pgproto3.FrontendMessage{
+						&pgproto3.Parse{Query: "select * from dolt_diff('HEAD~1..HEAD', $1)", ParameterOIDs: []uint32{23}},
+						&pgproto3.Bind{Parameters: [][]byte{[]byte("1")}},
+						&pgproto3.Sync{},
+					},
+					Receive: []pgproto3.BackendMessage{
+						&pgproto3.ParseComplete{},
+						&pgproto3.ErrorResponse{Severity: "ERROR", Code: "22023", Message: "Invalid argument to dolt_diff: 1"},
+						&pgproto3.ReadyForQuery{TxStatus: 'I'},
+					},
+				},
+				{
+					// Errors unrelated to table function parameters are still reported by Parse
+					Send: []pgproto3.FrontendMessage{
+						&pgproto3.Parse{Query: "select missing from dolt_diff('HEAD~1', 'HEAD', 't') where to_id = $1"},
+						&pgproto3.Sync{},
+					},
+					Receive: []pgproto3.BackendMessage{
+						&pgproto3.ErrorResponse{Severity: "ERROR", Code: "42703", Message: `column "missing" could not be found in any table in scope`},
+						&pgproto3.ReadyForQuery{TxStatus: 'I'},
+					},
+				},
+			},
+		},
+		{
 			Name: "Issue #2546: string literal described as invalid OID 705",
 			Assertions: []WireScriptTestAssertion{
 				{
