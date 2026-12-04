@@ -1,3 +1,4 @@
+* text=auto eof=lf
 postgres/parser/parser/sql.go            linguist-generated=true
 postgres/parser/parser/help_messages.go  linguist-generated=true
 postgres/parser/lex/tokens.go            linguist-generated=true
