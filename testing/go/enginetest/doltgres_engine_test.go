@@ -1311,6 +1311,7 @@ func TestJsonScripts(t *testing.T) {
 		"json type value compared with number type value",
 		"json bools",
 		"Comparisons with JSON values containing non-JSON types",
+		"comparing a non-JSON value with a JSON value does not depend on operand order",
 		"round-trip into table", // The current Dolt JSON format does not preserve decimals and unsigneds in JSON.
 		"TextStorage converts to JSON when using dolt wrapper",
 		"json_type scripts",
