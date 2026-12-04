@@ -36,6 +36,7 @@ func InitPgTablespace() {
 type PgTablespaceHandler struct{}
 
 var _ tables.Handler = PgTablespaceHandler{}
+var _ tables.IndexedTableHandler = PgTablespaceHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgTablespaceHandler) Name() string {
@@ -44,10 +45,23 @@ func (p PgTablespaceHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgTablespaceHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	return &pgTablespaceRowIter{
 		tablespaces: defaultPostgresTablespaces,
 		idx:         0,
 	}, nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgTablespaceHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgTablespaceName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgTablespaceHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

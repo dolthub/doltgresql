@@ -37,6 +37,7 @@ func InitPgAuthid() {
 type PgAuthidHandler struct{}
 
 var _ tables.Handler = PgAuthidHandler{}
+var _ tables.IndexedTableHandler = PgAuthidHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgAuthidHandler) Name() string {
@@ -86,10 +87,23 @@ func allRoles() []auth.Role {
 
 // RowIter implements the interface tables.Handler.
 func (p PgAuthidHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	return &pgAuthidRowIter{
 		roles: allRoles(),
 		idx:   0,
 	}, nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgAuthidHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgAuthidName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgAuthidHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

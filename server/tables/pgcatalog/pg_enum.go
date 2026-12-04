@@ -38,6 +38,7 @@ func InitPgEnum() {
 type PgEnumHandler struct{}
 
 var _ tables.Handler = PgEnumHandler{}
+var _ tables.IndexedTableHandler = PgEnumHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgEnumHandler) Name() string {
@@ -46,6 +47,9 @@ func (p PgEnumHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgEnumHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// Use cached data from this process if it exists
 	pgCatalogCache, err := getPgCatalogCache(ctx)
 	if err != nil {
@@ -96,6 +100,16 @@ func cachePgEnums(ctx *sql.Context, pgCatalogCache *pgCatalogCache) error {
 	}
 	pgCatalogCache.enumLabels = enumLabels
 	return nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgEnumHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgEnumName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgEnumHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

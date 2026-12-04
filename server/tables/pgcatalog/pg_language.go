@@ -36,6 +36,7 @@ func InitPgLanguage() {
 type PgLanguageHandler struct{}
 
 var _ tables.Handler = PgLanguageHandler{}
+var _ tables.IndexedTableHandler = PgLanguageHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgLanguageHandler) Name() string {
@@ -44,10 +45,23 @@ func (p PgLanguageHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgLanguageHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	return &pgLanguageRowIter{
 		languages: defaultPostgresLanguages,
 		idx:       0,
 	}, nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgLanguageHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgLanguageName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgLanguageHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

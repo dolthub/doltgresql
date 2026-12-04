@@ -61,6 +61,7 @@ type pgProc struct {
 }
 
 var _ tables.Handler = PgProcHandler{}
+var _ tables.IndexedTableHandler = PgProcHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgProcHandler) Name() string {
@@ -69,6 +70,9 @@ func (p PgProcHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgProcHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	cache, err := getPgCatalogCache(ctx)
 	if err != nil {
 		return nil, err
@@ -265,6 +269,16 @@ func cachePgProcs(ctx *sql.Context, pgCatalogCache *pgCatalogCache) error {
 
 	pgCatalogCache.procs = pprocs
 	return nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgProcHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgProcName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgProcHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

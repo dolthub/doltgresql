@@ -35,6 +35,7 @@ func InitPgLargeobjectMetadata() {
 type PgLargeobjectMetadataHandler struct{}
 
 var _ tables.Handler = PgLargeobjectMetadataHandler{}
+var _ tables.IndexedTableHandler = PgLargeobjectMetadataHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgLargeobjectMetadataHandler) Name() string {
@@ -43,10 +44,23 @@ func (p PgLargeobjectMetadataHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgLargeobjectMetadataHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// pg_largeobject_metadata is currently empty, since large objects are not supported.
 	// This table is also empty in vanilla Postgres by default.
 	// TODO: fill this in when large objects are supported
 	return emptyRowIter()
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgLargeobjectMetadataHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgLargeobjectMetadataName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgLargeobjectMetadataHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.
