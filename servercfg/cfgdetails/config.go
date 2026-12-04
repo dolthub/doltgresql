@@ -487,7 +487,7 @@ func (cfg *DoltgresConfig) MetricsPort() int {
 }
 
 func (cfg *DoltgresConfig) MetricsTLSCert() string {
-	if cfg.MetricsConfig.TlsCert == nil {
+	if cfg.MetricsConfig == nil || cfg.MetricsConfig.TlsCert == nil {
 		return ""
 	}
 
@@ -495,14 +495,14 @@ func (cfg *DoltgresConfig) MetricsTLSCert() string {
 }
 
 func (cfg *DoltgresConfig) MetricsTLSKey() string {
-	if cfg.MetricsConfig.TlsKey == nil {
+	if cfg.MetricsConfig == nil || cfg.MetricsConfig.TlsKey == nil {
 		return ""
 	}
 	return *cfg.MetricsConfig.TlsKey
 }
 
 func (cfg *DoltgresConfig) MetricsTLSCA() string {
-	if cfg.MetricsConfig.TlsCa == nil {
+	if cfg.MetricsConfig == nil || cfg.MetricsConfig.TlsCa == nil {
 		return ""
 	}
 	return *cfg.MetricsConfig.TlsCa
