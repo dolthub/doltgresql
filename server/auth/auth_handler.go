@@ -138,6 +138,13 @@ func (h *AuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Authorizatio
 		privileges = []Privilege{Privilege_DROP}
 	case AuthType_EXECUTE:
 		privileges = []Privilege{Privilege_EXECUTE}
+	case AuthType_FILE:
+		// Reading or writing files on the server host. Postgres also admits pg_read_server_files and
+		// pg_write_server_files, which Doltgres does not implement.
+		if !state.role.IsSuperUser {
+			return pgerror.New(pgcode.InsufficientPrivilege, "permission denied to read or write server files")
+		}
+		return nil
 	case AuthType_INSERT:
 		privileges = []Privilege{Privilege_INSERT}
 	case AuthType_SELECT:

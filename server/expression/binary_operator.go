@@ -91,18 +91,35 @@ func (b *BinaryOperator) SetStatementRunner(ctx *sql.Context, runner sql.Stateme
 // String implements the sql.Expression interface.
 func (b *BinaryOperator) String() string {
 	if b.compiledFunc == nil {
-		return fmt.Sprintf("? %s ?", b.operator.String())
+		return fmt.Sprintf("? %s ?", b.sqlOperator())
 	}
 	// We know that we'll always have two parameters here
 	switch f := b.compiledFunc.(type) {
 	case *framework.CompiledFunction:
 		return fmt.Sprintf("%s %s %s",
-			f.Arguments[0].String(), b.operator.String(), f.Arguments[1].String())
+			f.Arguments[0].String(), b.sqlOperator(), f.Arguments[1].String())
 	case *framework.QuickFunction2:
 		return fmt.Sprintf("%s %s %s",
-			f.Arguments[0].String(), b.operator.String(), f.Arguments[1].String())
+			f.Arguments[0].String(), b.sqlOperator(), f.Arguments[1].String())
 	default:
 		return fmt.Sprintf("unexpected binary operator function type: %T", b.compiledFunc)
+	}
+}
+
+// sqlOperator returns the operator as it is written in SQL. String() output is stored in schema
+// elements and parsed again, so the LIKE family is written with its keyword spellings.
+func (b *BinaryOperator) sqlOperator() string {
+	switch b.operator {
+	case framework.Operator_BinaryLike:
+		return "LIKE"
+	case framework.Operator_BinaryNotLike:
+		return "NOT LIKE"
+	case framework.Operator_BinaryILike:
+		return "ILIKE"
+	case framework.Operator_BinaryNotILike:
+		return "NOT ILIKE"
+	default:
+		return b.operator.String()
 	}
 }
 

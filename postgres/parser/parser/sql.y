@@ -786,6 +786,7 @@ func (u *sqlSymUnion) vacuumTableAndColsList() tree.VacuumTableAndColsList {
 %token <str> TYPECAST TYPEANNOTATE DOT_DOT
 %token <str> LESS_EQUALS GREATER_EQUALS NOT_EQUALS
 %token <str> NOT_REGMATCH REGIMATCH NOT_REGIMATCH
+%token <str> LIKE_OP NOT_LIKE_OP ILIKE_OP NOT_ILIKE_OP
 %token <str> L1_DISTANCE L2_DISTANCE COSINE_DISTANCE NEG_INNER_PRODUCT JACCARD_DISTANCE HAMMING_DISTANCE
 %token <str> TEXTSEARCHMATCH
 %token <str> ERROR
@@ -1535,7 +1536,7 @@ func (u *sqlSymUnion) vacuumTableAndColsList() tree.VacuumTableAndColsList {
 %right     NOT
 %nonassoc  IS ISNULL NOTNULL   // IS sets precedence for IS NULL, etc
 %nonassoc  '<' '>' '=' LESS_EQUALS GREATER_EQUALS NOT_EQUALS
-%nonassoc  '~' BETWEEN DEFERRABLE IN LIKE ILIKE SIMILAR NOT_REGMATCH REGIMATCH NOT_REGIMATCH NOT_LA TEXTSEARCHMATCH
+%nonassoc  BETWEEN DEFERRABLE IN LIKE ILIKE SIMILAR NOT_LA TEXTSEARCHMATCH
 %nonassoc  ESCAPE              // ESCAPE must be just above LIKE/ILIKE/SIMILAR
 %nonassoc  CONTAINS CONTAINED_BY '?' JSON_SOME_EXISTS JSON_ALL_EXISTS
 %nonassoc  OVERLAPS
@@ -1565,7 +1566,9 @@ func (u *sqlSymUnion) vacuumTableAndColsList() tree.VacuumTableAndColsList {
 // funny behavior of UNBOUNDED on the SQL standard, though.
 %nonassoc  UNBOUNDED NESTED  // ideally should have same precedence as IDENT
 %nonassoc  IDENT NULL PARTITION RANGE ROWS GROUPS PRECEDING FOLLOWING CUBE ROLLUP PATH
-%left      CONCAT FETCHVAL FETCHTEXT FETCHVAL_PATH FETCHTEXT_PATH REMOVE_PATH  // multi-character ops
+// Postgres lexes ~, ~~ and their variants as generic operators (Op), which share
+// the precedence of || and are left-associative.
+%left      CONCAT FETCHVAL FETCHTEXT FETCHVAL_PATH FETCHTEXT_PATH REMOVE_PATH '~' NOT_REGMATCH REGIMATCH NOT_REGIMATCH LIKE_OP NOT_LIKE_OP ILIKE_OP NOT_ILIKE_OP  // multi-character ops
 %left      L1_DISTANCE L2_DISTANCE COSINE_DISTANCE NEG_INNER_PRODUCT JACCARD_DISTANCE HAMMING_DISTANCE
 %left      '|'
 %left      '#'
@@ -13765,6 +13768,22 @@ a_expr:
   {
     $$.val = &tree.ComparisonExpr{Operator: tree.NotRegIMatch, Left: $1.expr(), Right: $3.expr()}
   }
+| a_expr LIKE_OP a_expr
+  {
+    $$.val = &tree.ComparisonExpr{Operator: tree.Like, Left: $1.expr(), Right: $3.expr()}
+  }
+| a_expr NOT_LIKE_OP a_expr
+  {
+    $$.val = &tree.ComparisonExpr{Operator: tree.NotLike, Left: $1.expr(), Right: $3.expr()}
+  }
+| a_expr ILIKE_OP a_expr
+  {
+    $$.val = &tree.ComparisonExpr{Operator: tree.ILike, Left: $1.expr(), Right: $3.expr()}
+  }
+| a_expr NOT_ILIKE_OP a_expr
+  {
+    $$.val = &tree.ComparisonExpr{Operator: tree.NotILike, Left: $1.expr(), Right: $3.expr()}
+  }
 | a_expr TEXTSEARCHMATCH a_expr
   {
     $$.val = &tree.ComparisonExpr{Operator: tree.TextSearchMatch, Left: $1.expr(), Right: $3.expr()}
@@ -14027,6 +14046,22 @@ a_expr:
  | a_expr OPERATOR '(' schema_name '.' NOT_REGIMATCH ')' a_expr
    {
      $$.val = &tree.ComparisonExpr{Schema: tree.Name($4), Operator: tree.NotRegIMatch, Left: $1.expr(), Right: $8.expr()}
+   }
+ | a_expr OPERATOR '(' schema_name '.' LIKE_OP ')' a_expr
+   {
+     $$.val = &tree.ComparisonExpr{Schema: tree.Name($4), Operator: tree.Like, Left: $1.expr(), Right: $8.expr()}
+   }
+ | a_expr OPERATOR '(' schema_name '.' NOT_LIKE_OP ')' a_expr
+   {
+     $$.val = &tree.ComparisonExpr{Schema: tree.Name($4), Operator: tree.NotLike, Left: $1.expr(), Right: $8.expr()}
+   }
+ | a_expr OPERATOR '(' schema_name '.' ILIKE_OP ')' a_expr
+   {
+     $$.val = &tree.ComparisonExpr{Schema: tree.Name($4), Operator: tree.ILike, Left: $1.expr(), Right: $8.expr()}
+   }
+ | a_expr OPERATOR '(' schema_name '.' NOT_ILIKE_OP ')' a_expr
+   {
+     $$.val = &tree.ComparisonExpr{Schema: tree.Name($4), Operator: tree.NotILike, Left: $1.expr(), Right: $8.expr()}
    }
  | a_expr OPERATOR '(' schema_name '.' TEXTSEARCHMATCH ')' a_expr
    {
@@ -15002,6 +15037,10 @@ subquery_op:
 | NOT_LA LIKE  { $$.val = tree.NotLike  }
 | ILIKE        { $$.val = tree.ILike    }
 | NOT_LA ILIKE { $$.val = tree.NotILike }
+| LIKE_OP      { $$.val = tree.Like     }
+| NOT_LIKE_OP  { $$.val = tree.NotLike  }
+| ILIKE_OP     { $$.val = tree.ILike    }
+| NOT_ILIKE_OP { $$.val = tree.NotILike }
   // cannot put SIMILAR TO here, because SIMILAR TO is a hack.
   // the regular expression is preprocessed by a function (similar_escape),
   // and the ~ operator for posix regular expressions is used.

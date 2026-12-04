@@ -17,6 +17,7 @@ package expression
 import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
+	"github.com/dolthub/go-mysql-server/sql/types"
 
 	"github.com/dolthub/doltgresql/server/functions/framework"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
@@ -103,4 +104,14 @@ func (c *GMSCast) WithChildren(ctx *sql.Context, children ...sql.Expression) (sq
 	return &GMSCast{
 		sqlChild: children[0],
 	}, nil
+}
+
+// castToDoltgresExpression wraps |expr| in a GMSCast if it has a GMS type. Deferred types (bind variables) are left
+// as-is so their types can still be inferred.
+func castToDoltgresExpression(ctx *sql.Context, expr sql.Expression) sql.Expression {
+	typ := expr.Type(ctx)
+	if _, ok := typ.(*pgtypes.DoltgresType); ok || types.IsDeferredType(typ) {
+		return expr
+	}
+	return NewGMSCast(expr)
 }

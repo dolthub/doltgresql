@@ -241,7 +241,12 @@ export const tableTests = [
     },
   },
   {
-    q: `SELECT * FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE WHERE table_name=$1 AND table_schema=$2 AND table_catalog=$3 AND referenced_table_schema IS NOT NULL`,
+    q: `SELECT kcu.constraint_catalog, kcu.constraint_schema, kcu.constraint_name, kcu.table_catalog, kcu.table_schema, kcu.table_name, kcu.column_name, kcu.ordinal_position, kcu.position_in_unique_constraint, ref.table_schema AS referenced_table_schema, ref.table_name AS referenced_table_name, ref.column_name AS referenced_column_name
+FROM information_schema.key_column_usage kcu
+JOIN information_schema.referential_constraints rc ON rc.constraint_catalog = kcu.constraint_catalog AND rc.constraint_schema = kcu.constraint_schema AND rc.constraint_name = kcu.constraint_name
+JOIN information_schema.key_column_usage ref ON ref.constraint_catalog = rc.unique_constraint_catalog AND ref.constraint_schema = rc.unique_constraint_schema AND ref.constraint_name = rc.unique_constraint_name AND ref.ordinal_position = kcu.position_in_unique_constraint
+WHERE kcu.table_name=$1 AND kcu.table_schema=$2 AND kcu.table_catalog=$3
+ORDER BY kcu.constraint_name, kcu.ordinal_position`,
     p: ["test_info", "public", `${dbName}/main`],
     res: {
       command: "SELECT",
@@ -249,18 +254,18 @@ export const tableTests = [
       oid: null,
       rows: [
         {
-          CONSTRAINT_CATALOG: `${dbName}/main`,
-          CONSTRAINT_SCHEMA: "public",
-          CONSTRAINT_NAME: "test_info_test_pk_fkey",
-          TABLE_CATALOG: `${dbName}/main`,
-          TABLE_SCHEMA: "public",
-          TABLE_NAME: "test_info",
-          COLUMN_NAME: "test_pk",
-          ORDINAL_POSITION: 1,
-          POSITION_IN_UNIQUE_CONSTRAINT: 1,
-          REFERENCED_TABLE_SCHEMA: `${dbName}/main`,
-          REFERENCED_TABLE_NAME: "test",
-          REFERENCED_COLUMN_NAME: "pk",
+          constraint_catalog: `${dbName}/main`,
+          constraint_schema: "public",
+          constraint_name: "test_info_test_pk_fkey",
+          table_catalog: `${dbName}/main`,
+          table_schema: "public",
+          table_name: "test_info",
+          column_name: "test_pk",
+          ordinal_position: 1,
+          position_in_unique_constraint: 1,
+          referenced_table_schema: "public",
+          referenced_table_name: "test",
+          referenced_column_name: "pk",
         },
       ],
       fields: infoSchemaKeyColumnUsageFields,

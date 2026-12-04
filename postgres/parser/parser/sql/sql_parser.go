@@ -207,6 +207,23 @@ func (p PostgresFormatter) FormatExpression(ctx *sql.Context, expr sql.Expressio
 	return p.formatExpression(ctx, expr)
 }
 
+// FormatColumnDefault implements sql.SchemaFormatter.
+func (p PostgresFormatter) FormatColumnDefault(ctx *sql.Context, def *sql.ColumnDefaultValue) (string, bool) {
+	if def == nil {
+		return "", false
+	}
+
+	if !def.IsLiteral() {
+		if def.IsParenthesized() {
+			return p.FormatExpression(ctx, def.Expr), true
+		}
+
+		return p.FormatExpression(ctx, def), true
+	}
+
+	return sql.DefaultMySQLSchemaFormatter.FormatColumnDefault(ctx, def)
+}
+
 func (p PostgresFormatter) QuoteIdentifier(identifier string) string {
 	return fmt.Sprintf(`"%s"`, strings.ReplaceAll(identifier, `"`, `""`))
 }

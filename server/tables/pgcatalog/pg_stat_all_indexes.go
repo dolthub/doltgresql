@@ -101,7 +101,7 @@ func getStatIndexEntries(ctx *sql.Context, filter statSchemaFilter) ([]statIndex
 					indexOid:   index.OID.AsId(),
 					schemaName: schema.Item.SchemaName(),
 					tableName:  table.Item.Name(),
-					indexName:  formatIndexName(index.Item),
+					indexName:  FormatIndexName(index.Item),
 					isSystem:   schema.IsSystemSchema(),
 				})
 				return true, nil
