@@ -274,7 +274,7 @@ func pgIndexToRow(index *pgIndex) sql.Row {
 		sql.IndexNullsNotDistinct(index.index), // indnullsnotdistinct
 		index.indisprimary,                     // indisprimary
 		false,                                  // indisexclusion
-		index.index.IsUnique(),                 // indimmediate
+		false,                                  // indimmediate
 		false,                                  // indisclustered
 		true,                                   // indisvalid
 		false,                                  // indcheckxmin
