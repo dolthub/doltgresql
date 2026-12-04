@@ -583,24 +583,10 @@ func iterateFunctions(ctx *sql.Context, callbacks Callbacks, functionMap map[str
 	return nil
 }
 
-// catalogIndexer is implemented by tables that report indexes in the system catalogs beyond those returned by
-// GetIndexes, which are only used for describing the table and never for lookups.
-type catalogIndexer interface {
-	CatalogIndexes(ctx *sql.Context) ([]sql.Index, error)
-}
-
-// catalogIndexes returns the indexes of the table as they should be reported by the system catalogs.
-func catalogIndexes(ctx *sql.Context, table sql.IndexAddressable) ([]sql.Index, error) {
-	if indexer, ok := table.(catalogIndexer); ok {
-		return indexer.CatalogIndexes(ctx)
-	}
-	return table.GetIndexes(ctx)
-}
-
 // iterateIndexes is called by iterateTables to handle indexes.
 func iterateIndexes(ctx *sql.Context, callbacks Callbacks, itemSchema ItemSchema, itemTable ItemTable, indexCount *int) error {
 	if indexedTable, ok := itemTable.Item.(sql.IndexAddressable); ok {
-		indexes, err := catalogIndexes(ctx, indexedTable)
+		indexes, err := indexedTable.GetIndexes(ctx)
 		if err != nil {
 			return err
 		}
@@ -833,7 +819,7 @@ func runForeignKey(ctx *sql.Context, internalID id.Id, callbacks Callbacks, item
 // runIndex is called by RunCallback to handle Section_Index.
 func runIndex(ctx *sql.Context, internalID id.Id, callbacks Callbacks, itemSchema ItemSchema, itemTable ItemTable) (cont bool, err error) {
 	if indexedTable, ok := itemTable.Item.(sql.IndexAddressable); ok && itemSchema.Item.SchemaName() == internalID.Segment(0) && itemTable.Item.Name() == internalID.Segment(1) {
-		indexes, err := catalogIndexes(ctx, indexedTable)
+		indexes, err := indexedTable.GetIndexes(ctx)
 		if err != nil {
 			return false, err
 		}
