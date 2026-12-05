@@ -27,6 +27,23 @@ import (
 func TestIssues(t *testing.T) {
 	RunScripts(t, []ScriptTest{
 		{
+			// pgx takes the result columns from the statement description, which is sent before Bind
+			Name: "Issue #3753: dolt_diff() bind parameters through pgx",
+			SetUpScript: []string{
+				"CREATE TABLE t (id varchar(10) primary key);",
+				"SELECT dolt_commit('-Am', 'base');",
+				"INSERT INTO t VALUES ('a');",
+				"SELECT dolt_commit('-Am', 'change');",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "select to_id, diff_type from dolt_diff($1, $2, $3);",
+					BindVars: []any{"HEAD~1", "HEAD", "t"},
+					Expected: []sql.Row{{"a", "added"}},
+				},
+			},
+		},
+		{
 			Name: "Issue #3895: over-long branch and tag names are refused",
 			Assertions: []ScriptTestAssertion{
 				{
