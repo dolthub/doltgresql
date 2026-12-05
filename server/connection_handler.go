@@ -15,6 +15,7 @@
 package server
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -47,6 +48,8 @@ type ConnectionHandler struct {
 	convertOptions  ast.ConvertOptions
 	// commandSession is the session on which this connection has a command open, or nil. See beginCommand.
 	commandSession sql.Session
+	// tlsConfig is used to upgrade the connection if the client sends an SSLRequest. If nil, SSL is refused.
+	tlsConfig *tls.Config
 }
 
 // messageAction describes the connection-loop action after handling one frontend message.
@@ -106,7 +109,7 @@ func init() {
 }
 
 // NewConnectionHandler returns a new ConnectionHandler for the connection provided
-func NewConnectionHandler(conn net.Conn, handler mysql.Handler, sel server.ServerEventListener) *ConnectionHandler {
+func NewConnectionHandler(conn net.Conn, handler mysql.Handler, sel server.ServerEventListener, tlsConfig *tls.Config) *ConnectionHandler {
 	mysqlConn := &mysql.Conn{
 		Conn:        conn,
 		PrepareData: make(map[uint32]*mysql.PrepareData),
@@ -138,6 +141,7 @@ func NewConnectionHandler(conn net.Conn, handler mysql.Handler, sel server.Serve
 		backend:         pgproto3.NewBackend(conn, conn),
 		state:           newConnectionState(),
 		convertOptions:  convertOptions,
+		tlsConfig:       tlsConfig,
 	}
 }
 
