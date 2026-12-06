@@ -833,7 +833,6 @@ func TestForeignKeys(t *testing.T) {
 			},
 			{
 				Name: "drop foreign key in another schema, no search path",
-				Skip: true, // not getting the explicit schema name passed to the node
 				SetUpScript: []string{
 					"create schema parent",
 					"create schema child",
@@ -853,12 +852,269 @@ func TestForeignKeys(t *testing.T) {
 						ExpectedErr: "Foreign key violation",
 					},
 					{
-						Query:            "alter table child.child DROP constraint child_ibfk_1",
+						Query:            "alter table child.child DROP constraint child_test_pk_fkey",
 						SkipResultsCheck: true,
 					},
 					{
 						Query:    "INSERT INTO child.child VALUES (3, 'three', 3)",
 						Expected: []sql.Row{},
+					},
+				},
+			},
+			{
+				// https://github.com/dolthub/doltgresql/issues/3749
+				Name: "FK tables outside search_path do not use same-named tables on search_path",
+				SetUpScript: []string{
+					"create schema s;",
+					"create table public.p (a varchar(10) primary key, x varchar(10));",
+					"create table public.c (id varchar(10) primary key, a varchar(10) references public.p (a) on update cascade on delete cascade);",
+					"create table s.p (a varchar(10) primary key, x varchar(10));",
+					"create table s.c (id varchar(10) primary key, a varchar(10) references s.p (a));",
+					"insert into public.p values ('1', 'pub1'), ('2', 'pub2'), ('pub_only', 'p');",
+					"insert into public.c values ('pc1', '1');",
+					"insert into s.p values ('1', 's1'), ('2', 's2');",
+					"insert into s.c values ('sc2', '2');",
+				},
+				Assertions: []ScriptTestAssertion{
+					{
+						// public.c references '1', but s.c does not: updating/deleting s.p('1') must succeed and not touch public.c.
+						Query:    "update s.p set a = '10' where a = '1';",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "delete from s.p where a = '10';",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "select id, a from public.c;",
+						Expected: []sql.Row{{"pc1", "1"}},
+					},
+					{
+						// s.c references '2', though public.c does not: updating/deleting s.p('2') must fail with 23503.
+						Query:           "update s.p set a = '20' where a = '2';",
+						ExpectedErr:     "Foreign key violation",
+						ExpectedErrCode: "23503",
+					},
+					{
+						Query:           "delete from s.p where a = '2';",
+						ExpectedErr:     "Foreign key violation",
+						ExpectedErrCode: "23503",
+					},
+					{
+						// 'pub_only' exists in public.p but not s.p: inserting into s.c must fail with 23503.
+						Query:           "insert into s.c values ('sc_bad', 'pub_only');",
+						ExpectedErr:     "Foreign key violation",
+						ExpectedErrCode: "23503",
+					},
+					{
+						// Dropping s.c and recreating with CASCADE must cascade only within schema s, leaving public.c untouched.
+						Query:    "drop table s.c;",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "create table s.c (id varchar(10) primary key, a varchar(10) references s.p (a) on update cascade on delete cascade);",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "insert into s.p values ('1', 's1_new');",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "insert into s.c values ('sc1', '1');",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "update s.p set a = '11' where a = '1';",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "select id, a from s.c;",
+						Expected: []sql.Row{{"sc1", "11"}},
+					},
+					{
+						Query:    "select id, a from public.c;",
+						Expected: []sql.Row{{"pc1", "1"}},
+					},
+					{
+						Query:    "delete from s.p where a = '11';",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "select count(*) from s.c;",
+						Expected: []sql.Row{{0}},
+					},
+					{
+						Query:    "select id, a from public.c;",
+						Expected: []sql.Row{{"pc1", "1"}},
+					},
+				},
+			},
+			{
+				// https://github.com/dolthub/doltgresql/issues/3749
+				Name: "FK tables in schema not on search_path: parent UPDATE, DELETE, and cascades",
+				SetUpScript: []string{
+					"create schema s;",
+					"create table s.p (a varchar(10) primary key, x varchar(10));",
+					"create table s.c (id varchar(10) primary key, a varchar(10) references s.p (a));",
+					"insert into s.p values ('1', 'old'), ('2', 'unref');",
+					"insert into s.c values ('c1', '1');",
+				},
+				Assertions: []ScriptTestAssertion{
+					{
+						Query:    "update s.p set x = 'new' where a = '1';",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "update s.p set a = '1', x = 'new2' where a = '1';",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "update s.p set a = '3' where a = '2';",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "delete from s.p where a = '3';",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "select a, x from s.p order by a;",
+						Expected: []sql.Row{{"1", "new2"}},
+					},
+					{
+						Query:           "update s.p set a = '9' where a = '1';",
+						ExpectedErr:     "Foreign key violation",
+						ExpectedErrCode: "23503",
+					},
+					{
+						Query:           "delete from s.p where a = '1';",
+						ExpectedErr:     "Foreign key violation",
+						ExpectedErrCode: "23503",
+					},
+					{
+						Query:    "drop table s.c;",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "create table s.c (id varchar(10) primary key, a varchar(10) references s.p (a) on update cascade on delete cascade);",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "insert into s.c values ('c1', '1');",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "update s.p set a = '2' where a = '1';",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "select id, a from s.c;",
+						Expected: []sql.Row{{"c1", "2"}},
+					},
+					{
+						Query:    "delete from s.p where a = '2';",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "select count(*) from s.c;",
+						Expected: []sql.Row{{0}},
+					},
+				},
+			},
+			{
+				// https://github.com/dolthub/doltgresql/issues/3749
+				Name: "cross-schema FK outside search_path: VALIDATE, CASCADE, DROP CONSTRAINT",
+				SetUpScript: []string{
+					"create schema s1;",
+					"create schema s2;",
+					"create table s2.p (a varchar(10) primary key, x varchar(10));",
+					"create table s1.c (id varchar(10) primary key, a varchar(10));",
+					"insert into s2.p values ('1', 'old');",
+					"insert into s1.c values ('c1', '1');",
+					"alter table s1.c add constraint fk_cross foreign key (a) references s2.p (a) on update cascade on delete cascade not valid;",
+				},
+				Assertions: []ScriptTestAssertion{
+					{
+						Query:    "alter table s1.c validate constraint fk_cross;",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "update s2.p set a = '2' where a = '1';",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "select id, a from s1.c;",
+						Expected: []sql.Row{{"c1", "2"}},
+					},
+					{
+						Query:    "alter table s1.c drop constraint fk_cross;",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "delete from s2.p where a = '2';",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:    "select id, a from s1.c;",
+						Expected: []sql.Row{{"c1", "2"}},
+					},
+				},
+			},
+			{
+				// https://github.com/dolthub/doltgresql/issues/3749
+				Name: "FK tables in schema not on search_path: dolt_cherry_pick and dolt_merge",
+				SetUpScript: []string{
+					"create schema s;",
+					"create schema \"MySchema\";",
+					"create table s.p (a varchar(10) primary key, x varchar(10));",
+					"create table s.c (id varchar(10) primary key, a varchar(10) references s.p (a));",
+					"create table \"MySchema\".p (a varchar(10) primary key);",
+					"create table \"MySchema\".c (id varchar(10) primary key, a varchar(10) references \"MySchema\".p (a));",
+					"insert into s.p values ('1', 'old');",
+					"insert into \"MySchema\".p values ('1');",
+					"select dolt_commit('-Am', 'base');",
+					"select dolt_branch('target', 'main');",
+					"select dolt_branch('merge_target', 'main');",
+					"insert into s.p values ('2', 'new');",
+					"insert into \"MySchema\".p values ('2');",
+					"select dolt_commit('-Am', 'change');",
+					"select dolt_checkout('target');",
+				},
+				Assertions: []ScriptTestAssertion{
+					{
+						Query:            "select dolt_cherry_pick('main');",
+						SkipResultsCheck: true,
+					},
+					{
+						Query:    "select a, x from s.p order by a;",
+						Expected: []sql.Row{{"1", "old"}, {"2", "new"}},
+					},
+					{
+						Query:    "select a from \"MySchema\".p order by a;",
+						Expected: []sql.Row{{"1"}, {"2"}},
+					},
+					{
+						Query:            "select dolt_checkout('merge_target');",
+						SkipResultsCheck: true,
+					},
+					{
+						Query:    "insert into s.c values ('c1', '1');",
+						Expected: []sql.Row{},
+					},
+					{
+						Query:            "select dolt_commit('-am', 'child row on merge_target');",
+						SkipResultsCheck: true,
+					},
+					{
+						Query:            "select dolt_merge('main');",
+						SkipResultsCheck: true,
+					},
+					{
+						Query:    "select a, x from s.p order by a;",
+						Expected: []sql.Row{{"1", "old"}, {"2", "new"}},
+					},
+					{
+						Query:    "select id, a from s.c;",
+						Expected: []sql.Row{{"c1", "1"}},
 					},
 				},
 			},
