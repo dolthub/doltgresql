@@ -37,6 +37,7 @@ func InitPgCast() {
 type PgCastHandler struct{}
 
 var _ tables.Handler = PgCastHandler{}
+var _ tables.IndexedTableHandler = PgCastHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgCastHandler) Name() string {
@@ -45,6 +46,9 @@ func (p PgCastHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgCastHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	castsColl, err := core.GetCastsCollectionFromContext(ctx, "")
 	if err != nil {
 		return nil, err
@@ -61,6 +65,16 @@ func (p PgCastHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.R
 		allCasts: allCasts,
 		idx:      0,
 	}, nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgCastHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgCastName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgCastHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

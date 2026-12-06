@@ -36,6 +36,7 @@ func InitPgTsDict() {
 type PgTsDictHandler struct{}
 
 var _ tables.Handler = PgTsDictHandler{}
+var _ tables.IndexedTableHandler = PgTsDictHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgTsDictHandler) Name() string {
@@ -44,12 +45,25 @@ func (p PgTsDictHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgTsDictHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// TODO: this only includes the "simple" dictionary, since the language-specific stemming dictionaries
 	//  (english_stem, etc.) rely on snowball support that Doltgres does not yet have
 	return &pgTsDictRowIter{
 		dicts: defaultPostgresTsDicts,
 		idx:   0,
 	}, nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgTsDictHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgTsDictName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgTsDictHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.
@@ -87,12 +101,12 @@ func (iter *pgTsDictRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 	dict := iter.dicts[iter.idx-1]
 
 	return sql.Row{
-		dict.oid,       // oid
-		dict.name,      // dictname
-		dict.namespace, // dictnamespace
-		id.Null,        // dictowner (TODO: owner)
-		dict.template,  // dicttemplate
-		nil,            // dictinitoption
+		dict.oid,            // oid
+		dict.name,           // dictname
+		dict.namespace,      // dictnamespace
+		bootstrapOwnerOid(), // dictowner (TODO: owner)
+		dict.template,       // dicttemplate
+		nil,                 // dictinitoption
 	}, nil
 }
 

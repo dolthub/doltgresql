@@ -36,6 +36,7 @@ func InitPgTsTemplate() {
 type PgTsTemplateHandler struct{}
 
 var _ tables.Handler = PgTsTemplateHandler{}
+var _ tables.IndexedTableHandler = PgTsTemplateHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgTsTemplateHandler) Name() string {
@@ -44,12 +45,25 @@ func (p PgTsTemplateHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgTsTemplateHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// TODO: this only includes the "simple" template, since the other built-in templates (ispell, snowball,
 	//  synonym, thesaurus) rely on dictionary support that Doltgres does not yet have
 	return &pgTsTemplateRowIter{
 		templates: defaultPostgresTsTemplates,
 		idx:       0,
 	}, nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgTsTemplateHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgTsTemplateName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgTsTemplateHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

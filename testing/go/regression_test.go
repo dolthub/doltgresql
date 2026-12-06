@@ -346,5 +346,62 @@ WHERE  indrelid = 1397286223::OID
 				},
 			},
 		},
+		{
+			Name: "tableoid system column",
+			SetUpScript: []string{
+				`CREATE SCHEMA s;`,
+				`CREATE TABLE t (id INT PRIMARY KEY);`,
+				`CREATE TABLE s.t (id INT PRIMARY KEY);`,
+				`CREATE TABLE "Mixed Case" (id INT PRIMARY KEY);`,
+				`INSERT INTO t VALUES (1), (2);`,
+				`INSERT INTO s.t VALUES (1);`,
+				`INSERT INTO "Mixed Case" VALUES (1);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:            `SELECT n.tableoid FROM pg_namespace n LIMIT 1`,
+					ExpectedColNames: []string{"tableoid"},
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    `SELECT DISTINCT n.tableoid = 'pg_catalog.pg_namespace'::regclass::oid FROM pg_namespace n`,
+					Expected: []sql.Row{{"t"}},
+				},
+				{
+					Query:    `SELECT DISTINCT tableoid = (SELECT oid FROM pg_class WHERE relname = 'pg_namespace') FROM pg_catalog.pg_namespace`,
+					Expected: []sql.Row{{"t"}},
+				},
+				{
+					Query:    `SELECT id, tableoid = 't'::regclass::oid FROM t ORDER BY id`,
+					Expected: []sql.Row{{1, "t"}, {2, "t"}},
+				},
+				{
+					Query:    `SELECT x.tableoid = 's.t'::regclass::oid, x.tableoid <> 'public.t'::regclass::oid FROM s.t x`,
+					Expected: []sql.Row{{"t", "t"}},
+				},
+				{
+					Query:    `SELECT tableoid = '"Mixed Case"'::regclass::oid FROM "Mixed Case"`,
+					Expected: []sql.Row{{"t"}},
+				},
+				{
+					Query:    `SELECT a.tableoid = 't'::regclass::oid, b.tableoid = 's.t'::regclass::oid FROM t a JOIN s.t b ON a.id = b.id`,
+					Expected: []sql.Row{{"t", "t"}},
+				},
+				{
+					Query:    `SELECT id FROM t WHERE tableoid = 't'::regclass::oid ORDER BY id`,
+					Expected: []sql.Row{{1}, {2}},
+				},
+				{
+					Query:            `SELECT tableoid AS tid FROM t LIMIT 1`,
+					ExpectedColNames: []string{"tid"},
+					SkipResultsCheck: true,
+				},
+				{
+					// Correlated reference to an outer table from a subquery
+					Query:    `SELECT (SELECT a.tableoid = 't'::regclass::oid FROM s.t b LIMIT 1) FROM t a WHERE a.id = 1`,
+					Expected: []sql.Row{{"t"}},
+				},
+			},
+		},
 	})
 }

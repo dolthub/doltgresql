@@ -35,6 +35,7 @@ func InitPgPublicationRel() {
 type PgPublicationRelHandler struct{}
 
 var _ tables.Handler = PgPublicationRelHandler{}
+var _ tables.IndexedTableHandler = PgPublicationRelHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgPublicationRelHandler) Name() string {
@@ -43,9 +44,22 @@ func (p PgPublicationRelHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgPublicationRelHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// pg_publication_rel is currently empty, since CREATE PUBLICATION (logical replication publishing) is not supported.
 	// TODO: fill this in when publications are supported
 	return emptyRowIter()
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgPublicationRelHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgPublicationRelName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgPublicationRelHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.
