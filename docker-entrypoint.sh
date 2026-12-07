@@ -395,7 +395,7 @@ wants_info_only() {
   local arg
   for arg; do
     case "$arg" in
-    -h|-help|--help|-version|--version|-config-help|--config-help) return 0 ;;
+    -h|--h|-help|--help|-version|--version|-config-help|--config-help) return 0 ;;
     esac
   done
   return 1
