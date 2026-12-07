@@ -117,15 +117,6 @@ func runServer(ctx context.Context, cfg *servercfg.DoltgresConfig, dEnv *env.Dol
 		return nil, err
 	}
 
-	tlsConfig, err := doltservercfg.LoadTLSConfig(ssCfg)
-	if err != nil {
-		return nil, err
-	}
-
-	if tlsConfig != nil && len(tlsConfig.Certificates) > 0 {
-		certificate = tlsConfig.Certificates[0]
-	}
-
 	// We need a username and password for many SQL commands, so set defaults if they don't exist
 	user, _ := auth.GetSuperUserAndPassword()
 	dEnv.Config.SetFailsafes(map[string]string{
