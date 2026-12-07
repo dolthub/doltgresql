@@ -52,6 +52,8 @@ type preparedStatementData struct {
 	Query        ConvertedQuery
 	ReturnFields []pgproto3.FieldDescription
 	BindVarTypes []uint32
+	// DeferredPlanning is set when planning was deferred until Bind, so ReturnFields are not known yet.
+	DeferredPlanning bool
 }
 
 // extendedQueryObjects owns the prepared statements and portals belonging to one connection.
@@ -139,7 +141,7 @@ func (h *ConnectionHandler) handleParse(message *pgproto3.Parse) error {
 	}
 	if parsedQuery == nil {
 		// Planning was deferred until Bind, so parameters without a client-specified type are treated as text.
-		bindVarTypes := make([]uint32, max(parameterCount(parsed), len(message.ParameterOIDs)))
+		bindVarTypes := make([]uint32, max(query.NumPlaceholders, len(message.ParameterOIDs)))
 		for i := range bindVarTypes {
 			if i < len(message.ParameterOIDs) && message.ParameterOIDs[i] != 0 {
 				bindVarTypes[i] = message.ParameterOIDs[i]
@@ -148,8 +150,9 @@ func (h *ConnectionHandler) handleParse(message *pgproto3.Parse) error {
 			}
 		}
 		h.state.extendedQueryObjects.preparedStatements[message.Name] = preparedStatementData{
-			Query:        query,
-			BindVarTypes: bindVarTypes,
+			Query:            query,
+			BindVarTypes:     bindVarTypes,
+			DeferredPlanning: true,
 		}
 		return h.send(&pgproto3.ParseComplete{})
 	}
@@ -194,6 +197,13 @@ func (h *ConnectionHandler) handleDescribe(message *pgproto3.Describe) error {
 		if !ok {
 			return pgerror.Newf(pgcode.InvalidSQLStatementName,
 				"prepared statement %q does not exist", message.Name)
+		}
+		if preparedStatement.DeferredPlanning {
+			// The result columns depend on the parameter values, so they cannot be described before Bind. Reporting
+			// an empty RowDescription would cause clients to silently read rows with zero columns.
+			return pgerror.Newf(pgcode.FeatureNotSupported,
+				"cannot describe prepared statement %q: its result columns depend on table function parameters and are not known until Bind; describe the portal instead",
+				message.Name)
 		}
 		fields = preparedStatement.ReturnFields
 		bindVarTypes = preparedStatement.BindVarTypes
@@ -461,25 +471,23 @@ func hasTableFunctionParameter(stmt sqlparser.Statement) bool {
 	found := false
 	_ = sqlparser.Walk(func(node sqlparser.SQLNode) (bool, error) {
 		if tableFunc, ok := node.(*sqlparser.TableFuncExpr); ok {
-			found = parameterCount(tableFunc.Exprs) > 0
+			found = hasParameter(tableFunc.Exprs)
 		}
 		return !found, nil
 	}, stmt)
 	return found
 }
 
-// parameterCount returns the highest parameter number referenced within |node|.
-func parameterCount(node sqlparser.SQLNode) int {
-	count := 0
+// hasParameter returns whether |node| references a parameter.
+func hasParameter(node sqlparser.SQLNode) bool {
+	found := false
 	_ = sqlparser.Walk(func(node sqlparser.SQLNode) (bool, error) {
 		if val, ok := node.(*sqlparser.SQLVal); ok && val.Type == sqlparser.ValArg {
-			if n, err := strconv.Atoi(strings.TrimPrefix(string(val.Val), ":v")); err == nil && n > count {
-				count = n
-			}
+			found = true
 		}
-		return true, nil
+		return !found, nil
 	}, node)
-	return count
+	return found
 }
 
 // recordBindVarType records one inferred parameter type after checking repeated uses for compatibility.

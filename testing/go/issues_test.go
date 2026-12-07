@@ -27,6 +27,27 @@ import (
 func TestIssues(t *testing.T) {
 	RunScripts(t, []ScriptTest{
 		{
+			Name: "Issue #3753: pgx reports an error rather than zero columns for dolt_diff() with bind parameters",
+			SetUpScript: []string{
+				"CREATE TABLE t (id varchar(10) primary key);",
+				"SELECT dolt_commit('-Am', 'base');",
+				"INSERT INTO t VALUES ('a');",
+				"SELECT dolt_commit('-Am', 'change');",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					// pgx takes the result columns from the statement description, which is not known until Bind
+					Query:       "select to_id, diff_type from dolt_diff($1, $2, $3);",
+					BindVars:    []any{"HEAD~1", "HEAD", "t"},
+					ExpectedErr: "are not known until Bind",
+				},
+				{
+					Query:    "select to_id, diff_type from dolt_diff('HEAD~1', 'HEAD', 't');",
+					Expected: []sql.Row{{"a", "added"}},
+				},
+			},
+		},
+		{
 			Name: "Issue #3895: over-long branch and tag names are refused",
 			Assertions: []ScriptTestAssertion{
 				{
@@ -966,29 +987,30 @@ func TestIssuesWire(t *testing.T) {
 					},
 				},
 				{
-					// Npgsql's prepared flow: the result columns are taken from the statement description at Prepare time,
-					// and later executions only Bind and Execute without describing the portal
-					// TODO: planning is deferred until Bind, so Describe returns an empty RowDescription and Npgsql fails reading the rows
-					Skip: true,
+					// Npgsql's prepared flow and pgx's default flow take the result columns from the statement description,
+					// which cannot be known until the parameters are bound. Describe reports an error rather than an empty
+					// RowDescription, which would cause clients to silently read rows with zero columns. Binding the
+					// statement and describing the portal still works.
 					Send: []pgproto3.FrontendMessage{
 						&pgproto3.Parse{Name: "dolt_diff_stmt", Query: "select to_id, diff_type from dolt_diff($1, $2, $3)", ParameterOIDs: []uint32{25, 25, 25}},
 						&pgproto3.Describe{ObjectType: 'S', Name: "dolt_diff_stmt"},
 						&pgproto3.Sync{},
 						&pgproto3.Bind{PreparedStatement: "dolt_diff_stmt", Parameters: [][]byte{[]byte("HEAD~1"), []byte("HEAD"), []byte("t")}},
+						&pgproto3.Describe{ObjectType: 'P'},
 						&pgproto3.Execute{},
 						&pgproto3.Sync{},
 					},
 					Receive: []pgproto3.BackendMessage{
 						&pgproto3.ParseComplete{},
-						&pgproto3.ParameterDescription{ParameterOIDs: []uint32{25, 25, 25}},
+						&pgproto3.ErrorResponse{Severity: "ERROR", Code: "0A000", Message: `cannot describe prepared statement "dolt_diff_stmt": its result columns depend on table function parameters and are not known until Bind; describe the portal instead`},
+						&pgproto3.ReadyForQuery{TxStatus: 'I'},
+						&pgproto3.BindComplete{},
 						&pgproto3.RowDescription{
 							Fields: []pgproto3.FieldDescription{
 								{Name: []byte("to_id"), TableAttributeNumber: 1, DataTypeOID: 1043, DataTypeSize: -1, TypeModifier: 14},
 								{Name: []byte("diff_type"), TableAttributeNumber: 2, DataTypeOID: 25, DataTypeSize: -1, TypeModifier: -1},
 							},
 						},
-						&pgproto3.ReadyForQuery{TxStatus: 'I'},
-						&pgproto3.BindComplete{},
 						&pgproto3.DataRow{Values: [][]byte{[]byte("a"), []byte("added")}},
 						&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")},
 						&pgproto3.ReadyForQuery{TxStatus: 'I'},
