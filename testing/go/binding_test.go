@@ -689,3 +689,238 @@ func TestBindingExplicitCastToTimestamptzPreservesOffset(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 }
+
+// TestBindingExplain verifies that EXPLAIN of statements with bind parameters reports their parameters and binds them,
+// rather than panicking (https://github.com/dolthub/doltgresql/issues/3875).
+func TestBindingExplain(t *testing.T) {
+	ctx, connection, controller := CreateServer(t, "postgres")
+	defer func() {
+		connection.Close(ctx)
+		controller.Stop()
+		require.NoError(t, controller.WaitForStop())
+	}()
+	conn := connection.Default
+
+	_, err := connection.Exec(ctx, "CREATE TABLE t (id INT PRIMARY KEY, v TEXT);")
+	require.NoError(t, err)
+	_, err = connection.Exec(ctx, "INSERT INTO t VALUES (1, 'a'), (2, 'b');")
+	require.NoError(t, err)
+
+	sql := "EXPLAIN SELECT v FROM t WHERE id = $1"
+	for _, paramOID := range []uint32{pgtype.Int4OID, 0} {
+		result := conn.PgConn().ExecParams(ctx, sql, [][]byte{[]byte("1")}, []uint32{paramOID}, []int16{0}, nil).Read()
+		require.NoError(t, result.Err, "parameter OID %d", paramOID)
+		assert.NotEmpty(t, result.Rows, "parameter OID %d", paramOID)
+	}
+
+	// The prepared statement must describe its parameter, which is what drivers such as pgx check before binding.
+	description, err := conn.PgConn().Prepare(ctx, "explain_bind", sql, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []uint32{pgtype.Int4OID}, description.ParamOIDs)
+
+	var plan string
+	require.NoError(t, conn.QueryRow(ctx, sql, 1).Scan(&plan))
+	assert.NotEmpty(t, plan)
+
+	// Test EXPLAIN of DML, CTAS, opaque subqueries/CTEs/UNIONs, and window frames with bind parameters.
+	explainCases := []struct {
+		name         string
+		query        string
+		expectedOIDs []uint32
+		args         [][]byte
+	}{
+		{
+			name:         "explain_cte",
+			query:        "EXPLAIN WITH cte AS (SELECT v FROM t WHERE id = $1) SELECT * FROM cte",
+			expectedOIDs: []uint32{pgtype.Int4OID},
+			args:         [][]byte{[]byte("1")},
+		},
+		{
+			name:         "explain_union",
+			query:        "EXPLAIN SELECT v FROM t WHERE id = $1 UNION SELECT v FROM t WHERE id = $2",
+			expectedOIDs: []uint32{pgtype.Int4OID, pgtype.Int4OID},
+			args:         [][]byte{[]byte("1"), []byte("2")},
+		},
+		{
+			name:         "explain_subquery",
+			query:        "EXPLAIN SELECT v FROM t WHERE id IN (SELECT id FROM t WHERE v = $1)",
+			expectedOIDs: []uint32{pgtype.TextOID},
+			args:         [][]byte{[]byte("a")},
+		},
+		{
+			name:         "explain_insert_values",
+			query:        "EXPLAIN INSERT INTO t VALUES ($1, $2)",
+			expectedOIDs: []uint32{pgtype.Int4OID, pgtype.TextOID},
+			args:         [][]byte{[]byte("3"), []byte("c")},
+		},
+		{
+			name:         "explain_insert_select",
+			query:        "EXPLAIN INSERT INTO t (id, v) SELECT $1, $2",
+			expectedOIDs: []uint32{pgtype.Int4OID, pgtype.TextOID},
+			args:         [][]byte{[]byte("3"), []byte("c")},
+		},
+		{
+			name:         "explain_insert_on_conflict",
+			query:        "EXPLAIN INSERT INTO t VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET v = $3",
+			expectedOIDs: []uint32{pgtype.Int4OID, pgtype.TextOID, pgtype.TextOID},
+			args:         [][]byte{[]byte("1"), []byte("x"), []byte("y")},
+		},
+		{
+			name:         "explain_update",
+			query:        "EXPLAIN UPDATE t SET v = $1 WHERE id = $2",
+			expectedOIDs: []uint32{pgtype.TextOID, pgtype.Int4OID},
+			args:         [][]byte{[]byte("updated"), []byte("1")},
+		},
+		{
+			name:         "explain_delete",
+			query:        "EXPLAIN DELETE FROM t WHERE id = $1",
+			expectedOIDs: []uint32{pgtype.Int4OID},
+			args:         [][]byte{[]byte("1")},
+		},
+		{
+			name:         "explain_ctas",
+			query:        "EXPLAIN CREATE TABLE t_explain_ctas AS SELECT v FROM t WHERE id = $1",
+			expectedOIDs: []uint32{pgtype.Int4OID},
+			args:         [][]byte{[]byte("1")},
+		},
+		{
+			name:         "explain_window_rows_frame",
+			query:        "EXPLAIN SELECT id, sum(id) OVER (ORDER BY id ROWS BETWEEN $1 PRECEDING AND $2 FOLLOWING) FROM t",
+			expectedOIDs: []uint32{pgtype.Int8OID, pgtype.Int8OID},
+			args:         [][]byte{[]byte("1"), []byte("1")},
+		},
+	}
+
+	for _, tc := range explainCases {
+		t.Run(tc.name, func(t *testing.T) {
+			desc, err := conn.PgConn().Prepare(ctx, tc.name, tc.query, nil)
+			require.NoError(t, err)
+			assert.Equal(t, tc.expectedOIDs, desc.ParamOIDs)
+
+			zeroOIDs := make([]uint32, len(tc.args))
+			formats := make([]int16, len(tc.args))
+			res := conn.PgConn().ExecParams(ctx, tc.query, tc.args, zeroOIDs, formats, nil).Read()
+			require.NoError(t, res.Err)
+			assert.NotEmpty(t, res.Rows)
+		})
+	}
+
+	// Confirm none of the EXPLAIN statements mutated table data or created t_explain_ctas.
+	var count int
+	require.NoError(t, conn.QueryRow(ctx, "SELECT count(*) FROM t").Scan(&count))
+	assert.Equal(t, 2, count)
+
+	var v string
+	require.NoError(t, conn.QueryRow(ctx, "SELECT v FROM t WHERE id = 1").Scan(&v))
+	assert.Equal(t, "a", v)
+
+	_, err = connection.Exec(ctx, "SELECT * FROM t_explain_ctas")
+	require.Error(t, err)
+}
+
+// TestBindingWindowFramesAndInsertSelectWrappers verifies parameter inference and execution for window frame bounds,
+// named windows, CTAS, and INSERT ... SELECT statements wrapped in LIMIT or omitting explicit column lists.
+func TestBindingWindowFramesAndInsertSelectWrappers(t *testing.T) {
+	ctx, connection, controller := CreateServer(t, "postgres")
+	defer func() {
+		connection.Close(ctx)
+		controller.Stop()
+		require.NoError(t, controller.WaitForStop())
+	}()
+	conn := connection.Default
+
+	_, err := connection.Exec(ctx, "CREATE TABLE t (id INT PRIMARY KEY, v TEXT);")
+	require.NoError(t, err)
+	_, err = connection.Exec(ctx, "INSERT INTO t VALUES (1, 'a'), (2, 'b'), (3, 'c');")
+	require.NoError(t, err)
+
+	t.Run("window ROWS frame bounds", func(t *testing.T) {
+		query := "SELECT id, sum(id) OVER (ORDER BY id ROWS BETWEEN $1 PRECEDING AND $2 FOLLOWING) FROM t ORDER BY id"
+		desc, err := conn.PgConn().Prepare(ctx, "win_rows", query, nil)
+		require.NoError(t, err)
+		assert.Equal(t, []uint32{pgtype.Int8OID, pgtype.Int8OID}, desc.ParamOIDs)
+
+		res := conn.PgConn().ExecParams(ctx, query, [][]byte{[]byte("1"), []byte("1")}, []uint32{0, 0}, []int16{0, 0}, nil).Read()
+		require.NoError(t, res.Err)
+		require.Len(t, res.Rows, 3)
+		assert.Equal(t, "3", string(res.Rows[0][1]))
+		assert.Equal(t, "6", string(res.Rows[1][1]))
+		assert.Equal(t, "5", string(res.Rows[2][1]))
+	})
+
+	t.Run("window RANGE frame bounds", func(t *testing.T) {
+		query := "SELECT id, sum(id) OVER (ORDER BY id RANGE BETWEEN $1 PRECEDING AND $2 FOLLOWING) FROM t ORDER BY id"
+		desc, err := conn.PgConn().Prepare(ctx, "win_range", query, nil)
+		require.NoError(t, err)
+		assert.Equal(t, []uint32{pgtype.Int4OID, pgtype.Int4OID}, desc.ParamOIDs)
+
+		res := conn.PgConn().ExecParams(ctx, query, [][]byte{[]byte("1"), []byte("1")}, []uint32{0, 0}, []int16{0, 0}, nil).Read()
+		require.NoError(t, res.Err)
+		require.Len(t, res.Rows, 3)
+		assert.Equal(t, "3", string(res.Rows[0][1]))
+		assert.Equal(t, "6", string(res.Rows[1][1]))
+		assert.Equal(t, "5", string(res.Rows[2][1]))
+	})
+
+	t.Run("named window frame bounds", func(t *testing.T) {
+		query := "SELECT id, sum(id) OVER w FROM t WINDOW w AS (ORDER BY id ROWS BETWEEN $1 PRECEDING AND $2 FOLLOWING) ORDER BY id"
+		desc, err := conn.PgConn().Prepare(ctx, "named_win_rows", query, nil)
+		require.NoError(t, err)
+		assert.Equal(t, []uint32{pgtype.Int8OID, pgtype.Int8OID}, desc.ParamOIDs)
+
+		res := conn.PgConn().ExecParams(ctx, query, [][]byte{[]byte("1"), []byte("1")}, []uint32{0, 0}, []int16{0, 0}, nil).Read()
+		require.NoError(t, res.Err)
+		require.Len(t, res.Rows, 3)
+		assert.Equal(t, "3", string(res.Rows[0][1]))
+		assert.Equal(t, "6", string(res.Rows[1][1]))
+		assert.Equal(t, "5", string(res.Rows[2][1]))
+	})
+
+	t.Run("INSERT SELECT with LIMIT and untyped parameters", func(t *testing.T) {
+		query := "INSERT INTO t (id, v) SELECT $1, $2 FROM t LIMIT $3"
+		desc, err := conn.PgConn().Prepare(ctx, "ins_sel_limit", query, nil)
+		require.NoError(t, err)
+		assert.Equal(t, []uint32{pgtype.Int4OID, pgtype.TextOID, pgtype.Int4OID}, desc.ParamOIDs)
+
+		res := conn.PgConn().ExecParams(ctx, query, [][]byte{[]byte("10"), []byte("ten"), []byte("1")}, []uint32{0, 0, 0}, []int16{0, 0, 0}, nil).Read()
+		require.NoError(t, res.Err)
+
+		var v string
+		require.NoError(t, conn.QueryRow(ctx, "SELECT v FROM t WHERE id = 10").Scan(&v))
+		assert.Equal(t, "ten", v)
+	})
+
+	t.Run("INSERT SELECT without column list", func(t *testing.T) {
+		query := "INSERT INTO t SELECT $1, $2"
+		desc, err := conn.PgConn().Prepare(ctx, "ins_sel_nocols", query, nil)
+		require.NoError(t, err)
+		assert.Equal(t, []uint32{pgtype.Int4OID, pgtype.TextOID}, desc.ParamOIDs)
+
+		res := conn.PgConn().ExecParams(ctx, query, [][]byte{[]byte("11"), []byte("eleven")}, []uint32{0, 0}, []int16{0, 0}, nil).Read()
+		require.NoError(t, res.Err)
+
+		var v string
+		require.NoError(t, conn.QueryRow(ctx, "SELECT v FROM t WHERE id = 11").Scan(&v))
+		assert.Equal(t, "eleven", v)
+	})
+
+	t.Run("CREATE TABLE AS SELECT with parameter", func(t *testing.T) {
+		query := "CREATE TABLE t_ctas AS SELECT id, v FROM t WHERE id = $1"
+		desc, err := conn.PgConn().Prepare(ctx, "ctas_bind", query, nil)
+		require.NoError(t, err)
+		assert.Equal(t, []uint32{pgtype.Int4OID}, desc.ParamOIDs)
+
+		res := conn.PgConn().ExecParams(ctx, query, [][]byte{[]byte("2")}, []uint32{0}, []int16{0}, nil).Read()
+		require.NoError(t, res.Err)
+
+		var v string
+		require.NoError(t, conn.QueryRow(ctx, "SELECT v FROM t_ctas WHERE id = 2").Scan(&v))
+		assert.Equal(t, "b", v)
+	})
+
+	t.Run("excess bound values returns error instead of panicking", func(t *testing.T) {
+		res := conn.PgConn().ExecParams(ctx, "SELECT 1", [][]byte{[]byte("42")}, []uint32{pgtype.Int4OID}, []int16{0}, nil).Read()
+		require.Error(t, res.Err)
+		assert.Contains(t, res.Err.Error(), "bind message supplies 1 parameters, but the prepared statement has 0")
+	})
+}

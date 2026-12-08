@@ -56,18 +56,34 @@ func nodeExplain(ctx *Context, node *tree.Explain) (vitess.Statement, error) {
 		return show, nil
 	}
 
-	if stmt, ok := node.Statement.(*tree.Select); ok {
+	var explainedStmt vitess.Statement
+	var err error
+	switch stmt := node.Statement.(type) {
+	case *tree.Select:
 		// TODO: read tree.ExplainOptions
-		selectStmt, err := nodeSelect(ctx, stmt)
-		if err != nil {
-			return nil, err
+		explainedStmt, err = nodeSelect(ctx, stmt)
+	case *tree.Insert:
+		explainedStmt, err = nodeInsert(ctx, stmt)
+	case *tree.Update:
+		explainedStmt, err = nodeUpdate(ctx, stmt)
+	case *tree.Delete:
+		explainedStmt, err = nodeDelete(ctx, stmt)
+	case *tree.CreateTable:
+		if stmt.AsSource == nil {
+			return nil, errors.Errorf("This EXPLAIN syntax is not yet supported")
 		}
-		explain := &vitess.Explain{
-			ExplainFormat: vitess.TreeStr,
-			Statement:     selectStmt,
-		}
-		return explain, nil
+
+		explainedStmt, err = nodeCreateTable(ctx, stmt)
+	default:
+		return nil, errors.Errorf("This EXPLAIN syntax is not yet supported")
 	}
 
-	return nil, errors.Errorf("This EXPLAIN syntax is not yet supported")
+	if err != nil {
+		return nil, err
+	}
+
+	return &vitess.Explain{
+		ExplainFormat: vitess.TreeStr,
+		Statement:     explainedStmt,
+	}, nil
 }

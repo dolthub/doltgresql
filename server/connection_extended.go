@@ -17,6 +17,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -24,7 +25,6 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/plan"
-	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/lib/pq/oid"
 	"github.com/sirupsen/logrus"
@@ -34,6 +34,7 @@ import (
 	"github.com/dolthub/doltgresql/postgres/parser/pgerror"
 	pgexprs "github.com/dolthub/doltgresql/server/expression"
 	"github.com/dolthub/doltgresql/server/functions/framework"
+	pgtransform "github.com/dolthub/doltgresql/server/transform"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
 
@@ -323,77 +324,135 @@ func (h *ConnectionHandler) sendDescribeResponse(fields []pgproto3.FieldDescript
 // extractBindVarTypes infers parameter OIDs from an analyzed extended-query plan.
 func extractBindVarTypes(ctx *sql.Context, queryPlan sql.Node) ([]uint32, error) {
 	types := make(map[string]uint32)
+	var inserts []*plan.InsertInto
 	var err error
-	var extractBindVars func(ctx *sql.Context, n sql.Node, expr sql.Expression) bool
-	extractBindVars = func(ctx *sql.Context, n sql.Node, expr sql.Expression) bool {
-		if err != nil {
-			return false
-		}
 
-		switch e := expr.(type) {
-		// Subquery doesn't walk its Node child via Expressions, so we must walk it separately here.
-		case *plan.Subquery:
-			transform.InspectExpressionsWithNode(ctx, e.Query, extractBindVars)
-		case *expression.BindVar:
-			var typOID uint32
-			if doltgresType, ok := e.Type(ctx).(*pgtypes.DoltgresType); ok {
-				typOID = id.Cache().ToOID(doltgresType.ID.AsId())
-			} else if _, ok := e.Type(ctx).(sql.DeferredType); ok {
-				// Deferred LIMIT and OFFSET parameters have the PostgreSQL integer type expected by those clauses.
-				switch n.(type) {
-				case *plan.Limit, *plan.Offset:
-					typOID = uint32(oid.T_int4)
-				default:
-					typOID, err = VitessTypeToObjectID(e.Type(ctx))
-				}
-			} else {
-				// TODO: Remove uses of non-Doltgres types.
-				typOID, err = VitessTypeToObjectID(e.Type(ctx))
-			}
+	var inspectNode func(ctx *sql.Context, node sql.Node)
+	var makeExprVisitor func(deferredOID uint32) func(ctx *sql.Context, n sql.Node, expr sql.Expression) bool
+	makeExprVisitor = func(deferredOID uint32) func(ctx *sql.Context, n sql.Node, expr sql.Expression) bool {
+		var visit func(ctx *sql.Context, n sql.Node, expr sql.Expression) bool
+		visit = func(ctx *sql.Context, n sql.Node, expr sql.Expression) bool {
 			if err != nil {
-				err = errors.Wrapf(err, "could not determine OID for placeholder %s", e.Name)
 				return false
 			}
-			err = recordBindVarType(ctx, types, e.Name, typOID)
-		case *pgexprs.ExplicitCast:
-			if bindVar, ok := e.Child().(*expression.BindVar); ok {
+
+			switch e := expr.(type) {
+			// Subquery doesn't walk its Node child via Expressions, so we must walk it separately here.
+			case *plan.Subquery:
+				inspectNode(ctx, e.Query)
+			case *expression.BindVar:
 				var typOID uint32
 				if doltgresType, ok := e.Type(ctx).(*pgtypes.DoltgresType); ok {
 					typOID = id.Cache().ToOID(doltgresType.ID.AsId())
+				} else if _, ok := e.Type(ctx).(sql.DeferredType); ok {
+					if deferredOID != 0 {
+						typOID = deferredOID
+					} else {
+						// Deferred LIMIT and OFFSET parameters have the PostgreSQL integer type expected by those clauses.
+						switch n.(type) {
+						case *plan.Limit, *plan.Offset:
+							typOID = uint32(oid.T_int4)
+						default:
+							typOID, err = VitessTypeToObjectID(e.Type(ctx))
+						}
+					}
 				} else {
+					// TODO: Remove uses of non-Doltgres types.
 					typOID, err = VitessTypeToObjectID(e.Type(ctx))
 				}
+
 				if err != nil {
-					err = errors.Wrapf(err, "could not determine OID for placeholder %s", bindVar.Name)
+					err = errors.Wrapf(err, "could not determine OID for placeholder %s", e.Name)
 					return false
 				}
-				err = recordBindVarType(ctx, types, bindVar.Name, typOID)
-				return false
-			}
-		// $1::text and similar get converted to a Convert expression wrapping the bind variable.
-		case *expression.Convert:
-			if bindVar, ok := e.Child.(*expression.BindVar); ok {
-				typOID, typeErr := VitessTypeToObjectID(e.Type(ctx))
-				if typeErr != nil {
-					err = errors.Wrapf(typeErr, "could not determine OID for placeholder %s", bindVar.Name)
+
+				err = recordBindVarType(ctx, types, e.Name, typOID)
+			case *pgexprs.ExplicitCast:
+				if bindVar, ok := e.Child().(*expression.BindVar); ok {
+					var typOID uint32
+					if doltgresType, ok := e.Type(ctx).(*pgtypes.DoltgresType); ok {
+						typOID = id.Cache().ToOID(doltgresType.ID.AsId())
+					} else {
+						typOID, err = VitessTypeToObjectID(e.Type(ctx))
+					}
+
+					if err != nil {
+						err = errors.Wrapf(err, "could not determine OID for placeholder %s", bindVar.Name)
+						return false
+					}
+
+					err = recordBindVarType(ctx, types, bindVar.Name, typOID)
 					return false
 				}
-				err = recordBindVarType(ctx, types, bindVar.Name, typOID)
-				return false
+			// $1::text and similar get converted to a Convert expression wrapping the bind variable.
+			case *expression.Convert:
+				if bindVar, ok := e.Child.(*expression.BindVar); ok {
+					typOID, typeErr := VitessTypeToObjectID(e.Type(ctx))
+					if typeErr != nil {
+						err = errors.Wrapf(typeErr, "could not determine OID for placeholder %s", bindVar.Name)
+						return false
+					}
+
+					err = recordBindVarType(ctx, types, bindVar.Name, typOID)
+					return false
+				}
 			}
+
+			if winExpr, ok := expr.(sql.WindowAdaptableExpression); ok {
+				walkWindowFrameBindVars(ctx, n, winExpr.Window(), makeExprVisitor)
+			}
+
+			return err == nil
 		}
-		return true
+
+		return visit
 	}
 
-	transform.InspectExpressionsWithNode(ctx, queryPlan, extractBindVars)
+	extractBindVars := makeExprVisitor(0)
+	inspectNode = func(ctx *sql.Context, node sql.Node) {
+		pgtransform.InspectWithOpaque(ctx, node, func(ctx *sql.Context, n sql.Node) bool {
+			if err != nil {
+				return false
+			}
 
-	// Insert source and duplicate-update expressions belong to disjoint child nodes.
-	if insert, ok := queryPlan.(*plan.InsertInto); ok {
-		transform.InspectExpressionsWithNode(ctx, insert.Source, extractBindVars)
-		if insert.OnDup != nil {
-			transform.InspectExpressionsWithNode(ctx, insert.OnDup, extractBindVars)
-		}
+			if insert, ok := n.(*plan.InsertInto); ok {
+				inserts = append(inserts, insert)
+			}
 
+			if expressioner, ok := n.(sql.Expressioner); ok {
+				for _, e := range expressioner.Expressions() {
+					sql.WalkWithNode(ctx, bindVarExprVisitor(extractBindVars), n, e)
+				}
+			}
+
+			if namedWindows, ok := n.(*plan.NamedWindows); ok {
+				names := make([]string, 0, len(namedWindows.WindowDefs))
+				for name := range namedWindows.WindowDefs {
+					names = append(names, name)
+				}
+
+				slices.Sort(names)
+				for _, name := range names {
+					def := namedWindows.WindowDefs[name]
+					if def == nil {
+						continue
+					}
+
+					for _, e := range def.ToExpressions() {
+						sql.WalkWithNode(ctx, bindVarExprVisitor(extractBindVars), n, e)
+					}
+
+					walkWindowFrameBindVars(ctx, n, def, makeExprVisitor)
+				}
+			}
+
+			return err == nil
+		})
+	}
+
+	inspectNode(ctx, queryPlan)
+
+	for _, insert := range inserts {
 		bindInsertSelect(ctx, insert, types)
 	}
 
@@ -403,40 +462,149 @@ func extractBindVarTypes(ctx *sql.Context, queryPlan sql.Node) ([]uint32, error)
 		if parseErr != nil {
 			return nil, errors.Wrapf(parseErr, "could not determine the index of placeholder %s", name)
 		}
+
 		if int(idx-1) >= len(types) {
 			return nil, errors.Errorf("could not determine the index of placeholder %s in slice of %d elements", name, len(types))
 		}
+
 		typesArr[idx-1] = typOID
 	}
+
 	return typesArr, err
+}
+
+type bindVarExprVisitor func(*sql.Context, sql.Node, sql.Expression) bool
+
+func (v bindVarExprVisitor) Visit(ctx *sql.Context, n sql.Node, e sql.Expression) sql.NodeVisitor {
+	if v(ctx, n, e) {
+		return v
+	}
+
+	return nil
+}
+
+// walkWindowFrameBindVars walks any bound expressions in a window definition's frame clause.
+func walkWindowFrameBindVars(
+	ctx *sql.Context,
+	n sql.Node,
+	def *sql.WindowDefinition,
+	makeVisitor func(deferredOID uint32) func(*sql.Context, sql.Node, sql.Expression) bool,
+) {
+	if def == nil || def.Frame == nil {
+		return
+	}
+
+	frameVisitor := bindVarExprVisitor(makeVisitor(windowFrameBoundOID(ctx, def)))
+	for _, boundExpr := range []sql.Expression{
+		def.Frame.StartNPreceding(),
+		def.Frame.StartNFollowing(),
+		def.Frame.EndNPreceding(),
+		def.Frame.EndNFollowing(),
+	} {
+		if boundExpr != nil {
+			sql.WalkWithNode(ctx, frameVisitor, n, boundExpr)
+		}
+	}
+}
+
+// windowFrameBoundOID returns the PostgreSQL OID inferred for an untyped parameter in a window frame offset.
+func windowFrameBoundOID(ctx *sql.Context, def *sql.WindowDefinition) uint32 {
+	if def == nil || def.Frame == nil {
+		return 0
+	}
+
+	if strings.HasPrefix(def.Frame.String(), "ROWS ") {
+		return uint32(oid.T_int8)
+	}
+
+	if strings.HasPrefix(def.Frame.String(), "RANGE ") && len(def.OrderBy) == 1 {
+		orderType := def.OrderBy.ToExpressions()[0].Type(ctx)
+		if dt, ok := orderType.(*pgtypes.DoltgresType); ok {
+			switch dt.ID {
+			case pgtypes.Date.ID, pgtypes.Time.ID, pgtypes.TimeTZ.ID, pgtypes.Timestamp.ID, pgtypes.TimestampTZ.ID, pgtypes.Interval.ID:
+				return uint32(oid.T_interval)
+			case pgtypes.Float32.ID:
+				return uint32(oid.T_float8)
+			default:
+				return id.Cache().ToOID(dt.ID.AsId())
+			}
+		}
+	}
+
+	return 0
 }
 
 // bindInsertSelect infers direct SELECT bind variables from their corresponding INSERT destination columns.
 func bindInsertSelect(ctx *sql.Context, insert *plan.InsertInto, types map[string]uint32) {
-	project, ok := insert.Source.(*plan.Project)
-	if !ok {
+	project := findInsertSelectProject(insert.Source)
+	if project == nil {
 		return
 	}
-	destinationTypes := make(map[string]sql.Type)
-	for _, col := range insert.Destination.Schema(ctx) {
+
+	destSchema := insert.Destination.Schema(ctx)
+	destinationTypes := make(map[string]sql.Type, len(destSchema))
+	for _, col := range destSchema {
 		destinationTypes[strings.ToLower(col.Name)] = col.Type
 	}
+
 	unknownOID := id.Cache().ToOID(pgtypes.Unknown.ID.AsId())
 	for i, projection := range project.Projections {
 		bindVar := pgexprs.UnwrapBindVar(projection)
-		if bindVar == nil || i >= len(insert.ColumnNames) || types[bindVar.Name] != unknownOID {
+		if bindVar == nil || types[bindVar.Name] != unknownOID {
 			continue
 		}
-		destinationType, ok := destinationTypes[strings.ToLower(insert.ColumnNames[i])]
+
+		var destinationType sql.Type
+		var ok bool
+		if len(insert.ColumnNames) > 0 {
+			if i >= len(insert.ColumnNames) {
+				continue
+			}
+
+			destinationType, ok = destinationTypes[strings.ToLower(insert.ColumnNames[i])]
+		} else if i < len(destSchema) {
+			destinationType = destSchema[i].Type
+			ok = true
+		}
+
 		if !ok {
 			continue
 		}
+
 		if doltgresType, ok := destinationType.(*pgtypes.DoltgresType); ok {
 			types[bindVar.Name] = id.Cache().ToOID(doltgresType.ID.AsId())
 		} else if typOID, typeErr := VitessTypeToObjectID(destinationType); typeErr == nil {
 			types[bindVar.Name] = typOID
 		}
 	}
+}
+
+// findInsertSelectProject unwraps pass-through query wrappers around an INSERT ... SELECT projection.
+func findInsertSelectProject(node sql.Node) *plan.Project {
+	for node != nil {
+		switch n := node.(type) {
+		case *plan.Project:
+			return n
+		case *plan.Limit:
+			node = n.Child
+		case *plan.Offset:
+			node = n.Child
+		case *plan.Sort:
+			node = n.Child
+		case *plan.TopN:
+			node = n.Child
+		case *plan.Distinct:
+			node = n.Child
+		case *plan.OrderedDistinct:
+			node = n.Child
+		case *plan.SubqueryAlias:
+			node = n.Child
+		default:
+			return nil
+		}
+	}
+
+	return nil
 }
 
 // recordBindVarType records one inferred parameter type after checking repeated uses for compatibility.
