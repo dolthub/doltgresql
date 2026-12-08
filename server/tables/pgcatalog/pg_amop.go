@@ -35,6 +35,7 @@ func InitPgAmop() {
 type PgAmopHandler struct{}
 
 var _ tables.Handler = PgAmopHandler{}
+var _ tables.IndexedTableHandler = PgAmopHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgAmopHandler) Name() string {
@@ -43,9 +44,22 @@ func (p PgAmopHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgAmopHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// pg_amop is currently empty, since it requires a catalog of built-in operators.
 	// TODO: fill this in together with pg_operator
 	return emptyRowIter()
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgAmopHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgAmopName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgAmopHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

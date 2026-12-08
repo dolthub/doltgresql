@@ -172,8 +172,8 @@ func (r RootStorage) GetFeatureVersion() doltdb.FeatureVersion {
 	return doltdb.FeatureVersion(r.SRV.FeatureVersion())
 }
 
-// getAddressMap returns the address map from within this storage object.
-func (r RootStorage) getAddressMap(vrw types.ValueReadWriter, ns tree.NodeStore) (prolly.AddressMap, error) {
+// GetAddressMap returns the address map from within this storage object.
+func (r RootStorage) GetAddressMap(vrw types.ValueReadWriter, ns tree.NodeStore) (prolly.AddressMap, error) {
 	tbytes := r.SRV.TablesBytes()
 	node, _, err := shim.NodeFromValue(types.SerialMessage(tbytes))
 	if err != nil {
@@ -184,7 +184,7 @@ func (r RootStorage) getAddressMap(vrw types.ValueReadWriter, ns tree.NodeStore)
 
 // GetTablesMap returns the tables map from within this storage object.
 func (r RootStorage) GetTablesMap(ctx context.Context, vrw types.ValueReadWriter, ns tree.NodeStore, databaseSchema string) (RootTableMap, error) {
-	am, err := r.getAddressMap(vrw, ns)
+	am, err := r.GetAddressMap(vrw, ns)
 	if err != nil {
 		return RootTableMap{}, err
 	}
@@ -216,7 +216,7 @@ func (r RootStorage) GetCollation(ctx context.Context) (schema.Collation, error)
 
 // EditTablesMap edits the table map within storage.
 func (r RootStorage) EditTablesMap(ctx context.Context, vrw types.ValueReadWriter, ns tree.NodeStore, edits []TableEdit) (RootStorage, error) {
-	am, err := r.getAddressMap(vrw, ns)
+	am, err := r.GetAddressMap(vrw, ns)
 	if err != nil {
 		return RootStorage{}, err
 	}
@@ -354,14 +354,20 @@ func encodeTableNameForAddressMap(name doltdb.TableName) string {
 }
 
 // decodeTableNameForAddressMap decodes a previously-encoded table name from storage.
-func decodeTableNameForAddressMap(encodedName, schemaName string) (string, bool) {
+func decodeTableNameForAddressMap(encodedName []byte, schemaName string) (string, bool) {
+	if len(encodedName) == 0 {
+		return "", false
+	}
+
 	if schemaName == "" && encodedName[0] != 0 {
-		return encodedName, true
+		return string(encodedName), true
 	} else if schemaName != "" && encodedName[0] == 0 &&
 		len(encodedName) > len(schemaName)+2 &&
-		encodedName[1:len(schemaName)+1] == schemaName {
-		return encodedName[len(schemaName)+2:], true
+		string(encodedName[1:len(schemaName)+1]) == schemaName &&
+		encodedName[len(schemaName)+1] == 0 {
+		return string(encodedName[len(schemaName)+2:]), true
 	}
+
 	return "", false
 }
 
@@ -378,14 +384,13 @@ func (m RootTableMap) Get(ctx context.Context, name string) (hash.Hash, error) {
 
 // Iter calls the given callback for each table and hash contained in the map.
 func (m RootTableMap) Iter(ctx context.Context, cb func(string, hash.Hash) (bool, error)) error {
-	var stop bool
-	return m.AddressMap.IterAll(ctx, func(n string, a hash.Hash) error {
-		n, ok := decodeTableNameForAddressMap(n, m.schemaName)
-		if !stop && ok {
-			var err error
-			stop, err = cb(n, a)
-			return err
+	start, stop := doltdb.SchemaKeyRange(m.schemaName)
+	return m.AddressMap.IterKeyRangeBytes(ctx, start, stop, func(n []byte, a hash.Hash) (bool, error) {
+		name, ok := decodeTableNameForAddressMap(n, m.schemaName)
+		if !ok {
+			return false, nil
 		}
-		return nil
+
+		return cb(name, a)
 	})
 }

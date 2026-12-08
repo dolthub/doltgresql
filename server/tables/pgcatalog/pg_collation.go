@@ -37,6 +37,7 @@ func InitPgCollation() {
 type PgCollationHandler struct{}
 
 var _ tables.Handler = PgCollationHandler{}
+var _ tables.IndexedTableHandler = PgCollationHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgCollationHandler) Name() string {
@@ -45,11 +46,24 @@ func (p PgCollationHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgCollationHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// TODO: this only includes the built-in collations, since user-defined collations are not yet supported
 	return &pgCollationRowIter{
 		collations: id.Cache().BuiltIns(id.Section_Collation),
 		idx:        0,
 	}, nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgCollationHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgCollationName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgCollationHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.
@@ -123,7 +137,7 @@ func (iter *pgCollationRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 		coll,                                 // oid
 		collName,                             // collname
 		id.NewNamespace("pg_catalog").AsId(), // collnamespace
-		id.Null,                              // collowner (TODO: owner)
+		bootstrapOwnerOid(),                  // collowner (TODO: owner)
 		provider,                             // collprovider
 		true,                                 // collisdeterministic
 		int32(-1),                            // collencoding (TODO: -1 means the collation works for any encoding)

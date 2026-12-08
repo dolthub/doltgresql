@@ -36,6 +36,7 @@ func InitPgOpfamily() {
 type PgOpfamilyHandler struct{}
 
 var _ tables.Handler = PgOpfamilyHandler{}
+var _ tables.IndexedTableHandler = PgOpfamilyHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgOpfamilyHandler) Name() string {
@@ -44,10 +45,23 @@ func (p PgOpfamilyHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgOpfamilyHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	return &pgOpfamilyRowIter{
 		families: defaultOperatorFamilies,
 		idx:      0,
 	}, nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgOpfamilyHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgOpfamilyName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgOpfamilyHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.
@@ -144,7 +158,7 @@ func (iter *pgOpfamilyRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 		id.NewAccessMethod(family.am).AsId(), // opfmethod
 		family.name,                          // opfname
 		id.NewNamespace("pg_catalog").AsId(), // opfnamespace
-		id.Null,                              // opfowner (TODO: object ownership is not tracked)
+		bootstrapOwnerOid(),                  // opfowner (TODO: object ownership is not tracked)
 	}, nil
 }
 

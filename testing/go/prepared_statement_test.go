@@ -1406,12 +1406,12 @@ var pgCatalogTests = []ScriptTest{
 			{
 				Query:    `SELECT * FROM "pg_catalog"."pg_namespace" WHERE nspname=$1;`,
 				BindVars: []any{"testschema"},
-				Expected: []sql.Row{{2638679668, "testschema", 0, nil}},
+				Expected: []sql.Row{{2638679668, "testschema", 3676603549, nil}},
 			},
 			{
 				Query:    `SELECT * FROM "pg_catalog"."pg_namespace" WHERE oid=$1;`,
 				BindVars: []any{2638679668},
-				Expected: []sql.Row{{2638679668, "testschema", 0, nil}},
+				Expected: []sql.Row{{2638679668, "testschema", 3676603549, nil}},
 			},
 		},
 	},

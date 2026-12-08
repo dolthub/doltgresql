@@ -37,6 +37,7 @@ func InitPgAuthid() {
 type PgAuthidHandler struct{}
 
 var _ tables.Handler = PgAuthidHandler{}
+var _ tables.IndexedTableHandler = PgAuthidHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgAuthidHandler) Name() string {
@@ -51,6 +52,30 @@ func roleOid(roleName string) id.Id {
 	return id.NewId(id.Section_User, roleName)
 }
 
+// bootstrapOwnerOid returns the OID to report as the owner of objects whose owner is not tracked, such as schemas. As
+// in PostgreSQL, these belong to the bootstrap superuser, which is the server's configured superuser. If that role no
+// longer exists, the first superuser by name is used instead, so that the OID always refers to an existing role.
+func bootstrapOwnerOid() id.Id {
+	superUser, _ := auth.GetSuperUserAndPassword()
+	var owner string
+	auth.LockRead(func() {
+		if auth.RoleExists(superUser) {
+			owner = superUser
+			return
+		}
+		for _, role := range auth.AllRoles() {
+			if role.IsSuperUser {
+				owner = role.Name
+				return
+			}
+		}
+	})
+	if owner == "" {
+		return id.Null
+	}
+	return roleOid(owner)
+}
+
 // allRoles returns every role from the global auth database, sorted by name. This handles locking internally.
 func allRoles() []auth.Role {
 	var roles []auth.Role
@@ -62,10 +87,23 @@ func allRoles() []auth.Role {
 
 // RowIter implements the interface tables.Handler.
 func (p PgAuthidHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	return &pgAuthidRowIter{
 		roles: allRoles(),
 		idx:   0,
 	}, nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgAuthidHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgAuthidName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgAuthidHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

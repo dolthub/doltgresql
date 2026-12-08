@@ -602,6 +602,7 @@ func TestNumericScripts(t *testing.T) {
 		"Ensure proper DECIMAL support (found by fuzzer)",                                                       // unsupported type: SET
 		"arithmetic bit operations on int, float and decimal types",                                             // the power operator is not yet supported
 		"division and int division operation on negative, small and big value for decimal type column of table", // numeric keys broken
+		"comparisons between signed and unsigned integers are exact",                                            // uses unsigned bigint
 	})
 	defer h.Close()
 	enginetest.TestNumericScripts(t, h)
@@ -988,6 +989,7 @@ func TestForeignKeys(t *testing.T) {
 		"ALTER TABLE ADD CONSTRAINT for different database",
 		"Creating a foreign key on a table with an unsupported type works",     // POINT values are not supported
 		"foreign key editors are closed when their statement doesn't run them", // MySQL trigger syntax, EXPLAIN PLAN
+		"ALTER TABLE SET NULL on non-nullable column",                          // Postgres allows SET NULL on NOT NULL columns
 	})
 	defer h.Close()
 

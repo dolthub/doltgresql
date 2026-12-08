@@ -35,6 +35,7 @@ func InitPgAmproc() {
 type PgAmprocHandler struct{}
 
 var _ tables.Handler = PgAmprocHandler{}
+var _ tables.IndexedTableHandler = PgAmprocHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgAmprocHandler) Name() string {
@@ -43,9 +44,22 @@ func (p PgAmprocHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgAmprocHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// pg_amproc is currently empty, since it requires a catalog of built-in support functions.
 	// TODO: fill this in together with pg_operator and built-in pg_proc entries
 	return emptyRowIter()
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgAmprocHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgAmprocName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgAmprocHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

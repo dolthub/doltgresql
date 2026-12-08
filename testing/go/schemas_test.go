@@ -1192,6 +1192,126 @@ var SchemaTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		Name: "schema names that are prefixes of other schema names",
+		SetUpScript: []string{
+			"CREATE SCHEMA r1;",
+			"CREATE SCHEMA r10;",
+			"CREATE SCHEMA r100;",
+			"CREATE TABLE r10.events (id int PRIMARY KEY, body text);",
+			"CREATE TABLE r100.events (id int PRIMARY KEY, body text);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "INSERT INTO r10.events VALUES (1, 'ten');",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "INSERT INTO r100.events VALUES (2, 'hundred');",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema IN ('r1', 'r10', 'r100') ORDER BY table_schema, table_name;",
+				Expected: []sql.Row{{"r10", "events"}, {"r100", "events"}},
+			},
+			{
+				Query:    "DROP SCHEMA r1;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "CREATE SCHEMA r1;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "CREATE TABLE r1.events (id int PRIMARY KEY, body text);",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "INSERT INTO r1.events VALUES (3, 'one');",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT id, body FROM r1.events;",
+				Expected: []sql.Row{{3, "one"}},
+			},
+			{
+				Query:    "SELECT id, body FROM r10.events;",
+				Expected: []sql.Row{{1, "ten"}},
+			},
+			{
+				Query:    "SELECT id, body FROM r100.events;",
+				Expected: []sql.Row{{2, "hundred"}},
+			},
+			{
+				Query: "SELECT table_name, staged, status FROM dolt.status ORDER BY table_name;",
+				Expected: []sql.Row{
+					{"r1", "f", "new schema"},
+					{"r1.events", "f", "new table"},
+					{"r10", "f", "new schema"},
+					{"r10.events", "f", "new table"},
+					{"r100", "f", "new schema"},
+					{"r100.events", "f", "new table"},
+				},
+			},
+			{
+				Query:            "SELECT dolt_commit('-Am', 'prefix schemas');",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "SELECT * FROM dolt.status;",
+				Expected: []sql.Row{},
+			},
+		},
+	},
+	{
+		Name: "multi-schema delta commit validation with pre-existing conflicts",
+		SetUpScript: []string{
+			"CREATE SCHEMA s1;",
+			"CREATE SCHEMA s2;",
+			"CREATE TABLE s1.t (pk int PRIMARY KEY, v int);",
+			"CREATE TABLE s2.t (pk int PRIMARY KEY, v int);",
+			"SELECT dolt_commit('-Am', 'init');",
+			"SELECT dolt_checkout('-b', 'other');",
+			"INSERT INTO s1.t VALUES (1, 10);",
+			"SELECT dolt_commit('-Am', 'other edit');",
+			"SELECT dolt_checkout('main');",
+			"INSERT INTO s1.t VALUES (1, 20);",
+			"SELECT dolt_commit('-Am', 'main edit');",
+			"SET dolt_allow_commit_conflicts = on;",
+			"SELECT dolt_merge('other');",
+			"SET dolt_allow_commit_conflicts = off;",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "INSERT INTO s2.t VALUES (1, 100);",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT * FROM s2.t;",
+				Expected: []sql.Row{{1, 100}},
+			},
+			{
+				Query:       "SELECT dolt_commit('-Am', 'should fail on unforced conflict');",
+				ExpectedErr: "the table(s) s1.t are in conflict",
+			},
+			{
+				Query:            "SELECT dolt_commit('-Am', 'force commit', '--force');",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "INSERT INTO s2.t VALUES (2, 200);",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:            "SELECT dolt_commit('-Am', 'commit unrelated schema change');",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "SELECT * FROM s2.t ORDER BY pk;",
+				Expected: []sql.Row{{1, 100}, {2, 200}},
+			},
+		},
+	},
 	// More tests:
 	// * alter table statements, when they work better
 	// * AS OF (when supported)

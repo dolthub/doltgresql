@@ -37,6 +37,7 @@ func InitPgAm() {
 type PgAmHandler struct{}
 
 var _ tables.Handler = PgAmHandler{}
+var _ tables.IndexedTableHandler = PgAmHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgAmHandler) Name() string {
@@ -45,6 +46,9 @@ func (p PgAmHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgAmHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// Use cached data from this process if it exists
 	pgCatalogCache, err := getPgCatalogCache(ctx)
 	if err != nil {
@@ -78,6 +82,16 @@ func (p PgAmHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.Row
 		ams: ams,
 		idx: 0,
 	}, nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgAmHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgAmName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgAmHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

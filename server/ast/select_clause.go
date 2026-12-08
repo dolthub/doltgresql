@@ -32,6 +32,9 @@ func nodeSelectClause(ctx *Context, node *tree.SelectClause) (*vitess.Select, er
 	parentRows := ctx.catalogRows
 	ctx.catalogRows = catalogRowsForTables(parentRows, node.From.Tables)
 	defer func() { ctx.catalogRows = parentRows }()
+	parentTableOidSources := ctx.tableOidSources
+	ctx.tableOidSources = tableOidSourcesForTables(parentTableOidSources, node.From.Tables)
+	defer func() { ctx.tableOidSources = parentTableOidSources }()
 	selectExprs, err := nodeSelectExprs(ctx, node.Exprs)
 	if err != nil {
 		return nil, err
