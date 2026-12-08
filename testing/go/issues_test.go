@@ -1063,6 +1063,27 @@ func TestIssuesWire(t *testing.T) {
 						&pgproto3.ReadyForQuery{TxStatus: 'I'},
 					},
 				},
+				{
+					// Errors unrelated to table function parameters are still reported by Parse when the statement has one
+					Send: []pgproto3.FrontendMessage{
+						&pgproto3.Parse{Query: "select * from missing_table cross join dolt_diff($1, 'HEAD', 't')", ParameterOIDs: []uint32{25}},
+						&pgproto3.Sync{},
+					},
+					Receive: []pgproto3.BackendMessage{
+						&pgproto3.ErrorResponse{Severity: "ERROR", Code: "42P01", Message: "table not found: missing_table"},
+						&pgproto3.ReadyForQuery{TxStatus: 'I'},
+					},
+				},
+				{
+					Send: []pgproto3.FrontendMessage{
+						&pgproto3.Parse{Query: "select * from dolt_diff($1, 'HEAD', 't', 'extra', 'args')", ParameterOIDs: []uint32{25}},
+						&pgproto3.Sync{},
+					},
+					Receive: []pgproto3.BackendMessage{
+						&pgproto3.ErrorResponse{Severity: "ERROR", Code: "42883", Message: "function 'dolt_diff' expected 3 arguments, 5 received"},
+						&pgproto3.ReadyForQuery{TxStatus: 'I'},
+					},
+				},
 			},
 		},
 		{

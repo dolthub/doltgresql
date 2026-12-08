@@ -466,6 +466,13 @@ func bindInsertSelect(ctx *sql.Context, insert *plan.InsertInto, types map[strin
 	}
 }
 
+// isUnboundTableFunctionParameterError returns whether |err| is one of the errors a table function returns when it is
+// planned with an unbound parameter as an argument. dolt_diff() reports the parameter as an invalid argument since its
+// type is not text, and dolt_query_diff() reports it as unbound when it evaluates the parameter.
+func isUnboundTableFunctionParameterError(err error) bool {
+	return sql.ErrInvalidArgumentDetails.Is(err) || sql.ErrUnboundPreparedStatementVariable.Is(err)
+}
+
 // hasTableFunctionParameter returns whether |stmt| passes a parameter as an argument to a table function.
 func hasTableFunctionParameter(stmt sqlparser.Statement) bool {
 	found := false

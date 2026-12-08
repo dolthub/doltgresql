@@ -219,7 +219,7 @@ func (h *DoltgresHandler) ComPrepareParsed(ctx context.Context, c *mysql.Conn, q
 	if err != nil {
 		// Table functions such as dolt_diff() derive their schema from their argument values, so they cannot be
 		// planned before parameters are bound. Planning is deferred to Bind, which plans with the bound values.
-		if hasTableFunctionParameter(parsed) {
+		if isUnboundTableFunctionParameterError(err) && hasTableFunctionParameter(parsed) {
 			logrus.WithField("query", query).Debugf("deferring prepare until bind: %s", err.Error())
 			return nil, nil, nil
 		}
