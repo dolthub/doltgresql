@@ -1263,6 +1263,55 @@ var SchemaTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		Name: "multi-schema delta commit validation with pre-existing conflicts",
+		SetUpScript: []string{
+			"CREATE SCHEMA s1;",
+			"CREATE SCHEMA s2;",
+			"CREATE TABLE s1.t (pk int PRIMARY KEY, v int);",
+			"CREATE TABLE s2.t (pk int PRIMARY KEY, v int);",
+			"SELECT dolt_commit('-Am', 'init');",
+			"SELECT dolt_checkout('-b', 'other');",
+			"INSERT INTO s1.t VALUES (1, 10);",
+			"SELECT dolt_commit('-Am', 'other edit');",
+			"SELECT dolt_checkout('main');",
+			"INSERT INTO s1.t VALUES (1, 20);",
+			"SELECT dolt_commit('-Am', 'main edit');",
+			"SET dolt_allow_commit_conflicts = on;",
+			"SELECT dolt_merge('other');",
+			"SET dolt_allow_commit_conflicts = off;",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "INSERT INTO s2.t VALUES (1, 100);",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT * FROM s2.t;",
+				Expected: []sql.Row{{1, 100}},
+			},
+			{
+				Query:       "SELECT dolt_commit('-Am', 'should fail on unforced conflict');",
+				ExpectedErr: "the table(s) s1.t are in conflict",
+			},
+			{
+				Query:            "SELECT dolt_commit('-Am', 'force commit', '--force');",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "INSERT INTO s2.t VALUES (2, 200);",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:            "SELECT dolt_commit('-Am', 'commit unrelated schema change');",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "SELECT * FROM s2.t ORDER BY pk;",
+				Expected: []sql.Row{{1, 100}, {2, 200}},
+			},
+		},
+	},
 	// More tests:
 	// * alter table statements, when they work better
 	// * AS OF (when supported)
