@@ -2301,7 +2301,12 @@ alter_table_action:
   // ALTER TABLE <name> ADD CONSTRAINT ... USING INDEX
 | ADD CONSTRAINT constraint_name unique_or_primary USING INDEX db_object_name opt_deferrable_mode opt_initially
   {
-    $$.val = tree.AlterTableConstraintUsingIndex{Constraint: tree.Name($3), IsUnique: $4.bool(), Index: $7.unresolvedObjectName(), Deferrable: $8.deferrableMode(), Initially: $9.initiallyMode()}
+    $$.val = &tree.AlterTableConstraintUsingIndex{Constraint: tree.Name($3), IsUnique: $4.bool(), Index: $7.unresolvedObjectName(), Deferrable: $8.deferrableMode(), Initially: $9.initiallyMode()}
+  }
+  // ALTER TABLE <name> ADD { UNIQUE | PRIMARY KEY } USING INDEX ...
+| ADD unique_or_primary USING INDEX db_object_name opt_deferrable_mode opt_initially
+  {
+    $$.val = &tree.AlterTableConstraintUsingIndex{IsUnique: $2.bool(), Index: $5.unresolvedObjectName(), Deferrable: $6.deferrableMode(), Initially: $7.initiallyMode()}
   }
   // ALTER TABLE <name> ALTER CONSTRAINT ...
 | ALTER CONSTRAINT constraint_name opt_deferrable_mode opt_initially
@@ -2533,7 +2538,7 @@ unique_or_primary:
   {
     $$.val = true
   }
-| PRIMARY
+| PRIMARY KEY
   {
     $$.val = false
   }
