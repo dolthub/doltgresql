@@ -35,6 +35,7 @@ func InitPgSubscription() {
 type PgSubscriptionHandler struct{}
 
 var _ tables.Handler = PgSubscriptionHandler{}
+var _ tables.IndexedTableHandler = PgSubscriptionHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgSubscriptionHandler) Name() string {
@@ -43,9 +44,22 @@ func (p PgSubscriptionHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgSubscriptionHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// pg_subscription is currently empty, since CREATE SUBSCRIPTION is not supported.
 	// TODO: fill this in when subscriptions are supported
 	return emptyRowIter()
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgSubscriptionHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgSubscriptionName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgSubscriptionHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

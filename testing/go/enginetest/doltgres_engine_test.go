@@ -989,6 +989,7 @@ func TestForeignKeys(t *testing.T) {
 		"ALTER TABLE ADD CONSTRAINT for different database",
 		"Creating a foreign key on a table with an unsupported type works",     // POINT values are not supported
 		"foreign key editors are closed when their statement doesn't run them", // MySQL trigger syntax, EXPLAIN PLAN
+		"ALTER TABLE SET NULL on non-nullable column",                          // Postgres allows SET NULL on NOT NULL columns
 	})
 	defer h.Close()
 

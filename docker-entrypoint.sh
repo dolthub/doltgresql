@@ -389,9 +389,31 @@ branch_control_file: .doltcfg/branch_control.db
 EOF
 }
     
+# wants_info_only returns 0 if the arguments ask doltgres for information, such as its version or help text, instead
+# of running a server.
+wants_info_only() {
+  local arg
+  for arg; do
+    case "$arg" in
+    -h|--h|-help|--help|-version|--version|-config-help|--config-help) return 0 ;;
+    esac
+  done
+  return 1
+}
+
 # _main is the main entrypoint for the Doltgres Docker container initialization.
 _main() {
+  # Like the official postgres and mysql images, a first argument that is not a flag is a command to run in place of
+  # the server, e.g. `docker run <image> bash`.
+  if [ "$#" -gt 0 ] && [ "${1:0:1}" != "-" ]; then
+    exec "$@"
+  fi
+
   check_for_doltgres_binary
+
+  if wants_info_only "$@"; then
+    exec doltgres "$@"
+  fi
 
   local doltgres_version
   doltgres_version=$(doltgres --version | cut -f3 -d " ")

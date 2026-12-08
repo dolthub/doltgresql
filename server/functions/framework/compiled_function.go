@@ -862,6 +862,11 @@ func (c *CompiledFunction) GetQuickFunction(ctx *sql.Context) QuickFunction {
 		len(c.overload.casts) > 0 {
 		return nil
 	}
+	// QuickFunctions do not implement sql.ExtendedTableFunction, so a function with a multi-column result would lose
+	// its result columns in a FROM clause, and its rows would not be collapsed into records in a SELECT list.
+	if len(c.OutParametersSchema()) > 0 {
+		return nil
+	}
 	// QuickFunctions evaluate their argument expressions directly, without the GMS value conversion that
 	// CompiledFunction.Eval performs, so any GMS-typed arguments (e.g. columns of the dolt_* system tables) must be
 	// wrapped to convert their values.

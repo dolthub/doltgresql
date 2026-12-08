@@ -28,6 +28,7 @@ import (
 type Context struct {
 	systemVariables                    sql.SystemVariableRegistry
 	catalogRows                        map[string]*pgtypes.DoltgresType
+	tableOidSources                    tableOidSources
 	authContext                        *auth.AuthContext
 	originalQuery                      string
 	preserveParens                     bool

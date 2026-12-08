@@ -42,6 +42,8 @@ type ConvertedQuery struct {
 	StatementTag string
 	// NoTransactionBlock names the statement when Postgres refuses to run it inside a transaction block.
 	NoTransactionBlock string
+	// NumPlaceholders is the highest parameter position (the x in "$x") referenced by the statement.
+	NumPlaceholders int
 }
 
 // handleQueryOutsideEngine handles statements owned by the connection layer instead of the query engine.
@@ -215,7 +217,7 @@ func (h *ConnectionHandler) convertQuery(query string) ([]ConvertedQuery, error)
 		if vitessAST == nil {
 			converted[i] = ConvertedQuery{String: s[i].AST.String(), StatementTag: stmtTag}
 		} else {
-			converted[i] = ConvertedQuery{String: query, AST: vitessAST, StatementTag: stmtTag, NoTransactionBlock: noTransactionBlock(s[i].AST)}
+			converted[i] = ConvertedQuery{String: query, AST: vitessAST, StatementTag: stmtTag, NoTransactionBlock: noTransactionBlock(s[i].AST), NumPlaceholders: s[i].NumPlaceholders}
 		}
 	}
 	return converted, nil

@@ -35,6 +35,7 @@ func InitPgEventTrigger() {
 type PgEventTriggerHandler struct{}
 
 var _ tables.Handler = PgEventTriggerHandler{}
+var _ tables.IndexedTableHandler = PgEventTriggerHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgEventTriggerHandler) Name() string {
@@ -43,10 +44,23 @@ func (p PgEventTriggerHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgEventTriggerHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// pg_event_trigger is currently empty, since Doltgres does not yet support event triggers
 	// (CREATE EVENT TRIGGER).
 	// TODO: fill this in when event triggers are supported
 	return emptyRowIter()
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgEventTriggerHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgEventTriggerName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgEventTriggerHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

@@ -21,7 +21,6 @@ import (
 
 	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/core/extensions"
-	"github.com/dolthub/doltgresql/core/id"
 	"github.com/dolthub/doltgresql/core/rootobject/objinterface"
 	"github.com/dolthub/doltgresql/server/tables"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
@@ -39,6 +38,7 @@ func InitPgExtension() {
 type PgExtensionHandler struct{}
 
 var _ tables.Handler = PgExtensionHandler{}
+var _ tables.IndexedTableHandler = PgExtensionHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgExtensionHandler) Name() string {
@@ -47,6 +47,9 @@ func (p PgExtensionHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgExtensionHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// Use cached data from this process if it exists
 	pgCatalogCache, err := getPgCatalogCache(ctx)
 	if err != nil {
@@ -84,6 +87,16 @@ func cachePgExtensions(ctx *sql.Context, pgCatalogCache *pgCatalogCache) error {
 	}
 	pgCatalogCache.extensions = exts
 	return nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgExtensionHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgExtensionName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgExtensionHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.
@@ -124,7 +137,7 @@ func (iter *pgExtensionRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 	return sql.Row{
 		ext.ExtName.AsId(),   // oid
 		ext.ExtName.Name(),   // extname
-		id.Null,              // extowner // TODO: extension owner is not yet tracked
+		bootstrapOwnerOid(),  // extowner // TODO: extension owner is not yet tracked
 		ext.Namespace.AsId(), // extnamespace
 		ext.Relocatable,      // extrelocatable
 		ext.Version,          // extversion

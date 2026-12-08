@@ -36,6 +36,7 @@ func InitPgTsConfig() {
 type PgTsConfigHandler struct{}
 
 var _ tables.Handler = PgTsConfigHandler{}
+var _ tables.IndexedTableHandler = PgTsConfigHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgTsConfigHandler) Name() string {
@@ -44,12 +45,25 @@ func (p PgTsConfigHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgTsConfigHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// TODO: this only includes the "simple" configuration, since the language-specific configurations
 	//  (english, etc.) rely on stemming dictionaries that Doltgres does not yet have
 	return &pgTsConfigRowIter{
 		configs: defaultPostgresTsConfigs,
 		idx:     0,
 	}, nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgTsConfigHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgTsConfigName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgTsConfigHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.
@@ -86,11 +100,11 @@ func (iter *pgTsConfigRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 	config := iter.configs[iter.idx-1]
 
 	return sql.Row{
-		config.oid,       // oid
-		config.name,      // cfgname
-		config.namespace, // cfgnamespace
-		id.Null,          // cfgowner (TODO: owner)
-		config.parser,    // cfgparser
+		config.oid,          // oid
+		config.name,         // cfgname
+		config.namespace,    // cfgnamespace
+		bootstrapOwnerOid(), // cfgowner (TODO: owner)
+		config.parser,       // cfgparser
 	}, nil
 }
 

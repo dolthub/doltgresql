@@ -101,6 +101,9 @@ type pgCatalogCache struct {
 
 	// pg_depend
 	dependRows []sql.Row
+
+	// oid indexes of the catalogs that use oidIndexScanIter, keyed by table name
+	oidIndexes map[string]oidIndexedRows
 }
 
 // pgClassCache holds cached data for the pg_class table, including two btree indexes for fast lookups by OID and
