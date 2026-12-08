@@ -35,6 +35,7 @@ func InitPgPolicy() {
 type PgPolicyHandler struct{}
 
 var _ tables.Handler = PgPolicyHandler{}
+var _ tables.IndexedTableHandler = PgPolicyHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgPolicyHandler) Name() string {
@@ -43,9 +44,22 @@ func (p PgPolicyHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgPolicyHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// pg_policy is currently empty, since row-level security policies are not supported.
 	// TODO: fill this in when row-level security is supported
 	return emptyRowIter()
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgPolicyHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgPolicyName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgPolicyHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

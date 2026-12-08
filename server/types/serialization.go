@@ -32,6 +32,10 @@ func init() {
 	types.SetExtendedTypeSerializers(SerializeType, DeserializeType)
 }
 
+// ErrUnresolvedTypeDuringDeserialization is returned when a type references another type that no longer exists (such
+// as a domain over the row type of a dropped temporary table).
+var ErrUnresolvedTypeDuringDeserialization = errors.New("unable to resolve type during deserialization")
+
 // arrayTypeVersion is the serialized version of newly created array types. Each type carries its own version, and
 // existing types keep the version that they were created with.
 const arrayTypeVersion = 1
@@ -295,7 +299,7 @@ func recursiveDeserializeType(ctx *sql.Context, typ *DoltgresType, typeColl Type
 	})
 	// `GetType` returns a nil type if it cannot be found, so we want to error in that case
 	if err == nil && recursedType == nil {
-		return target, typeColl, errors.Errorf("unable to resolve type `%s` during deserialization", target.ID.TypeName())
+		return target, typeColl, errors.Mark(errors.Errorf("unable to resolve type `%s` during deserialization", target.ID.TypeName()), ErrUnresolvedTypeDuringDeserialization)
 	}
 	return recursedType, typeColl, err
 }

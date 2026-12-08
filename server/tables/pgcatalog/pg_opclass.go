@@ -41,6 +41,7 @@ func InitPgOpclass() {
 type PgOpclassHandler struct{}
 
 var _ tables.Handler = PgOpclassHandler{}
+var _ tables.IndexedTableHandler = PgOpclassHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgOpclassHandler) Name() string {
@@ -49,6 +50,9 @@ func (p PgOpclassHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgOpclassHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// Use cached data from this process if it exists
 	pgCatalogCache, err := getPgCatalogCache(ctx)
 	if err != nil {
@@ -92,6 +96,16 @@ func (p PgOpclassHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sq
 		classes: classes,
 		idx:     0,
 	}, nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgOpclassHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgOpclassName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgOpclassHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.
@@ -285,7 +299,7 @@ func (iter *pgOpclassRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 		id.NewAccessMethod(class.am).AsId(), // opcmethod
 		class.name,                          // opcname
 		id.NewNamespace(namespace).AsId(),   // opcnamespace
-		id.Null,                             // opcowner (TODO: object ownership is not tracked)
+		bootstrapOwnerOid(),                 // opcowner (TODO: object ownership is not tracked)
 		operatorFamily{am: class.am, name: class.familyName}.oid(), // opcfamily
 		inputTypeID,     // opcintype
 		class.isDefault, // opcdefault

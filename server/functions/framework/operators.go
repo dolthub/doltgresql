@@ -61,7 +61,11 @@ const (
 	Operator_BinaryArrayOverlap                        // &&
 	Operator_BinaryRegexInsensitive                    // ~*
 	Operator_BinaryNotRegexInsensitive                 // !~*
+	Operator_BinaryILike                               // ~~*
+	Operator_BinaryNotILike                            // !~~*
 	Operator_UnaryBitNot                               // ~
+	Operator_BinaryLike                                // ~~
+	Operator_BinaryNotLike                             // !~~
 	// NOTE: Any new operator should also be added to Operator.String() and GetOperatorFromString() functions.
 )
 
@@ -227,8 +231,16 @@ func (o Operator) String() string {
 		return "~*"
 	case Operator_BinaryNotRegexInsensitive:
 		return "!~*"
+	case Operator_BinaryILike:
+		return "~~*"
+	case Operator_BinaryNotILike:
+		return "!~~*"
 	case Operator_UnaryBitNot:
 		return "~"
+	case Operator_BinaryLike:
+		return "~~"
+	case Operator_BinaryNotLike:
+		return "!~~"
 	default:
 		return "unknown operator"
 	}
@@ -324,6 +336,14 @@ func GetOperatorFromString(op string) (Operator, error) {
 		return Operator_BinaryRegexInsensitive, nil
 	case "!~*":
 		return Operator_BinaryNotRegexInsensitive, nil
+	case "~~", "LIKE":
+		return Operator_BinaryLike, nil
+	case "!~~", "NOT LIKE":
+		return Operator_BinaryNotLike, nil
+	case "~~*", "ILIKE":
+		return Operator_BinaryILike, nil
+	case "!~~*", "NOT ILIKE":
+		return Operator_BinaryNotILike, nil
 	case "~":
 		return Operator_UnaryBitNot, nil
 	default:

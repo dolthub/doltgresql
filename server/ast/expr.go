@@ -439,10 +439,11 @@ func nodeExpr(ctx *Context, node tree.Expr) (vitess.Expr, error) {
 			operator = vitess.LikeStr
 		case tree.NotLike:
 			operator = vitess.NotLikeStr
+		// TODO: ILIKE ... ESCAPE (ilike_escape) and the ~~* / !~~* operator spellings are not supported yet
 		case tree.ILike:
-			return nil, errors.Errorf("ILIKE is not yet supported")
+			return vitess.InjectedExpr{Expression: pgexprs.NewBinaryOperator(framework.Operator_BinaryILike), Children: vitess.Exprs{left, right}}, nil
 		case tree.NotILike:
-			return nil, errors.Errorf("ILIKE is not yet supported")
+			return vitess.InjectedExpr{Expression: pgexprs.NewBinaryOperator(framework.Operator_BinaryNotILike), Children: vitess.Exprs{left, right}}, nil
 		case tree.SimilarTo:
 			return nil, errors.Errorf("similar to is not yet supported")
 		case tree.NotSimilarTo:
@@ -889,7 +890,7 @@ func nodeExpr(ctx *Context, node tree.Expr) (vitess.Expr, error) {
 		case "ctid":
 			return vitess.InjectedExpr{Expression: pgexprs.NewUnsafeLiteral(pgtypes.TidValue{}, pgtypes.Tid)}, nil
 		case "tableoid":
-			return vitess.InjectedExpr{Expression: pgexprs.NewUnsafeLiteral(id.Null, pgtypes.Oid)}, nil
+			return nodeTableOid(ctx, colName.Qualifier.Name.String())
 		case "xmin", "xmax":
 			return vitess.InjectedExpr{Expression: pgexprs.NewUnsafeLiteral(uint32(0), pgtypes.Xid)}, nil
 		}
@@ -1203,6 +1204,13 @@ func nodeRowSubqueryComparison(ctx *Context, node *tree.ComparisonExpr, left *tr
 	fieldOperator, err := framework.GetOperatorFromString(operator.String())
 	if err != nil {
 		return nil, err
+	}
+	// Postgres only interprets row comparisons through btree operators.
+	switch fieldOperator {
+	case framework.Operator_BinaryEqual, framework.Operator_BinaryNotEqual, framework.Operator_BinaryLessThan,
+		framework.Operator_BinaryLessOrEqual, framework.Operator_BinaryGreaterThan, framework.Operator_BinaryGreaterOrEqual:
+	default:
+		return nil, pgerror.Newf(pgcode.FeatureNotSupported, "could not determine interpretation of row comparison operator %s", fieldOperator.String())
 	}
 	leftRow, err := nodeExpr(ctx, left)
 	if err != nil {

@@ -178,6 +178,49 @@ func TestCreateTable(t *testing.T) {
 			},
 		},
 		{
+			// Check constraints may call user-defined and volatile functions, and keep the schema of the functions
+			// they call, as column defaults do.
+			Name: "check constraint with a user-defined function",
+			SetUpScript: []string{
+				"CREATE SCHEMA s2;",
+				"CREATE FUNCTION public.ok(x int) RETURNS bool AS $$ SELECT x > 0 $$ LANGUAGE sql;",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: "CREATE TABLE s2.t (x int CHECK (ok(x)));",
+				},
+				{
+					Query: "CREATE FUNCTION s2.ok(x int) RETURNS bool AS $$ SELECT false $$ LANGUAGE sql;",
+				},
+				{
+					Query: "SET search_path = s2, public;",
+				},
+				{
+					Query: "INSERT INTO s2.t VALUES (1);",
+				},
+				{
+					Query: "SET search_path = '';",
+				},
+				{
+					Query: "INSERT INTO s2.t VALUES (2);",
+				},
+				{
+					Query:       "INSERT INTO s2.t VALUES (-1);",
+					ExpectedErr: `Check constraint`,
+				},
+				{
+					Query: "ALTER TABLE s2.t ADD CONSTRAINT volatile_check CHECK (random() < 2);",
+				},
+				{
+					Query: "INSERT INTO s2.t VALUES (3);",
+				},
+				{
+					Query:    "SELECT x FROM s2.t ORDER BY x;",
+					Expected: []sql.Row{{1}, {2}, {3}},
+				},
+			},
+		},
+		{
 			Skip: true, // TODO: vitess does not support multiple check constraint on a single column
 			Name: "Create table with multiple check constraints on a single column",
 			Assertions: []ScriptTestAssertion{
@@ -322,6 +365,47 @@ func TestCreateTable(t *testing.T) {
 						{"foo", "bar", "t"},
 						{"foo2", nil, "f"},
 					},
+				},
+			},
+		},
+		{
+			Name: "generated column naming the table being created",
+			SetUpScript: []string{
+				"CREATE SCHEMA s2;",
+				"CREATE TABLE gself (a int PRIMARY KEY, b regclass GENERATED ALWAYS AS (CASE WHEN a > 0 THEN 'gself'::regclass END) STORED);",
+				"CREATE TABLE s2.gself (a int PRIMARY KEY, b regclass GENERATED ALWAYS AS (CASE WHEN a > 0 THEN 'gself'::regclass END) STORED);",
+				"SET search_path = s2, public;",
+				"CREATE TABLE s2.gself2 (a int PRIMARY KEY, b regclass GENERATED ALWAYS AS (CASE WHEN a > 0 THEN 'gself2'::regclass END) STORED);",
+				"SET search_path = public;",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: "INSERT INTO gself (a) VALUES (1);",
+				},
+				{
+					Query:    "SELECT * FROM gself;",
+					Expected: []sql.Row{{1, "gself"}},
+				},
+				{
+					// The search path did not include s2 when this table was created, so its own name resolved to
+					// public.gself
+					Query: "INSERT INTO s2.gself (a) VALUES (1);",
+				},
+				{
+					Query:    "SELECT * FROM s2.gself;",
+					Expected: []sql.Row{{1, "gself"}},
+				},
+				{
+					Query: "INSERT INTO s2.gself2 (a) VALUES (1);",
+				},
+				{
+					Query:    "SELECT * FROM s2.gself2;",
+					Expected: []sql.Row{{1, "s2.gself2"}},
+				},
+				{
+					// The table being created is only found when its schema is on the search path
+					Query:       "CREATE TABLE s2.gself3 (a int PRIMARY KEY, b regclass GENERATED ALWAYS AS (CASE WHEN a > 0 THEN 'gself3'::regclass END) STORED);",
+					ExpectedErr: `relation "gself3" does not exist`,
 				},
 			},
 		},
@@ -908,6 +992,43 @@ func TestCreateTable(t *testing.T) {
 				{
 					Query:    "SELECT conname, condeferrable, condeferred FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND condeferrable ORDER BY conname;",
 					Expected: []sql.Row{{"a1_x_fkey", "t", "f"}, {"a2_x_fkey", "t", "t"}, {"a3_x_fkey", "t", "f"}, {"a6_x_key", "t", "f"}, {"a7_pkey", "t", "f"}, {"b1_x_fkey", "t", "f"}, {"b2u", "t", "t"}},
+				},
+			},
+		},
+		{
+			Name: "CREATE TABLE and ALTER TABLE with TABLESPACE pg_default",
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "CREATE TABLE t (c int) TABLESPACE pg_default;",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    "CREATE TABLE t_upper (c int) TABLESPACE PG_DEFAULT;",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    "INSERT INTO t VALUES (1);",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    "SELECT * FROM t;",
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:       "CREATE TABLE t2 (c int) TABLESPACE fast_ssd;",
+					ExpectedErr: "TABLESPACE is not yet supported",
+				},
+				{
+					Query:    "ALTER TABLE t ADD CONSTRAINT u UNIQUE (c) USING INDEX TABLESPACE pg_default;",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    "ALTER TABLE t_upper ADD CONSTRAINT pk PRIMARY KEY (c) USING INDEX TABLESPACE pg_default;",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:       "ALTER TABLE t ADD CONSTRAINT u2 UNIQUE (c) USING INDEX TABLESPACE fast_ssd;",
+					ExpectedErr: "TABLESPACE is not yet supported",
 				},
 			},
 		},

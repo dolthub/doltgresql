@@ -37,6 +37,7 @@ func InitPgRewrite() {
 type PgRewriteHandler struct{}
 
 var _ tables.Handler = PgRewriteHandler{}
+var _ tables.IndexedTableHandler = PgRewriteHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgRewriteHandler) Name() string {
@@ -45,6 +46,9 @@ func (p PgRewriteHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgRewriteHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// Use cached data from this process if it exists
 	pgCatalogCache, err := getPgCatalogCache(ctx)
 	if err != nil {
@@ -85,6 +89,16 @@ func cachePgRewrites(ctx *sql.Context, pgCatalogCache *pgCatalogCache) error {
 	}
 	pgCatalogCache.rewrites = rewrites
 	return nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgRewriteHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgRewriteName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgRewriteHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

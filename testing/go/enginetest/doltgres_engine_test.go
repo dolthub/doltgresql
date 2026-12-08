@@ -602,6 +602,7 @@ func TestNumericScripts(t *testing.T) {
 		"Ensure proper DECIMAL support (found by fuzzer)",                                                       // unsupported type: SET
 		"arithmetic bit operations on int, float and decimal types",                                             // the power operator is not yet supported
 		"division and int division operation on negative, small and big value for decimal type column of table", // numeric keys broken
+		"comparisons between signed and unsigned integers are exact",                                            // uses unsigned bigint
 	})
 	defer h.Close()
 	enginetest.TestNumericScripts(t, h)
@@ -644,6 +645,7 @@ func TestSetOperationsScripts(t *testing.T) {
 			"        FROM ladder JOIN rt WHERE ladder.foo = rt.foo\n" +
 			"    )\n" +
 			"SELECT * FROM ladder;", // syntax error
+		"AS sub0 WHERE (t1.c0)*(t1.c0)", // integer WHERE condition is invalid in Postgres: argument of WHERE must be type boolean
 	})
 	defer h.Close()
 	enginetest.TestSetOperationsScripts(t, h)
@@ -987,6 +989,7 @@ func TestForeignKeys(t *testing.T) {
 		"ALTER TABLE ADD CONSTRAINT for different database",
 		"Creating a foreign key on a table with an unsupported type works",     // POINT values are not supported
 		"foreign key editors are closed when their statement doesn't run them", // MySQL trigger syntax, EXPLAIN PLAN
+		"ALTER TABLE SET NULL on non-nullable column",                          // Postgres allows SET NULL on NOT NULL columns
 	})
 	defer h.Close()
 
@@ -1086,6 +1089,7 @@ func TestViews(t *testing.T) {
 		"show view",
 		"views with defaults",
 		"SHOW CREATE VIEW returns stored definition regardless of underlying object state",
+		"view referenced in subquery with filter on projected literal alias", // integer WHERE argument is invalid in Postgres
 	})
 	defer h.Close()
 
@@ -1317,7 +1321,8 @@ func TestJsonScripts(t *testing.T) {
 		"json conversion works with escaped characters",
 		"json_object with escaped k:v pairs from table",
 		"json_value preserves types",
-		"JSON_ARRAY properly handles CHAR bind vars", // bind-variable execution is not implemented by the server harness
+		"JSON_ARRAY properly handles CHAR bind vars",                  // bind-variable execution is not implemented by the server harness
+		"Strings too large to parse as numbers don't parse into JSON", // Postgres can parse numbers in JSON as decimals with up to 131072 digits before the decimal point and up to 16383 digits after the decimal point
 	})
 	defer h.Close()
 
@@ -1616,6 +1621,7 @@ func TestDoltMerge(t *testing.T) {
 		"merge with new triggers defined",                                                                                // triggers
 		"try to merge a nullable field into a non-null column",                                                           // alter table
 		"merge fulltext with renamed table",                                                                              // alter table
+		"MATCH(a) AGAINST(",                                                                                              // MySQL full-text search has no Postgres equivalent
 		"select * from dolt_status",                                                                                      // table_name column includes schema name,
 		"dolt_merge() (3way) works with no auto increment overlap",                                                       // sequencing doesn't work globally after merge, need to decide product behavior
 		"dolt_merge() (3way) with a gap in an auto increment key",                                                        // sequencing doesn't work globally after merge, need to decide product behavior

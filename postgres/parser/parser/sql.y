@@ -786,6 +786,7 @@ func (u *sqlSymUnion) vacuumTableAndColsList() tree.VacuumTableAndColsList {
 %token <str> TYPECAST TYPEANNOTATE DOT_DOT
 %token <str> LESS_EQUALS GREATER_EQUALS NOT_EQUALS
 %token <str> NOT_REGMATCH REGIMATCH NOT_REGIMATCH
+%token <str> LIKE_OP NOT_LIKE_OP ILIKE_OP NOT_ILIKE_OP
 %token <str> L1_DISTANCE L2_DISTANCE COSINE_DISTANCE NEG_INNER_PRODUCT JACCARD_DISTANCE HAMMING_DISTANCE
 %token <str> TEXTSEARCHMATCH
 %token <str> ERROR
@@ -820,7 +821,7 @@ func (u *sqlSymUnion) vacuumTableAndColsList() tree.VacuumTableAndColsList {
 %token <str> DETACH DETACHED DICTIONARY DISABLE DISABLE_PAGE_SKIPPING DISCARD DISTINCT DO DOCUMENT DOMAIN DOUBLE DROP
 
 %token <str> EACH ELEMENT ELSE EMPTY ENABLE ENCODING ENCRYPTION_PASSPHRASE ENCRYPTED END ENUM ENUMS ESCAPE EVENT
-%token <str> EXCEPT EXCLUDE EXCLUDING EXISTS EXECUTE EXECUTION EXPERIMENTAL
+%token <str> EXCEPT EXCLUDE EXCLUDING EXCLUSIVE EXISTS EXECUTE EXECUTION EXPERIMENTAL
 %token <str> EXPERIMENTAL_FINGERPRINTS EXPERIMENTAL_REPLICA
 %token <str> EXPERIMENTAL_AUDIT EXPIRATION EXPLAIN EXPORT EXPRESSION
 %token <str> EXTENDED EXTENSION EXTERNAL EXTRACT EXTRACT_DURATION
@@ -849,10 +850,10 @@ func (u *sqlSymUnion) vacuumTableAndColsList() tree.VacuumTableAndColsList {
 %token <str> LANGUAGE LARGE LAST LATERAL LATEST LC_CTYPE LC_COLLATE
 %token <str> LEADING LEAKPROOF LEASE LEAST LEFT LEFTARG LESS LEVEL LIKE LIMIT
 %token <str> LINESTRING LINESTRINGM LINESTRINGZ LINESTRINGZM LIST
-%token <str> LOCAL LOCALE LOCALE_PROVIDER LOCALTIME LOCALTIMESTAMP LOCKED LOGGED LOGIN LOOKUP LOW LSHIFT
+%token <str> LOCAL LOCALE LOCALE_PROVIDER LOCALTIME LOCALTIMESTAMP LOCK LOCKED LOGGED LOGIN LOOKUP LOW LSHIFT
 
 %token <str> MAIN MATCH MATERIALIZED MAXVALUE MERGE MERGES METHOD MFINALFUNC MFINALFUNC_EXTRA MFINALFUNC_MODIFY
-%token <str> MINITCOND MINUTE MINVALUE MINVFUNC MODIFYCLUSTERSETTING MODULUS MONTH MOVE MSFUNC MSPACE MSSPACE MSTYPE
+%token <str> MINITCOND MINUTE MINVALUE MINVFUNC MODE MODIFYCLUSTERSETTING MODULUS MONTH MOVE MSFUNC MSPACE MSSPACE MSTYPE
 %token <str> MULTILINESTRING MULTILINESTRINGM MULTILINESTRINGZ MULTILINESTRINGZM MULTIPOINT MULTIPOINTM
 %token <str> MULTIPOINTZ MULTIPOINTZM MULTIPOLYGON MULTIPOLYGONM MULTIPOLYGONZ MULTIPOLYGONZM MULTIRANGE_TYPE_NAME
 
@@ -1146,6 +1147,8 @@ func (u *sqlSymUnion) vacuumTableAndColsList() tree.VacuumTableAndColsList {
 
 %type <tree.Statement> transaction_stmt
 %type <tree.Statement> truncate_stmt
+%type <tree.Statement> lock_stmt
+%type <str> opt_lock_mode lock_type
 %type <tree.Statement> update_stmt
 %type <tree.Statement> upsert_stmt
 %type <tree.Statement> use_stmt
@@ -1269,7 +1272,7 @@ func (u *sqlSymUnion) vacuumTableAndColsList() tree.VacuumTableAndColsList {
 %type <[]string> schema_name_list role_spec_list opt_role_list opt_owned_by_list
 %type <*tree.UnresolvedName> table_pattern complex_table_pattern
 %type <*tree.UnresolvedName> column_path prefixed_column_path column_path_with_star
-%type <tree.TableExpr> insert_target create_stats_target analyze_target
+%type <tree.TableExpr> insert_target create_stats_target
 
 %type <*tree.UnresolvedObjectName> opt_handler_inline opt_handler_validator
 %type <*tree.LanguageHandler> opt_language_handler
@@ -1432,6 +1435,7 @@ func (u *sqlSymUnion) vacuumTableAndColsList() tree.VacuumTableAndColsList {
 %type <tree.Expr> opt_changefeed_sink
 
 %type <str> explain_option_name explain_option_value
+%type <str> analyze_verb
 %type <[]string> explain_option_list opt_enum_val_list enum_val_list
 
 %type <tree.ResolvableTypeReference> typename simple_typename cast_target
@@ -1534,7 +1538,7 @@ func (u *sqlSymUnion) vacuumTableAndColsList() tree.VacuumTableAndColsList {
 %right     NOT
 %nonassoc  IS ISNULL NOTNULL   // IS sets precedence for IS NULL, etc
 %nonassoc  '<' '>' '=' LESS_EQUALS GREATER_EQUALS NOT_EQUALS
-%nonassoc  '~' BETWEEN DEFERRABLE IN LIKE ILIKE SIMILAR NOT_REGMATCH REGIMATCH NOT_REGIMATCH NOT_LA TEXTSEARCHMATCH
+%nonassoc  BETWEEN DEFERRABLE IN LIKE ILIKE SIMILAR NOT_LA TEXTSEARCHMATCH
 %nonassoc  ESCAPE              // ESCAPE must be just above LIKE/ILIKE/SIMILAR
 %nonassoc  CONTAINS CONTAINED_BY '?' JSON_SOME_EXISTS JSON_ALL_EXISTS
 %nonassoc  OVERLAPS
@@ -1564,7 +1568,9 @@ func (u *sqlSymUnion) vacuumTableAndColsList() tree.VacuumTableAndColsList {
 // funny behavior of UNBOUNDED on the SQL standard, though.
 %nonassoc  UNBOUNDED NESTED  // ideally should have same precedence as IDENT
 %nonassoc  IDENT NULL PARTITION RANGE ROWS GROUPS PRECEDING FOLLOWING CUBE ROLLUP PATH
-%left      CONCAT FETCHVAL FETCHTEXT FETCHVAL_PATH FETCHTEXT_PATH REMOVE_PATH  // multi-character ops
+// Postgres lexes ~, ~~ and their variants as generic operators (Op), which share
+// the precedence of || and are left-associative.
+%left      CONCAT FETCHVAL FETCHTEXT FETCHVAL_PATH FETCHTEXT_PATH REMOVE_PATH '~' NOT_REGMATCH REGIMATCH NOT_REGIMATCH LIKE_OP NOT_LIKE_OP ILIKE_OP NOT_ILIKE_OP  // multi-character ops
 %left      L1_DISTANCE L2_DISTANCE COSINE_DISTANCE NEG_INNER_PRODUCT JACCARD_DISTANCE HAMMING_DISTANCE
 %left      '|'
 %left      '#'
@@ -1617,6 +1623,7 @@ non_transaction_stmt:
 | copy_to_stmt
 | comment_stmt
 | execute_stmt      // EXTEND WITH HELP: EXECUTE
+| lock_stmt         // EXTEND WITH HELP: LOCK
 | deallocate_stmt   // EXTEND WITH HELP: DEALLOCATE
 | discard_stmt      // EXTEND WITH HELP: DISCARD
 | do_stmt
@@ -5635,34 +5642,31 @@ table_name_list:
 // %Help: ANALYZE - collect table statistics
 // %Category: Misc
 // %Text:
-// ANALYZE [<tablename>]
+// ANALYZE [ ( <option> [, ...] ) ] [ <tablename> [ ( <colname> [, ...] ) ] [, ...] ]
+// ANALYZE [ VERBOSE ] [ <tablename> [ ( <colname> [, ...] ) ] [, ...] ]
 //
 // %SeeAlso: CREATE STATISTICS
 analyze_stmt:
-  ANALYZE
-  {
-    $$.val = &tree.Analyze{}
-  }
-| ANALYZE analyze_target
+  analyze_verb opt_vacuum_option_list opt_vacuum_table_and_cols_list
   {
     $$.val = &tree.Analyze{
-      Table: $2.tblExpr(),
+      Options: $2.vacuumOptions(),
+      TablesAndCols: $3.vacuumTableAndColsList(),
+    }
+  }
+| analyze_verb VERBOSE opt_vacuum_table_and_cols_list
+  {
+    $$.val = &tree.Analyze{
+      Options: tree.VacuumOptions{&tree.VacuumOption{Option: "VERBOSE", Value: true}},
+      TablesAndCols: $3.vacuumTableAndColsList(),
     }
   }
 | ANALYZE error // SHOW HELP: ANALYZE
-| ANALYSE analyze_target
-  {
-    $$.val = &tree.Analyze{
-      Table: $2.tblExpr(),
-    }
-  }
 | ANALYSE error // SHOW HELP: ANALYZE
 
-analyze_target:
-  table_name
-  {
-    $$.val = $1.unresolvedObjectName()
-  }
+analyze_verb:
+  ANALYZE
+| ANALYSE
 
 explain_verb:
   EXPLAIN
@@ -7081,6 +7085,13 @@ vacuum_option:
     	Value:  $2,
     }
   }
+| BUFFER_USAGE_LIMIT SCONST
+  {
+    $$.val = &tree.VacuumOption{
+    	Option: "BUFFER_USAGE_LIMIT",
+    	Value:  $2,
+    }
+  }
 
 // Boolean constants for vacuum options. An empty value here is considered true
 boolean_value_for_vacuum_opt:
@@ -7159,8 +7170,7 @@ opt_vacuum_table_and_cols_list:
   }
 | vacuum_table_and_cols ',' opt_vacuum_table_and_cols_list
   {
-    list := $3.vacuumTableAndColsList()
-    $$.val = append(list, $1.vacuumTableAndCols())
+    $$.val = append(tree.VacuumTableAndColsList{$1.vacuumTableAndCols()}, $3.vacuumTableAndColsList()...)
   }
   
 vacuum_table_and_cols:
@@ -9279,6 +9289,41 @@ seq_restart:
     x := $3.int64()
     $$.val = tree.SequenceOption{Name: tree.SeqOptRestart, IntVal: &x}
   }
+
+// %Help: LOCK - lock one or more tables
+// %Category: Misc
+// %Text: LOCK [TABLE] [ONLY] <tablename> [*] [, ...] [IN <lockmode> MODE] [NOWAIT]
+//
+// Lock modes:
+//    ACCESS SHARE | ROW SHARE | ROW EXCLUSIVE | SHARE UPDATE EXCLUSIVE
+//    | SHARE | SHARE ROW EXCLUSIVE | EXCLUSIVE | ACCESS EXCLUSIVE
+// %SeeAlso: WEBDOCS/sql-lock.html
+lock_stmt:
+  LOCK opt_table relation_expr_list opt_lock_mode opt_nowait
+  {
+    $$.val = &tree.LockTable{Tables: $3.tableNames(), Mode: tree.LockMode($4), NoWait: $5.bool()}
+  }
+| LOCK error // SHOW HELP: LOCK
+
+opt_lock_mode:
+  IN lock_type MODE
+  {
+    $$ = $2
+  }
+| /* EMPTY */
+  {
+    $$ = string(tree.LockModeAccessExclusive)
+  }
+
+lock_type:
+  ACCESS SHARE           { $$ = string(tree.LockModeAccessShare) }
+| ROW SHARE              { $$ = string(tree.LockModeRowShare) }
+| ROW EXCLUSIVE          { $$ = string(tree.LockModeRowExclusive) }
+| SHARE UPDATE EXCLUSIVE { $$ = string(tree.LockModeShareUpdateExclusive) }
+| SHARE                  { $$ = string(tree.LockModeShare) }
+| SHARE ROW EXCLUSIVE    { $$ = string(tree.LockModeShareRowExclusive) }
+| EXCLUSIVE              { $$ = string(tree.LockModeExclusive) }
+| ACCESS EXCLUSIVE       { $$ = string(tree.LockModeAccessExclusive) }
 
 // %Help: TRUNCATE - empty one or more tables
 // %Category: DML
@@ -13761,6 +13806,22 @@ a_expr:
   {
     $$.val = &tree.ComparisonExpr{Operator: tree.NotRegIMatch, Left: $1.expr(), Right: $3.expr()}
   }
+| a_expr LIKE_OP a_expr
+  {
+    $$.val = &tree.ComparisonExpr{Operator: tree.Like, Left: $1.expr(), Right: $3.expr()}
+  }
+| a_expr NOT_LIKE_OP a_expr
+  {
+    $$.val = &tree.ComparisonExpr{Operator: tree.NotLike, Left: $1.expr(), Right: $3.expr()}
+  }
+| a_expr ILIKE_OP a_expr
+  {
+    $$.val = &tree.ComparisonExpr{Operator: tree.ILike, Left: $1.expr(), Right: $3.expr()}
+  }
+| a_expr NOT_ILIKE_OP a_expr
+  {
+    $$.val = &tree.ComparisonExpr{Operator: tree.NotILike, Left: $1.expr(), Right: $3.expr()}
+  }
 | a_expr TEXTSEARCHMATCH a_expr
   {
     $$.val = &tree.ComparisonExpr{Operator: tree.TextSearchMatch, Left: $1.expr(), Right: $3.expr()}
@@ -14023,6 +14084,22 @@ a_expr:
  | a_expr OPERATOR '(' schema_name '.' NOT_REGIMATCH ')' a_expr
    {
      $$.val = &tree.ComparisonExpr{Schema: tree.Name($4), Operator: tree.NotRegIMatch, Left: $1.expr(), Right: $8.expr()}
+   }
+ | a_expr OPERATOR '(' schema_name '.' LIKE_OP ')' a_expr
+   {
+     $$.val = &tree.ComparisonExpr{Schema: tree.Name($4), Operator: tree.Like, Left: $1.expr(), Right: $8.expr()}
+   }
+ | a_expr OPERATOR '(' schema_name '.' NOT_LIKE_OP ')' a_expr
+   {
+     $$.val = &tree.ComparisonExpr{Schema: tree.Name($4), Operator: tree.NotLike, Left: $1.expr(), Right: $8.expr()}
+   }
+ | a_expr OPERATOR '(' schema_name '.' ILIKE_OP ')' a_expr
+   {
+     $$.val = &tree.ComparisonExpr{Schema: tree.Name($4), Operator: tree.ILike, Left: $1.expr(), Right: $8.expr()}
+   }
+ | a_expr OPERATOR '(' schema_name '.' NOT_ILIKE_OP ')' a_expr
+   {
+     $$.val = &tree.ComparisonExpr{Schema: tree.Name($4), Operator: tree.NotILike, Left: $1.expr(), Right: $8.expr()}
    }
  | a_expr OPERATOR '(' schema_name '.' TEXTSEARCHMATCH ')' a_expr
    {
@@ -14998,6 +15075,10 @@ subquery_op:
 | NOT_LA LIKE  { $$.val = tree.NotLike  }
 | ILIKE        { $$.val = tree.ILike    }
 | NOT_LA ILIKE { $$.val = tree.NotILike }
+| LIKE_OP      { $$.val = tree.Like     }
+| NOT_LIKE_OP  { $$.val = tree.NotLike  }
+| ILIKE_OP     { $$.val = tree.ILike    }
+| NOT_ILIKE_OP { $$.val = tree.NotILike }
   // cannot put SIMILAR TO here, because SIMILAR TO is a hack.
   // the regular expression is preprocessed by a function (similar_escape),
   // and the ~ operator for posix regular expressions is used.
@@ -16102,6 +16183,7 @@ unreserved_keyword:
 | EVENT
 | EXCLUDE
 | EXCLUDING
+| EXCLUSIVE
 | EXECUTE
 | EXECUTION
 | EXPERIMENTAL
@@ -16205,6 +16287,7 @@ unreserved_keyword:
 | LOCAL
 | LOCALE
 | LOCALE_PROVIDER
+| LOCK
 | LOCKED
 | LOGGED
 | LOGIN
@@ -16225,6 +16308,7 @@ unreserved_keyword:
 | MINVALUE
 | MINVFUNC
 | MODIFYCLUSTERSETTING
+| MODE
 | MODULUS
 | MONTH
 | MOVE

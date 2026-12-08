@@ -213,7 +213,25 @@ func (v *ValidateConstraint) validateForeignKey(ctx *sql.Context, db sql.Databas
 		return sql.RowsToRowIter(), nil
 	}
 
-	refTblNode, _, err := db.GetTableInsensitive(ctx, fkDef.ParentTable)
+	refDb := db
+	if fkDef.ParentSchema != "" {
+		schemaDb, ok := db.(sql.SchemaDatabase)
+		if !ok {
+			return nil, errors.Errorf("database does not support schemas")
+		}
+
+		parentSchema, ok, err := schemaDb.GetSchema(ctx, fkDef.ParentSchema)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, sql.ErrDatabaseSchemaNotFound.New(fkDef.ParentSchema)
+		}
+
+		refDb = parentSchema
+	}
+
+	refTblNode, _, err := refDb.GetTableInsensitive(ctx, fkDef.ParentTable)
 	if err != nil {
 		return nil, err
 	}

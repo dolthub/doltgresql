@@ -35,6 +35,7 @@ func InitPgStatisticExt() {
 type PgStatisticExtHandler struct{}
 
 var _ tables.Handler = PgStatisticExtHandler{}
+var _ tables.IndexedTableHandler = PgStatisticExtHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgStatisticExtHandler) Name() string {
@@ -43,9 +44,22 @@ func (p PgStatisticExtHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgStatisticExtHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// pg_statistic_ext is currently empty, since CREATE STATISTICS is not supported.
 	// TODO: fill this in when extended statistics are supported
 	return emptyRowIter()
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgStatisticExtHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgStatisticExtName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgStatisticExtHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

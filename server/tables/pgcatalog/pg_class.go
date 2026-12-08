@@ -109,7 +109,7 @@ func cachePgClasses(ctx *sql.Context, pgCatalogCache *pgCatalogCache) error {
 			class := &pgClass{
 				oid:             index.OID.AsId(),
 				oidNative:       id.Cache().ToOID(index.OID.AsId()),
-				name:            formatIndexName(index.Item),
+				name:            FormatIndexName(index.Item),
 				hasIndexes:      false,
 				kind:            "i",
 				schemaOid:       schemaOid.AsId(),
@@ -205,8 +205,8 @@ func cachePgClasses(ctx *sql.Context, pgCatalogCache *pgCatalogCache) error {
 	return nil
 }
 
-// formatIndexName returns the name of an index for display
-func formatIndexName(idx sql.Index) string {
+// FormatIndexName returns the name of an index for display
+func FormatIndexName(idx sql.Index) string {
 	if idx.ID() == "PRIMARY" {
 		return fmt.Sprintf("%s_pkey", idx.Table())
 	}
@@ -465,39 +465,39 @@ func pgClassToRow(class *pgClass) sql.Row {
 
 	// TODO: Fill in the rest of the pg_class columns
 	return sql.Row{
-		class.oid,         // oid
-		class.name,        // relname
-		class.schemaOid,   // relnamespace
-		class.relType,     // reltype
-		id.Null,           // reloftype
-		id.Null,           // relowner
-		relam,             // relam
-		id.Null,           // relfilenode
-		id.Null,           // reltablespace
-		int32(0),          // relpages
-		float32(0),        // reltuples
-		int32(0),          // relallvisible
-		id.Null,           // reltoastrelid
-		class.hasIndexes,  // relhasindex
-		false,             // relisshared
-		"p",               // relpersistence
-		class.kind,        // relkind
-		int16(0),          // relnatts
-		int16(0),          // relchecks
-		false,             // relhasrules
-		class.hasTriggers, // relhastriggers
-		false,             // relhassubclass
-		false,             // relrowsecurity
-		false,             // relforcerowsecurity
-		true,              // relispopulated
-		"d",               // relreplident
-		false,             // relispartition
-		id.Null,           // relrewrite
-		uint32(0),         // relfrozenxid
-		uint32(0),         // relminmxid
-		nil,               // relacl
-		nil,               // reloptions
-		nil,               // relpartbound
+		class.oid,           // oid
+		class.name,          // relname
+		class.schemaOid,     // relnamespace
+		class.relType,       // reltype
+		id.Null,             // reloftype
+		bootstrapOwnerOid(), // relowner
+		relam,               // relam
+		id.Null,             // relfilenode
+		id.Null,             // reltablespace
+		int32(0),            // relpages
+		float32(0),          // reltuples
+		int32(0),            // relallvisible
+		id.Null,             // reltoastrelid
+		class.hasIndexes,    // relhasindex
+		false,               // relisshared
+		"p",                 // relpersistence
+		class.kind,          // relkind
+		int16(0),            // relnatts
+		int16(0),            // relchecks
+		false,               // relhasrules
+		class.hasTriggers,   // relhastriggers
+		false,               // relhassubclass
+		false,               // relrowsecurity
+		false,               // relforcerowsecurity
+		true,                // relispopulated
+		"d",                 // relreplident
+		false,               // relispartition
+		id.Null,             // relrewrite
+		uint32(0),           // relfrozenxid
+		uint32(0),           // relminmxid
+		nil,                 // relacl
+		nil,                 // reloptions
+		nil,                 // relpartbound
 	}
 }
 

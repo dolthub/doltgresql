@@ -233,6 +233,15 @@ func (s *scanner) scan(lval *sqlSymType) {
 				s.pos++
 				lval.id = NOT_REGIMATCH
 				return
+			case '~': // !~~
+				s.pos++
+				if s.peek() == '*' { // !~~*
+					s.pos++
+					lval.id = NOT_ILIKE_OP
+					return
+				}
+				lval.id = NOT_LIKE_OP
+				return
 			}
 			lval.id = NOT_REGMATCH
 			return
@@ -386,6 +395,15 @@ func (s *scanner) scan(lval *sqlSymType) {
 		case '*': // ~*
 			s.pos++
 			lval.id = REGIMATCH
+			return
+		case '~': // ~~
+			s.pos++
+			if s.peek() == '*' { // ~~*
+				s.pos++
+				lval.id = ILIKE_OP
+				return
+			}
+			lval.id = LIKE_OP
 			return
 		}
 		return

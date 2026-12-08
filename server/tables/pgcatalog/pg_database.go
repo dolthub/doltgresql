@@ -38,6 +38,7 @@ func InitPgDatabase() {
 type PgDatabaseHandler struct{}
 
 var _ tables.Handler = PgDatabaseHandler{}
+var _ tables.IndexedTableHandler = PgDatabaseHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgDatabaseHandler) Name() string {
@@ -46,6 +47,9 @@ func (p PgDatabaseHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgDatabaseHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// TODO: Should the catalog be passed to RowIter like it is for the information_schema tables RowIter?
 	doltSession := dsess.DSessFromSess(ctx.Session)
 	databases := doltSession.Provider().AllDatabases(ctx)
@@ -65,6 +69,16 @@ func (p PgDatabaseHandler) RowIter(ctx *sql.Context, partition sql.Partition) (s
 		dbs: dbs,
 		idx: 0,
 	}, nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgDatabaseHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgDatabaseName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgDatabaseHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.
@@ -115,23 +129,23 @@ func (iter *pgDatabaseRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 
 	// TODO: Add the rest of the pg_database columns
 	return sql.Row{
-		dbOid,     // oid
-		db.Name(), // datname
-		id.Null,   // datdba
-		int32(6),  // encoding
-		"i",       // datlocprovider
-		false,     // datistemplate
-		true,      // datallowconn
-		int32(-1), // datconnlimit
-		uint32(0), // datfrozenxid
-		uint32(0), // datminmxid
-		id.Null,   // dattablespace
-		"C",       // datcollate
-		"C",       // datctype
-		nil,       // daticulocale
-		"",        // daticurules
-		nil,       // datcollversion
-		nil,       // datacl
+		dbOid,               // oid
+		db.Name(),           // datname
+		bootstrapOwnerOid(), // datdba
+		int32(6),            // encoding
+		"i",                 // datlocprovider
+		false,               // datistemplate
+		true,                // datallowconn
+		int32(-1),           // datconnlimit
+		uint32(0),           // datfrozenxid
+		uint32(0),           // datminmxid
+		id.Null,             // dattablespace
+		"C",                 // datcollate
+		"C",                 // datctype
+		nil,                 // daticulocale
+		"",                  // daticurules
+		nil,                 // datcollversion
+		nil,                 // datacl
 	}, nil
 }
 

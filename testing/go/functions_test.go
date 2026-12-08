@@ -27,6 +27,72 @@ import (
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
 
+func TestAclDefault(t *testing.T) {
+	RunScripts(t, []ScriptTest{
+		{
+			Name: "acldefault",
+			SetUpScript: []string{
+				`CREATE ROLE alice;`,
+				`CREATE ROLE "Weird Name";`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT acldefault('n', 'alice'::regrole::oid)`,
+					Expected: []sql.Row{{"{alice=UC/alice}"}},
+				},
+				{
+					Query:    `SELECT acldefault('r', 'alice'::regrole::oid)`,
+					Expected: []sql.Row{{"{alice=arwdDxt/alice}"}},
+				},
+				{
+					Query:    `SELECT acldefault('s', 'alice'::regrole::oid)`,
+					Expected: []sql.Row{{"{alice=rwU/alice}"}},
+				},
+				{
+					Query:    `SELECT acldefault('d', 'alice'::regrole::oid)`,
+					Expected: []sql.Row{{"{=Tc/alice,alice=CTc/alice}"}},
+				},
+				{
+					Query:    `SELECT acldefault('f', 'alice'::regrole::oid)`,
+					Expected: []sql.Row{{"{=X/alice,alice=X/alice}"}},
+				},
+				{
+					Query:    `SELECT acldefault('T', 'alice'::regrole::oid)`,
+					Expected: []sql.Row{{"{=U/alice,alice=U/alice}"}},
+				},
+				{
+					Query:    `SELECT acldefault('c', 'alice'::regrole::oid)`,
+					Expected: []sql.Row{{"{}"}},
+				},
+				{
+					Query:    `SELECT acldefault('n', '"Weird Name"'::regrole::oid)`,
+					Expected: []sql.Row{{`{"\"Weird Name\"=UC/\"Weird Name\""}`}},
+				},
+				{
+					Query:    `SELECT acldefault('n', 999999)`,
+					Expected: []sql.Row{{"{999999=UC/999999}"}},
+				},
+				{
+					Query:    `SELECT acldefault('n', 0)`,
+					Expected: []sql.Row{{"{=UC/0}"}},
+				},
+				{
+					Query:    `SELECT acldefault('n', NULL)`,
+					Expected: []sql.Row{{nil}},
+				},
+				{
+					Query:       `SELECT acldefault('x', 'alice'::regrole::oid)`,
+					ExpectedErr: "unrecognized objtype abbreviation: x",
+				},
+				{
+					Query:    `SELECT count(*) FROM (SELECT n.tableoid, n.oid, n.nspname, n.nspowner, n.nspacl, acldefault('n', n.nspowner) AS acldefault FROM pg_namespace n) s`,
+					Expected: []sql.Row{{4}},
+				},
+			},
+		},
+	})
+}
+
 func TestAggregateFunctions(t *testing.T) {
 	RunScripts(t, []ScriptTest{
 		{
@@ -2573,6 +2639,78 @@ func TestSystemInformationFunctions(t *testing.T) {
 					Expected: []sql.Row{
 						{"hex"},
 					},
+				},
+			},
+		},
+		{
+			Name: "pg_options_to_table",
+			SetUpScript: []string{
+				`CREATE TABLE opts (k INT PRIMARY KEY, o TEXT[]);`,
+				`INSERT INTO opts VALUES (1, ARRAY['b=1', 'a']), (2, NULL), (3, ARRAY[]::text[]), (4, ARRAY['z=it''s']);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					// Entries are split at the first "=", and an entry without one has a NULL value
+					Query:            `SELECT * FROM pg_options_to_table(ARRAY['fillfactor=70', 'a=b=c', 'noval'])`,
+					ExpectedColNames: []string{"option_name", "option_value"},
+					Expected:         []sql.Row{{"fillfactor", "70"}, {"a", "b=c"}, {"noval", nil}},
+				},
+				{
+					Query:    `SELECT option_value FROM pg_options_to_table('{x=1}'::text[])`,
+					Expected: []sql.Row{{"1"}},
+				},
+				{
+					Query:    `SELECT o.option_name FROM pg_options_to_table(ARRAY['x=1', 'y=2']) AS o WHERE o.option_value = '2'`,
+					Expected: []sql.Row{{"y"}},
+				},
+				{
+					Query:    `SELECT * FROM pg_options_to_table(NULL)`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT * FROM pg_options_to_table(ARRAY[NULL, 'x=1'])`,
+					Expected: []sql.Row{{"x", "1"}},
+				},
+				{
+					// In a SELECT list, each row is a record
+					Query:    `SELECT pg_options_to_table(ARRAY['x=1', 'y'])`,
+					Expected: []sql.Row{{[]any{"x", "1"}}, {[]any{"y", nil}}},
+				},
+				{
+					// The form that pg_dump uses, correlated with the outer table
+					Query: `SELECT k, array_to_string(ARRAY(SELECT quote_ident(option_name) || ' ' || quote_literal(option_value) FROM pg_options_to_table(o) ORDER BY option_name), ', ') FROM opts ORDER BY k`,
+					Expected: []sql.Row{
+						{1, `"b" '1'`},
+						{2, ""},
+						{3, ""},
+						{4, `"z" 'it''s'`},
+					},
+				},
+			},
+		},
+		{
+			Name: "quote_literal and quote_nullable",
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT quote_literal('abc'), quote_literal('it''s'), quote_literal(E'back\\slash'), quote_literal('')`,
+					Expected: []sql.Row{{`'abc'`, `'it''s'`, `E'back\\slash'`, `''`}},
+				},
+				{
+					// As in PostgreSQL, the value is converted using its cast to text, so true becomes 'true'
+					Query:    `SELECT quote_literal(42), quote_literal(1.5::numeric), quote_literal(true), quote_literal('2024-01-02'::date)`,
+					Expected: []sql.Row{{`'42'`, `'1.5'`, `'true'`, `'2024-01-02'`}},
+				},
+				{
+					Query:    `SELECT quote_literal(NULL::text) IS NULL, quote_literal(NULL::int) IS NULL`,
+					Expected: []sql.Row{{"t", "t"}},
+				},
+				{
+					Query:    `SELECT quote_nullable('it''s'), quote_nullable(42), quote_nullable(NULL::text), quote_nullable(NULL::int)`,
+					Expected: []sql.Row{{`'it''s'`, `'42'`, `NULL`, `NULL`}},
+				},
+				{
+					Query:    `SELECT pg_typeof(quote_literal('abc'))`,
+					Expected: []sql.Row{{"text"}},
 				},
 			},
 		},
@@ -5882,6 +6020,63 @@ func TestDateAndTimeFunction(t *testing.T) {
 
 func TestStringFunction(t *testing.T) {
 	RunScripts(t, []ScriptTest{
+		{
+			Name: "regexp_replace",
+			SetUpScript: []string{
+				`CREATE TABLE tt (s text);`,
+				`INSERT INTO tt VALUES ('555-123-4567'), ('John Smith');`,
+				`UPDATE tt SET s = regexp_replace(s, '(\w+) (\w+)', '\2, \1');`,
+				`UPDATE tt SET s = regexp_replace(s, '-', '');`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{Query: `SELECT s FROM tt ORDER BY s;`, Expected: []sql.Row{{"555123-4567"}, {"Smith, John"}}},
+				{Query: `SELECT regexp_replace('foobarbaz', 'b..', 'X');`, Expected: []sql.Row{{"fooXbaz"}}},
+				{Query: `SELECT regexp_replace('foobarbaz', 'b..', 'X', 'g');`, Expected: []sql.Row{{"fooXX"}}},
+				{Query: `SELECT regexp_replace('foobarbaz', 'b(..)', 'X\1Y', 'g');`, Expected: []sql.Row{{"fooXarYXazY"}}},
+				{Query: `SELECT regexp_replace('fooBARbaz', 'bar', 'X', 'i');`, Expected: []sql.Row{{"fooXbaz"}}},
+				{Query: `SELECT regexp_replace('fooBARbaz', 'b..', 'X', 'gi');`, Expected: []sql.Row{{"fooXX"}}},
+				{Query: `SELECT regexp_replace('abc', 'b', '[\&]');`, Expected: []sql.Row{{"a[b]c"}}},
+				{Query: `SELECT regexp_replace('abc', 'b', '\\');`, Expected: []sql.Row{{`a\c`}}},
+				{Query: `SELECT regexp_replace('abc', 'b', '\q');`, Expected: []sql.Row{{`a\qc`}}},
+				{Query: `SELECT regexp_replace('abc', 'b', 'x\');`, Expected: []sql.Row{{`ax\c`}}},
+				{Query: `SELECT regexp_replace('abc', '(b)', '<\2>');`, Expected: []sql.Row{{"a<>c"}}},
+				{Query: `SELECT regexp_replace('abc', '(b)', '$1');`, Expected: []sql.Row{{"a$1c"}}},
+				{Query: `SELECT regexp_replace('abc', 'x*', '-', 'g');`, Expected: []sql.Row{{"-a-b-c-"}}},
+				{Query: `SELECT regexp_replace('abc', 'b*', '-', 'g');`, Expected: []sql.Row{{"-a-c-"}}},
+				{Query: `SELECT regexp_replace('abc', 'x', 'y');`, Expected: []sql.Row{{"abc"}}},
+				{Query: `SELECT regexp_replace('a.b', '.', 'x', 'gq');`, Expected: []sql.Row{{"axb"}}},
+				{Query: `SELECT regexp_replace(NULL, 'b', 'x');`, Expected: []sql.Row{{nil}}},
+				{Query: `SELECT regexp_replace('abc', 'b', 'x', NULL);`, Expected: []sql.Row{{nil}}},
+				{Query: `SELECT regexp_replace('abc', 'b', 'x', 'z');`, ExpectedErr: `invalid regular expression option: "z"`},
+				{Query: `SELECT regexp_replace('abc', '(?i)B', 'x');`, Expected: []sql.Row{{"axc"}}},
+				{Query: `SELECT regexp_replace('abc', '(?g)b', 'x');`, ExpectedErr: `invalid embedded option`},
+				{Query: `SELECT regexp_replace('a.b.c', '\.', '-', 'g');`, Expected: []sql.Row{{"a-b-c"}}},
+				{Query: `SELECT regexp_replace('a.b.c', '***=.', '-', 'g');`, Expected: []sql.Row{{"a-b-c"}}},
+				{Query: `SELECT regexp_replace('foobar', 'o b  # comment', '_', 'x');`, Expected: []sql.Row{{"fo_ar"}}},
+				{Query: `SELECT regexp_replace('日本語日本語', '本', 'X', 'g');`, Expected: []sql.Row{{"日X語日X語"}}},
+				{Query: `SELECT regexp_replace('aaa', 'a', '\&\&', 'g');`, Expected: []sql.Row{{"aaaaaa"}}},
+				{Query: `SELECT regexp_replace('2026-11-20', '(\d+)-(\d+)-(\d+)', '\3/\2/\1');`, Expected: []sql.Row{{"20/11/2026"}}},
+				{Query: `SELECT regexp_replace('ab', '(a)|(b)', '[\1\2]', 'g');`, Expected: []sql.Row{{"[a][b]"}}},
+				{Query: `SELECT regexp_replace('', 'x*', '-');`, Expected: []sql.Row{{"-"}}},
+				{Query: `SELECT regexp_replace('abc', '(', 'x');`, ExpectedErr: `invalid regular expression`},
+				{Query: `SELECT regexp_split_to_array('a,b', ',', 'g');`, ExpectedErr: `does not support the "global" option`},
+				{Query: `SELECT regexp_replace(s, '\s+', '', 'g') FROM (VALUES ('a b  c'), (' d ')) v(s) ORDER BY 1;`, Expected: []sql.Row{{"abc"}, {"d"}}},
+				{Query: `SELECT regexp_replace('A PostgreSQL function', 'A|e|i|o|u', 'X', 1, 2);`, Expected: []sql.Row{{"A PXstgreSQL function"}}},
+				{Query: `SELECT regexp_replace('A PostgreSQL function', 'a|e|i|o|u', 'X', 1, 3, 'i');`, Expected: []sql.Row{{"A PostgrXSQL function"}}},
+				{Query: `SELECT regexp_replace('A PostgreSQL function', 'a|e|i|o|u', 'X', 1, 0, 'i');`, Expected: []sql.Row{{"X PXstgrXSQL fXnctXXn"}}},
+				{Query: `SELECT regexp_replace('foobarbaz', 'b..', 'X', 1);`, Expected: []sql.Row{{"fooXbaz"}}},
+				{Query: `SELECT regexp_replace('foobarbaz', 'b..', 'X', 5);`, Expected: []sql.Row{{"foobarX"}}},
+				{Query: `SELECT regexp_replace('aaa', 'a', 'X', 2, 0);`, Expected: []sql.Row{{"aXX"}}},
+				{Query: `SELECT regexp_replace('aaa', 'a', 'X', 1, 1, 'g');`, Expected: []sql.Row{{"Xaa"}}},
+				{Query: `SELECT regexp_replace('abc', 'b', 'X', 1, 2);`, Expected: []sql.Row{{"abc"}}},
+				{Query: `SELECT regexp_replace('abc', 'b', 'X', 10);`, Expected: []sql.Row{{"abc"}}},
+				{Query: `SELECT regexp_replace('日本語日本語', '本', 'X', 3);`, Expected: []sql.Row{{"日本語日X語"}}},
+				{Query: `SELECT regexp_replace('foobarbaz', 'b(..)', '<\1>', 1, 2);`, Expected: []sql.Row{{"foobar<az>"}}},
+				{Query: `SELECT regexp_replace('abc', 'b', 'X', NULL, 1);`, Expected: []sql.Row{{nil}}},
+				{Query: `SELECT regexp_replace('abc', 'b', 'X', 0);`, ExpectedErr: `invalid value for parameter "start": 0`},
+				{Query: `SELECT regexp_replace('abc', 'b', 'X', 1, -1);`, ExpectedErr: `invalid value for parameter "n": -1`},
+			},
+		},
 		{Name: "regexp_split_to_array", Assertions: []ScriptTestAssertion{
 			{Query: `SELECT regexp_split_to_array('statement_timeout=1000', '=');`, Expected: []sql.Row{{"{statement_timeout,1000}"}}},
 			{Query: `SELECT (regexp_split_to_array((regexp_split_to_array('default_transaction_isolation=read committed,serializable', '='))[2], ','))[1];`, Expected: []sql.Row{{"read committed"}}},

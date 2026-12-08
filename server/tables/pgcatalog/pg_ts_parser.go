@@ -36,6 +36,7 @@ func InitPgTsParser() {
 type PgTsParserHandler struct{}
 
 var _ tables.Handler = PgTsParserHandler{}
+var _ tables.IndexedTableHandler = PgTsParserHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgTsParserHandler) Name() string {
@@ -44,10 +45,23 @@ func (p PgTsParserHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgTsParserHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	return &pgTsParserRowIter{
 		parsers: defaultPostgresTsParsers,
 		idx:     0,
 	}, nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgTsParserHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgTsParserName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgTsParserHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

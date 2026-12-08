@@ -4130,6 +4130,114 @@ func TestOperators(t *testing.T) {
 	})
 }
 
+func TestILike(t *testing.T) {
+	RunScripts(t, []ScriptTest{{
+		Name: "ILIKE and NOT ILIKE",
+		Assertions: []ScriptTestAssertion{
+			{Query: `SELECT 'Abc' ILIKE 'a%', 'Abc' NOT ILIKE 'a%';`, Expected: []sql.Row{{"t", "f"}}},
+			{Query: `SELECT 'Abc' ILIKE 'ABC', 'Abc' ILIKE 'ab', 'Abc' ILIKE '_B_';`, Expected: []sql.Row{{"t", "f", "t"}}},
+			{Query: `SELECT 'Abc' LIKE 'a%', 'Abc' ILIKE 'a%';`, Expected: []sql.Row{{"f", "t"}}},
+			{Query: `SELECT '' ILIKE '', '' ILIKE '%', 'a' ILIKE '', '' ILIKE '_';`, Expected: []sql.Row{{"t", "t", "f", "f"}}},
+			{Query: `SELECT '50%' ILIKE '50\%', '50x' ILIKE '50\%', 'A_b' ILIKE 'a\_B';`, Expected: []sql.Row{{"t", "f", "t"}}},
+			{Query: `SELECT 'a.c' ILIKE 'A.C', 'abc' ILIKE 'A.C', 'a+c' ILIKE '_+_';`, Expected: []sql.Row{{"t", "f", "t"}}},
+			{Query: `SELECT E'A\nB' ILIKE 'a_b', E'A\nB' ILIKE 'a%b';`, Expected: []sql.Row{{"t", "t"}}},
+			{Query: `SELECT E'\u00c9clair' ILIKE E'\u00e9%', 'STRASSE' ILIKE 'strasse';`, Expected: []sql.Row{{"t", "t"}}},
+			{Query: `SELECT NULL ILIKE 'a', 'a' ILIKE NULL, NULL NOT ILIKE 'a';`, Expected: []sql.Row{{nil, nil, nil}}},
+			{Query: `SELECT 'Abc'::varchar ILIKE 'a%', 'Abc'::name ILIKE 'A%';`, Expected: []sql.Row{{"t", "t"}}},
+			{Query: `SELECT texticlike('Abc', 'a%'), texticnlike('Abc', 'a%');`, Expected: []sql.Row{{"t", "f"}}},
+			{Query: `CREATE TABLE ilike_inputs (id int PRIMARY KEY, name text);`},
+			{Query: `INSERT INTO ilike_inputs VALUES (1, 'Alice'), (2, 'ALBERT'), (3, 'bob'), (4, NULL);`},
+			{Query: `SELECT id FROM ilike_inputs WHERE name ILIKE 'al%' ORDER BY id;`, Expected: []sql.Row{{int32(1)}, {int32(2)}}},
+			{Query: `SELECT id FROM ilike_inputs WHERE name NOT ILIKE 'al%' ORDER BY id;`, Expected: []sql.Row{{int32(3)}}},
+			{Query: `SELECT 'abc' ILIKE 'ab\';`, ExpectedErr: "LIKE pattern must not end with escape character", ExpectedErrCode: "22025"},
+			{Query: `SELECT 123 ILIKE 'abc';`, ExpectedErr: "operator does not exist"},
+		},
+	}, {
+		Name: "ILIKE and NOT ILIKE in schema elements",
+		Assertions: []ScriptTestAssertion{
+			{Query: `CREATE TABLE gen (s text, ok boolean GENERATED ALWAYS AS (s ILIKE 'a%') STORED, not_ok boolean GENERATED ALWAYS AS (s NOT ILIKE 'a%') STORED);`},
+			{Query: `INSERT INTO gen (s) VALUES ('Alice'), ('bob');`},
+			{Query: `SELECT s, ok, not_ok FROM gen ORDER BY s;`, Expected: []sql.Row{{"Alice", "t", "f"}, {"bob", "f", "t"}}},
+			{Query: `CREATE DOMAIN starts_a AS text CHECK (VALUE ILIKE 'a%');`},
+			{Query: `SELECT 'Alice'::starts_a;`, Expected: []sql.Row{{"Alice"}}},
+			{Query: `SELECT 'bob'::starts_a;`, ExpectedErr: "starts_a"},
+			{Query: `CREATE TABLE def (id int PRIMARY KEY, ok boolean DEFAULT ('Abc' ILIKE 'a%'));`},
+			{Query: `INSERT INTO def (id) VALUES (1);`},
+			{Query: `SELECT ok FROM def;`, Expected: []sql.Row{{"t"}}},
+			{Query: `CREATE TABLE idx_input (id int PRIMARY KEY, s text);`},
+			{Query: `CREATE INDEX idx_a ON idx_input (s) WHERE s ILIKE 'a%';`},
+			{Query: `INSERT INTO idx_input VALUES (1, 'Alice'), (2, 'bob');`},
+			{Query: `SELECT id FROM idx_input WHERE s ILIKE 'a%' ORDER BY id;`, Expected: []sql.Row{{int32(1)}}},
+		},
+	}, {
+		// https://github.com/dolthub/doltgresql/issues/3984
+		Name: "~~, !~~, ~~* and !~~* operators",
+		Assertions: []ScriptTestAssertion{
+			{Query: `SELECT 'pg_x' ~~ 'pg%', 'pg_x' !~~ 'pg%', 'PG_x' ~~* 'pg%', 'PG_x' !~~* 'pg%';`, Expected: []sql.Row{{"t", "f", "t", "f"}}},
+			{Query: `SELECT 'PG_x' ~~ 'pg%', 'PG_x' !~~ 'pg%';`, Expected: []sql.Row{{"f", "t"}}},
+			{Query: `SELECT 'pg_x'~~'pg%', 'pg_x'!~~'x%', 'PG_x'~~*'pg%', 'PG_x'!~~*'x%';`, Expected: []sql.Row{{"t", "t", "t", "t"}}},
+			{Query: `SELECT 'pg_x' OPERATOR(pg_catalog.~~) 'pg%', 'pg_x' OPERATOR(pg_catalog.!~~) 'pg%';`, Expected: []sql.Row{{"t", "f"}}},
+			{Query: `SELECT 'PG_x' OPERATOR(pg_catalog.~~*) 'pg%', 'PG_x' OPERATOR(pg_catalog.!~~*) 'pg%';`, Expected: []sql.Row{{"t", "f"}}},
+			{Query: `SELECT 'pg_x' OPERATOR(other.~~) 'pg%';`, ExpectedErr: "not allowed in OPERATOR syntax"},
+			{Query: `SELECT NULL ~~ 'a', 'a' !~~* NULL;`, Expected: []sql.Row{{nil, nil}}},
+			{Query: `SELECT 'a' ~ 'a', 'a' !~ 'b', 'A' ~* 'a', 'A' !~* 'b', ~ 5, 1 - ~ 5;`, Expected: []sql.Row{{"t", "t", "t", "t", int32(-6), int32(7)}}},
+			{Query: `CREATE TABLE meta_like_tbl (id int PRIMARY KEY, s text);`},
+			{Query: `INSERT INTO meta_like_tbl VALUES (1, 'Alice'), (2, 'bob'), (3, 'ALBERT');`},
+			{Query: `SELECT id FROM meta_like_tbl WHERE s ~~ 'A%' ORDER BY id;`, Expected: []sql.Row{{int32(1)}, {int32(3)}}},
+			{Query: `SELECT id FROM meta_like_tbl WHERE s OPERATOR(pg_catalog.~~*) 'al%' ORDER BY id;`, Expected: []sql.Row{{int32(1)}, {int32(3)}}},
+			{Query: `SELECT id FROM meta_like_tbl WHERE s !~~* 'al%' ORDER BY id;`, Expected: []sql.Row{{int32(2)}}},
+			{Query: `CREATE TABLE like_gen (s text, ok boolean GENERATED ALWAYS AS (s ~~* 'a%') STORED);`},
+			{Query: `INSERT INTO like_gen (s) VALUES ('Alice'), ('bob');`},
+			{Query: `SELECT s, ok FROM like_gen ORDER BY s;`, Expected: []sql.Row{{"Alice", "t"}, {"bob", "f"}}},
+			{
+				// The form of the pgjdbc 42.7.15 DatabaseMetaData.getTables query
+				Query: `SELECT c.relname FROM pg_catalog.pg_namespace n, pg_catalog.pg_class c
+WHERE c.relnamespace = n.oid AND n.nspname OPERATOR(pg_catalog.~~) 'public' AND c.relname OPERATOR(pg_catalog.~~) 'meta\_like%'
+AND c.relkind = 'r' ORDER BY c.relname;`,
+				Expected: []sql.Row{{"meta_like_tbl"}},
+			},
+		},
+	}, {
+		// Postgres parses ~~ and its siblings as generic operators: left-associative,
+		// same precedence as ||, and binding tighter than comparison, IN and LIKE.
+		Name: "~~ operator family precedence",
+		Assertions: []ScriptTestAssertion{
+			{Query: `SELECT 'abc' ~~ 'a' || '%';`, Expected: []sql.Row{{"false%"}}},
+			{Query: `SELECT 'abc' !~~ 'a' || '%', 'ABC' ~~* 'a' || '%', 'ABC' !~~* 'a' || '%';`, Expected: []sql.Row{{"true%", "false%", "true%"}}},
+			{Query: `SELECT 'a' ~~ 'b' IN (true);`, Expected: []sql.Row{{"f"}}},
+			{Query: `CREATE TABLE like_prec (id int PRIMARY KEY, s text);`},
+			{Query: `INSERT INTO like_prec VALUES (1, 'abc'), (2, 'xyz');`},
+			{Query: `SELECT id FROM like_prec WHERE s ~~ 'a' || '%';`, ExpectedErr: "argument of WHERE must be type boolean, not type text"},
+			{Query: `SELECT id FROM like_prec WHERE s ~~ ('a' || '%');`, Expected: []sql.Row{{int32(1)}}},
+			{Query: `SELECT 'abc' ~ 'a' || 'b';`, Expected: []sql.Row{{"trueb"}}},
+		},
+	}, {
+		Name: "~~ operator family with ANY and ALL",
+		Assertions: []ScriptTestAssertion{
+			{Query: `SELECT 'abc' ~~ ANY(ARRAY['x%','a%']), 'abc' ~~ ALL(ARRAY['x%','a%']), 'abc' !~~ ANY(ARRAY['x%','a%']), 'abc' !~~ ALL(ARRAY['x%','y%']);`, Expected: []sql.Row{{"t", "f", "t", "t"}}},
+			{Query: `SELECT 'ABC' ~~* ANY(ARRAY['x%','a%']), 'ABC' ~~* ALL(ARRAY['%b%','a%']), 'ABC' !~~* ANY(ARRAY['a%','A%']), 'ABC' !~~* ALL(ARRAY['x%','y%']);`, Expected: []sql.Row{{"t", "t", "f", "t"}}},
+			{Query: `SELECT 'abc' ~~ ANY(ARRAY['x%',NULL]), 'abc' ~~ ANY(ARRAY['a%',NULL]), 'abc' ~~ ALL(ARRAY['a%',NULL]);`, Expected: []sql.Row{{nil, "t", nil}}},
+			{Query: `SELECT 'abc' LIKE ANY(ARRAY['x%','a%']), 'ABC' NOT ILIKE ALL(ARRAY['x%','y%']);`, Expected: []sql.Row{{"t", "t"}}},
+			{Query: `CREATE TABLE like_any (id int PRIMARY KEY, s text);`},
+			{Query: `INSERT INTO like_any VALUES (1, 'Alice'), (2, 'bob'), (3, 'ALBERT'), (4, 'carol');`},
+			{Query: `CREATE TABLE like_pats (p text);`},
+			{Query: `INSERT INTO like_pats VALUES ('al%'), ('b%');`},
+			{Query: `SELECT id FROM like_any WHERE s ~~* ANY(ARRAY['al%','c%']) ORDER BY id;`, Expected: []sql.Row{{int32(1)}, {int32(3)}, {int32(4)}}},
+			{Query: `SELECT id FROM like_any WHERE s ~~ ANY(SELECT p FROM like_pats) ORDER BY id;`, Expected: []sql.Row{{int32(2)}}},
+			{Query: `SELECT id FROM like_any WHERE s !~~* ALL(SELECT p FROM like_pats) ORDER BY id;`, Expected: []sql.Row{{int32(4)}}},
+		},
+	}, {
+		// Postgres allows only btree operators in row comparisons.
+		Name: "~~ operator family with ANY and ALL on row constructors",
+		Assertions: []ScriptTestAssertion{
+			{Query: `SELECT ('a','b') LIKE ANY(SELECT 'a','b');`, ExpectedErr: "could not determine interpretation of row comparison operator ~~", ExpectedErrCode: "0A000"},
+			{Query: `SELECT ('a','b') ~~ ANY(SELECT 'a','b');`, ExpectedErr: "could not determine interpretation of row comparison operator ~~", ExpectedErrCode: "0A000"},
+			{Query: `SELECT ('A','B') NOT ILIKE ALL(SELECT 'x','y');`, ExpectedErr: "could not determine interpretation of row comparison operator !~~*", ExpectedErrCode: "0A000"},
+			{Query: `SELECT ('a','b') !~~* ALL(SELECT 'x','y');`, ExpectedErr: "could not determine interpretation of row comparison operator !~~*", ExpectedErrCode: "0A000"},
+		},
+	}})
+}
+
 func TestCaseInsensitiveRegex(t *testing.T) {
 	RunScripts(t, []ScriptTest{{
 		Name: "case-insensitive regex",
