@@ -37,6 +37,7 @@ func InitPgAttrdef() {
 type PgAttrdefHandler struct{}
 
 var _ tables.Handler = PgAttrdefHandler{}
+var _ tables.IndexedTableHandler = PgAttrdefHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgAttrdefHandler) Name() string {
@@ -45,6 +46,9 @@ func (p PgAttrdefHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgAttrdefHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// Use cached data from this process if it exists
 	pgCatalogCache, err := getPgCatalogCache(ctx)
 	if err != nil {
@@ -75,6 +79,16 @@ func (p PgAttrdefHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sq
 	}, nil
 }
 
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgAttrdefHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgAttrdefName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgAttrdefHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
+}
+
 // PkSchema implements the interface tables.Handler.
 func (p PgAttrdefHandler) PkSchema() sql.PrimaryKeySchema {
 	return sql.PrimaryKeySchema{
@@ -85,10 +99,10 @@ func (p PgAttrdefHandler) PkSchema() sql.PrimaryKeySchema {
 
 // pgAttrdefSchema is the schema for pg_attrdef.
 var pgAttrdefSchema = sql.Schema{
-	{Name: "oid", Type: pgtypes.Oid, Default: nil, Nullable: false, Source: PgAttributeName},
-	{Name: "adrelid", Type: pgtypes.Oid, Default: nil, Nullable: false, Source: PgAttributeName},
-	{Name: "adnum", Type: pgtypes.Int16, Default: nil, Nullable: false, Source: PgAttributeName},
-	{Name: "adbin", Type: pgtypes.Text, Default: nil, Nullable: false, Source: PgAttributeName}, // TODO: collation C, type pg_node_tree
+	{Name: "oid", Type: pgtypes.Oid, Default: nil, Nullable: false, Source: PgAttrdefName},
+	{Name: "adrelid", Type: pgtypes.Oid, Default: nil, Nullable: false, Source: PgAttrdefName},
+	{Name: "adnum", Type: pgtypes.Int16, Default: nil, Nullable: false, Source: PgAttrdefName},
+	{Name: "adbin", Type: pgtypes.Text, Default: nil, Nullable: false, Source: PgAttrdefName}, // TODO: collation C, type pg_node_tree
 }
 
 // pgAttrdefRowIter is the sql.RowIter for the pg_attrdef table.

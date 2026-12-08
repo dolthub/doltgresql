@@ -821,7 +821,7 @@ func (u *sqlSymUnion) vacuumTableAndColsList() tree.VacuumTableAndColsList {
 %token <str> DETACH DETACHED DICTIONARY DISABLE DISABLE_PAGE_SKIPPING DISCARD DISTINCT DO DOCUMENT DOMAIN DOUBLE DROP
 
 %token <str> EACH ELEMENT ELSE EMPTY ENABLE ENCODING ENCRYPTION_PASSPHRASE ENCRYPTED END ENUM ENUMS ESCAPE EVENT
-%token <str> EXCEPT EXCLUDE EXCLUDING EXISTS EXECUTE EXECUTION EXPERIMENTAL
+%token <str> EXCEPT EXCLUDE EXCLUDING EXCLUSIVE EXISTS EXECUTE EXECUTION EXPERIMENTAL
 %token <str> EXPERIMENTAL_FINGERPRINTS EXPERIMENTAL_REPLICA
 %token <str> EXPERIMENTAL_AUDIT EXPIRATION EXPLAIN EXPORT EXPRESSION
 %token <str> EXTENDED EXTENSION EXTERNAL EXTRACT EXTRACT_DURATION
@@ -850,10 +850,10 @@ func (u *sqlSymUnion) vacuumTableAndColsList() tree.VacuumTableAndColsList {
 %token <str> LANGUAGE LARGE LAST LATERAL LATEST LC_CTYPE LC_COLLATE
 %token <str> LEADING LEAKPROOF LEASE LEAST LEFT LEFTARG LESS LEVEL LIKE LIMIT
 %token <str> LINESTRING LINESTRINGM LINESTRINGZ LINESTRINGZM LIST
-%token <str> LOCAL LOCALE LOCALE_PROVIDER LOCALTIME LOCALTIMESTAMP LOCKED LOGGED LOGIN LOOKUP LOW LSHIFT
+%token <str> LOCAL LOCALE LOCALE_PROVIDER LOCALTIME LOCALTIMESTAMP LOCK LOCKED LOGGED LOGIN LOOKUP LOW LSHIFT
 
 %token <str> MAIN MATCH MATERIALIZED MAXVALUE MERGE MERGES METHOD MFINALFUNC MFINALFUNC_EXTRA MFINALFUNC_MODIFY
-%token <str> MINITCOND MINUTE MINVALUE MINVFUNC MODIFYCLUSTERSETTING MODULUS MONTH MOVE MSFUNC MSPACE MSSPACE MSTYPE
+%token <str> MINITCOND MINUTE MINVALUE MINVFUNC MODE MODIFYCLUSTERSETTING MODULUS MONTH MOVE MSFUNC MSPACE MSSPACE MSTYPE
 %token <str> MULTILINESTRING MULTILINESTRINGM MULTILINESTRINGZ MULTILINESTRINGZM MULTIPOINT MULTIPOINTM
 %token <str> MULTIPOINTZ MULTIPOINTZM MULTIPOLYGON MULTIPOLYGONM MULTIPOLYGONZ MULTIPOLYGONZM MULTIRANGE_TYPE_NAME
 
@@ -1147,6 +1147,8 @@ func (u *sqlSymUnion) vacuumTableAndColsList() tree.VacuumTableAndColsList {
 
 %type <tree.Statement> transaction_stmt
 %type <tree.Statement> truncate_stmt
+%type <tree.Statement> lock_stmt
+%type <str> opt_lock_mode lock_type
 %type <tree.Statement> update_stmt
 %type <tree.Statement> upsert_stmt
 %type <tree.Statement> use_stmt
@@ -1621,6 +1623,7 @@ non_transaction_stmt:
 | copy_to_stmt
 | comment_stmt
 | execute_stmt      // EXTEND WITH HELP: EXECUTE
+| lock_stmt         // EXTEND WITH HELP: LOCK
 | deallocate_stmt   // EXTEND WITH HELP: DEALLOCATE
 | discard_stmt      // EXTEND WITH HELP: DISCARD
 | do_stmt
@@ -9287,6 +9290,41 @@ seq_restart:
     $$.val = tree.SequenceOption{Name: tree.SeqOptRestart, IntVal: &x}
   }
 
+// %Help: LOCK - lock one or more tables
+// %Category: Misc
+// %Text: LOCK [TABLE] [ONLY] <tablename> [*] [, ...] [IN <lockmode> MODE] [NOWAIT]
+//
+// Lock modes:
+//    ACCESS SHARE | ROW SHARE | ROW EXCLUSIVE | SHARE UPDATE EXCLUSIVE
+//    | SHARE | SHARE ROW EXCLUSIVE | EXCLUSIVE | ACCESS EXCLUSIVE
+// %SeeAlso: WEBDOCS/sql-lock.html
+lock_stmt:
+  LOCK opt_table relation_expr_list opt_lock_mode opt_nowait
+  {
+    $$.val = &tree.LockTable{Tables: $3.tableNames(), Mode: tree.LockMode($4), NoWait: $5.bool()}
+  }
+| LOCK error // SHOW HELP: LOCK
+
+opt_lock_mode:
+  IN lock_type MODE
+  {
+    $$ = $2
+  }
+| /* EMPTY */
+  {
+    $$ = string(tree.LockModeAccessExclusive)
+  }
+
+lock_type:
+  ACCESS SHARE           { $$ = string(tree.LockModeAccessShare) }
+| ROW SHARE              { $$ = string(tree.LockModeRowShare) }
+| ROW EXCLUSIVE          { $$ = string(tree.LockModeRowExclusive) }
+| SHARE UPDATE EXCLUSIVE { $$ = string(tree.LockModeShareUpdateExclusive) }
+| SHARE                  { $$ = string(tree.LockModeShare) }
+| SHARE ROW EXCLUSIVE    { $$ = string(tree.LockModeShareRowExclusive) }
+| EXCLUSIVE              { $$ = string(tree.LockModeExclusive) }
+| ACCESS EXCLUSIVE       { $$ = string(tree.LockModeAccessExclusive) }
+
 // %Help: TRUNCATE - empty one or more tables
 // %Category: DML
 // %Text: TRUNCATE [TABLE] <tablename> [, ...] [CASCADE | RESTRICT]
@@ -16145,6 +16183,7 @@ unreserved_keyword:
 | EVENT
 | EXCLUDE
 | EXCLUDING
+| EXCLUSIVE
 | EXECUTE
 | EXECUTION
 | EXPERIMENTAL
@@ -16248,6 +16287,7 @@ unreserved_keyword:
 | LOCAL
 | LOCALE
 | LOCALE_PROVIDER
+| LOCK
 | LOCKED
 | LOGGED
 | LOGIN
@@ -16268,6 +16308,7 @@ unreserved_keyword:
 | MINVALUE
 | MINVFUNC
 | MODIFYCLUSTERSETTING
+| MODE
 | MODULUS
 | MONTH
 | MOVE

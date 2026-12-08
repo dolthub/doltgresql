@@ -35,6 +35,7 @@ func InitPgConversion() {
 type PgConversionHandler struct{}
 
 var _ tables.Handler = PgConversionHandler{}
+var _ tables.IndexedTableHandler = PgConversionHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgConversionHandler) Name() string {
@@ -43,9 +44,22 @@ func (p PgConversionHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgConversionHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// pg_conversion is currently empty, since built-in encoding conversions are not yet cataloged.
 	// TODO: fill this in with the built-in encoding conversions
 	return emptyRowIter()
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgConversionHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgConversionName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgConversionHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

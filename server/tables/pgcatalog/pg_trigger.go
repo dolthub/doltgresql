@@ -40,6 +40,7 @@ func InitPgTrigger() {
 type PgTriggerHandler struct{}
 
 var _ tables.Handler = PgTriggerHandler{}
+var _ tables.IndexedTableHandler = PgTriggerHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgTriggerHandler) Name() string {
@@ -48,6 +49,9 @@ func (p PgTriggerHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgTriggerHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// Use cached data from this process if it exists
 	pgCatalogCache, err := getPgCatalogCache(ctx)
 	if err != nil {
@@ -93,6 +97,16 @@ func cachePgTriggers(ctx *sql.Context, pgCatalogCache *pgCatalogCache) error {
 	})
 	pgCatalogCache.triggers = trigs
 	return nil
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgTriggerHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgTriggerName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgTriggerHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

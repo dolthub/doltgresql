@@ -430,6 +430,14 @@ func (cfg *DoltgresConfig) RequireClientCert() bool {
 	return false
 }
 
+func (cfg *DoltgresConfig) TLSMinVersion() string {
+	return ""
+}
+
+func (cfg *DoltgresConfig) TLSCipherSuites() []string {
+	return nil
+}
+
 func (cfg *DoltgresConfig) MaxLoggedQueryLen() int {
 	if cfg.MaxLenInLogs == nil {
 		return 1000
@@ -479,7 +487,7 @@ func (cfg *DoltgresConfig) MetricsPort() int {
 }
 
 func (cfg *DoltgresConfig) MetricsTLSCert() string {
-	if cfg.MetricsConfig.TlsCert == nil {
+	if cfg.MetricsConfig == nil || cfg.MetricsConfig.TlsCert == nil {
 		return ""
 	}
 
@@ -487,17 +495,25 @@ func (cfg *DoltgresConfig) MetricsTLSCert() string {
 }
 
 func (cfg *DoltgresConfig) MetricsTLSKey() string {
-	if cfg.MetricsConfig.TlsKey == nil {
+	if cfg.MetricsConfig == nil || cfg.MetricsConfig.TlsKey == nil {
 		return ""
 	}
 	return *cfg.MetricsConfig.TlsKey
 }
 
 func (cfg *DoltgresConfig) MetricsTLSCA() string {
-	if cfg.MetricsConfig.TlsCa == nil {
+	if cfg.MetricsConfig == nil || cfg.MetricsConfig.TlsCa == nil {
 		return ""
 	}
 	return *cfg.MetricsConfig.TlsCa
+}
+
+func (cfg *DoltgresConfig) MetricsTLSMinVersion() string {
+	return ""
+}
+
+func (cfg *DoltgresConfig) MetricsTLSCipherSuites() []string {
+	return nil
 }
 
 func (cfg *DoltgresConfig) MetricsJwksConfig() *doltservercfg.JwksConfig {
@@ -679,6 +695,14 @@ func (c doltgresClusterRemotesAPIConfig) TLSCert() string {
 
 func (c doltgresClusterRemotesAPIConfig) TLSCA() string {
 	return c.cfg.TLSCA
+}
+
+func (c doltgresClusterRemotesAPIConfig) TLSMinVersion() string {
+	return ""
+}
+
+func (c doltgresClusterRemotesAPIConfig) TLSCipherSuites() []string {
+	return nil
 }
 
 func (c doltgresClusterRemotesAPIConfig) ServerNameURLMatches() []string {

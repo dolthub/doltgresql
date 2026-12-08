@@ -995,6 +995,43 @@ func TestCreateTable(t *testing.T) {
 				},
 			},
 		},
+		{
+			Name: "CREATE TABLE and ALTER TABLE with TABLESPACE pg_default",
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "CREATE TABLE t (c int) TABLESPACE pg_default;",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    "CREATE TABLE t_upper (c int) TABLESPACE PG_DEFAULT;",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    "INSERT INTO t VALUES (1);",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    "SELECT * FROM t;",
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:       "CREATE TABLE t2 (c int) TABLESPACE fast_ssd;",
+					ExpectedErr: "TABLESPACE is not yet supported",
+				},
+				{
+					Query:    "ALTER TABLE t ADD CONSTRAINT u UNIQUE (c) USING INDEX TABLESPACE pg_default;",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    "ALTER TABLE t_upper ADD CONSTRAINT pk PRIMARY KEY (c) USING INDEX TABLESPACE pg_default;",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:       "ALTER TABLE t ADD CONSTRAINT u2 UNIQUE (c) USING INDEX TABLESPACE fast_ssd;",
+					ExpectedErr: "TABLESPACE is not yet supported",
+				},
+			},
+		},
 	})
 }
 

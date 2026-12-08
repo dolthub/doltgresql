@@ -258,9 +258,9 @@ func (iter *pgNamespaceTableScanIter) Close(ctx *sql.Context) error {
 func pgNamespaceToRow(namespace *pgNamespace) sql.Row {
 	// TODO: columns are incomplete
 	return sql.Row{
-		namespace.oid,  // oid
-		namespace.name, // nspname
-		id.Null,        // nspowner
-		nil,            // nspacl
+		namespace.oid,       // oid
+		namespace.name,      // nspname
+		bootstrapOwnerOid(), // nspowner
+		nil,                 // nspacl
 	}
 }

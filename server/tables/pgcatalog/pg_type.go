@@ -347,7 +347,7 @@ func pgTypeToRow(nextType *pgType) sql.Row {
 		nextType.oid,
 		nextType.name,
 		nextType.schemaOid,
-		id.Null,
+		bootstrapOwnerOid(),              // typowner
 		nextType.typ.TypLength,           // typlen
 		nextType.typ.PassedByVal,         // typbyval
 		string(nextType.typ.TypType),     // typtype

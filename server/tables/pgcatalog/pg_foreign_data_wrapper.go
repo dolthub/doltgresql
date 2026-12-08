@@ -35,6 +35,7 @@ func InitPgForeignDataWrapper() {
 type PgForeignDataWrapperHandler struct{}
 
 var _ tables.Handler = PgForeignDataWrapperHandler{}
+var _ tables.IndexedTableHandler = PgForeignDataWrapperHandler{}
 
 // Name implements the interface tables.Handler.
 func (p PgForeignDataWrapperHandler) Name() string {
@@ -43,10 +44,23 @@ func (p PgForeignDataWrapperHandler) Name() string {
 
 // RowIter implements the interface tables.Handler.
 func (p PgForeignDataWrapperHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.RowIter, error) {
+	if idxPart, ok := partition.(inMemIndexPartition); ok {
+		return oidIndexScanIter(ctx, p, idxPart)
+	}
 	// pg_foreign_data_wrapper is currently empty, since foreign data wrappers are not supported.
 	// This table is also empty in vanilla Postgres by default.
 	// TODO: fill this in when foreign data wrappers are supported
 	return emptyRowIter()
+}
+
+// Indexes implements the interface tables.IndexedTableHandler.
+func (p PgForeignDataWrapperHandler) Indexes() ([]sql.Index, error) {
+	return []sql.Index{newOidIndex(PgForeignDataWrapperName)}, nil
+}
+
+// LookupPartitions implements the interface tables.IndexedTableHandler.
+func (p PgForeignDataWrapperHandler) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
+	return lookupOidIndexPartitions(lookup)
 }
 
 // PkSchema implements the interface tables.Handler.

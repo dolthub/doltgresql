@@ -125,6 +125,10 @@ func (c *DropDomain) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, error) {
 		}
 	}
 
+	if err = checkTypeDependents(ctx, collection, domain.ID); err != nil {
+		return nil, err
+	}
+
 	if err = collection.DropType(ctx, typeID); err != nil {
 		return nil, err
 	}
