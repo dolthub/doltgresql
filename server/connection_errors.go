@@ -22,6 +22,7 @@ import (
 
 	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
 	"github.com/dolthub/doltgresql/postgres/parser/pgerror"
+	"github.com/dolthub/doltgresql/server/backends"
 	"github.com/dolthub/doltgresql/server/functions/framework"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
@@ -44,6 +45,10 @@ const (
 func (h *ConnectionHandler) endOfMessages(err error) {
 	if err != nil {
 		h.handleOperationError(err)
+	}
+	if h.terminated() {
+		// The connection is about to close, so the client is not ready for another query
+		return
 	}
 	if sendErr := h.send(&pgproto3.ReadyForQuery{TxStatus: h.state.txState.readyStatus()}); sendErr != nil {
 		panic(sendErr)
@@ -94,6 +99,12 @@ func (h *ConnectionHandler) handleOperationError(err error) {
 // sendError sends one PostgreSQL ErrorResponse to the client.
 func (h *ConnectionHandler) sendError(err error) {
 	pgErr := castSQLError(err)
+	if pgErr.Code == backends.ErrAdminShutdown.Code {
+		if h.sentTermination {
+			return
+		}
+		h.sentTermination = true
+	}
 	if sendErr := h.send(&pgproto3.ErrorResponse{
 		Severity: pgErr.Severity,
 		Code:     pgErr.Code,
