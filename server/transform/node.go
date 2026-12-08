@@ -16,11 +16,128 @@ package pgtransform
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	gmstransform "github.com/dolthub/go-mysql-server/sql/transform"
 )
+
+// InspectWithOpaque performs a pre-order traversal of the sql.Node tree, including children of sql.OpaqueNodes,
+// plan.DisjointedChildrenNodes, and wrapper nodes such as *plan.DescribeQuery and *plan.PrepareQuery whose Children()
+// method omits their child query.
+func InspectWithOpaque(ctx *sql.Context, node sql.Node, f func(*sql.Context, sql.Node) bool) bool {
+	if node == nil {
+		return true
+	}
+
+	if !f(ctx, node) {
+		return false
+	}
+
+	switch n := node.(type) {
+	case plan.DisjointedChildrenNode:
+		for _, childGroup := range n.DisjointedChildren() {
+			for _, child := range childGroup {
+				InspectWithOpaque(ctx, child, f)
+			}
+		}
+	case *plan.DescribeQuery:
+		InspectWithOpaque(ctx, n.Query(), f)
+	case *plan.PrepareQuery:
+		InspectWithOpaque(ctx, n.Child, f)
+	case sql.UnaryNode:
+		InspectWithOpaque(ctx, n.Child(), f)
+	case sql.BinaryNode:
+		InspectWithOpaque(ctx, n.Left(), f)
+		InspectWithOpaque(ctx, n.Right(), f)
+	default:
+		for _, child := range n.Children() {
+			InspectWithOpaque(ctx, child, f)
+		}
+	}
+
+	return true
+}
+
+// InspectExpressionsWithNodeWithOpaque traverses every node through InspectWithOpaque (descending into opaque nodes,
+// disjointed children, *plan.DescribeQuery, *plan.PrepareQuery, *plan.Subquery expressions, *plan.NamedWindows, and
+// window frame bounds) and calls f on every expression in pre-order.
+func InspectExpressionsWithNodeWithOpaque(ctx *sql.Context, node sql.Node, f func(*sql.Context, sql.Node, sql.Expression) bool) {
+	visitor := exprWithNodeInspector{f: f}
+	InspectWithOpaque(ctx, node, func(ctx *sql.Context, n sql.Node) bool {
+		if expressioner, ok := n.(sql.Expressioner); ok {
+			for _, e := range expressioner.Expressions() {
+				sql.WalkWithNode(ctx, visitor, n, e)
+			}
+		}
+
+		if namedWindows, ok := n.(*plan.NamedWindows); ok {
+			names := make([]string, 0, len(namedWindows.WindowDefs))
+			for name := range namedWindows.WindowDefs {
+				names = append(names, name)
+			}
+
+			slices.Sort(names)
+			for _, name := range names {
+				walkWindowDefExprs(ctx, visitor, n, namedWindows.WindowDefs[name])
+			}
+		}
+
+		return true
+	})
+}
+
+type exprWithNodeInspector struct {
+	f func(*sql.Context, sql.Node, sql.Expression) bool
+}
+
+func (v exprWithNodeInspector) Visit(ctx *sql.Context, n sql.Node, e sql.Expression) sql.NodeVisitor {
+	if !v.f(ctx, n, e) {
+		return nil
+	}
+
+	if sq, ok := e.(*plan.Subquery); ok && sq.Query != nil {
+		InspectExpressionsWithNodeWithOpaque(ctx, sq.Query, v.f)
+	}
+
+	if winExpr, ok := e.(sql.WindowAdaptableExpression); ok {
+		walkWindowFrameExprs(ctx, v, n, winExpr.Window())
+	}
+
+	return v
+}
+
+// walkWindowDefExprs walks all expressions held by a sql.WindowDefinition, including its frame bounds.
+func walkWindowDefExprs(ctx *sql.Context, v sql.NodeVisitor, n sql.Node, def *sql.WindowDefinition) {
+	if def == nil {
+		return
+	}
+
+	for _, e := range def.ToExpressions() {
+		sql.WalkWithNode(ctx, v, n, e)
+	}
+
+	walkWindowFrameExprs(ctx, v, n, def)
+}
+
+// walkWindowFrameExprs walks any bound expressions held by a window definition's frame.
+func walkWindowFrameExprs(ctx *sql.Context, v sql.NodeVisitor, n sql.Node, def *sql.WindowDefinition) {
+	if def == nil || def.Frame == nil {
+		return
+	}
+
+	for _, boundExpr := range []sql.Expression{
+		def.Frame.StartNPreceding(),
+		def.Frame.StartNFollowing(),
+		def.Frame.EndNPreceding(),
+		def.Frame.EndNFollowing(),
+	} {
+		if boundExpr != nil {
+			sql.WalkWithNode(ctx, v, n, boundExpr)
+		}
+	}
+}
 
 // InspectNode functions similarly to GMS' InspectUp function, except it also walks through opaque and disjointed nodes.
 func InspectNode(ctx *sql.Context, node sql.Node, nodeFunc func(*sql.Context, sql.Node) bool) bool {
@@ -51,66 +168,152 @@ func InspectNodeExprs(ctx *sql.Context, node sql.Node, exprFunc func(ctx *sql.Co
 	return errors.Is(err, stop)
 }
 
-// NodeWithOpaque functions similarly to GMS' NodeWithOpaque function, except it also walks through disjointed nodes.
+// NodeWithOpaque functions similarly to GMS' NodeWithOpaque function, except it also walks through disjointed nodes
+// and wrapper nodes such as *plan.DescribeQuery and *plan.PrepareQuery.
 func NodeWithOpaque(ctx *sql.Context, node sql.Node, nodeFunc gmstransform.NodeFunc) (sql.Node, gmstransform.TreeIdentity, error) {
 	return gmstransform.NodeWithOpaque(ctx, node, func(ctx *sql.Context, node sql.Node) (sql.Node, gmstransform.TreeIdentity, error) {
 		treeIdentity := gmstransform.SameTree
-		if disjointedNode, ok := node.(plan.DisjointedChildrenNode); ok {
+		switch n := node.(type) {
+		case plan.DisjointedChildrenNode:
 			var err error
-			node, treeIdentity, err = handleDisjointedNodes(disjointedNode, func(node sql.Node) (sql.Node, gmstransform.TreeIdentity, error) {
+			node, treeIdentity, err = handleDisjointedNodes(n, func(node sql.Node) (sql.Node, gmstransform.TreeIdentity, error) {
 				return NodeWithOpaque(ctx, node, nodeFunc)
 			})
 			if err != nil {
 				return nil, gmstransform.NewTree, err
 			}
+		case *plan.DescribeQuery:
+			if n.Query() != nil {
+				newQuery, newTree, err := NodeWithOpaque(ctx, n.Query(), nodeFunc)
+				if err != nil {
+					return nil, gmstransform.NewTree, err
+				}
+
+				if newTree == gmstransform.NewTree {
+					node = n.WithQuery(newQuery)
+					treeIdentity = gmstransform.NewTree
+				}
+			}
+		case *plan.PrepareQuery:
+			if n.Child != nil {
+				newChild, newTree, err := NodeWithOpaque(ctx, n.Child, nodeFunc)
+				if err != nil {
+					return nil, gmstransform.NewTree, err
+				}
+
+				if newTree == gmstransform.NewTree {
+					np := *n
+					np.Child = newChild
+					node = &np
+					treeIdentity = gmstransform.NewTree
+				}
+			}
 		}
+
 		node, newTreeIdentity, err := nodeFunc(ctx, node)
 		if err != nil {
 			return nil, gmstransform.NewTree, err
 		}
+
 		return node, treeIdentity && newTreeIdentity, nil
 	})
 }
 
 // NodeExprsWithOpaque functions similarly to GMS' NodeExprsWithOpaque function, except it also walks through disjointed
-// nodes.
+// nodes and wrapper nodes such as *plan.DescribeQuery and *plan.PrepareQuery.
 func NodeExprsWithOpaque(ctx *sql.Context, node sql.Node, exprFunc gmstransform.ExprFunc) (sql.Node, gmstransform.TreeIdentity, error) {
 	node, disjointCheck, err := gmstransform.NodeWithOpaque(ctx, node, func(ctx *sql.Context, node sql.Node) (sql.Node, gmstransform.TreeIdentity, error) {
-		if disjointedNode, ok := node.(plan.DisjointedChildrenNode); ok {
-			return handleDisjointedNodes(disjointedNode, func(node sql.Node) (sql.Node, gmstransform.TreeIdentity, error) {
+		switch n := node.(type) {
+		case plan.DisjointedChildrenNode:
+			return handleDisjointedNodes(n, func(node sql.Node) (sql.Node, gmstransform.TreeIdentity, error) {
 				return NodeExprsWithOpaque(ctx, node, exprFunc)
 			})
+		case *plan.DescribeQuery:
+			if n.Query() != nil {
+				newQuery, newTree, err := NodeExprsWithOpaque(ctx, n.Query(), exprFunc)
+				if err != nil {
+					return nil, gmstransform.NewTree, err
+				}
+
+				if newTree == gmstransform.NewTree {
+					return n.WithQuery(newQuery), gmstransform.NewTree, nil
+				}
+			}
+		case *plan.PrepareQuery:
+			if n.Child != nil {
+				newChild, newTree, err := NodeExprsWithOpaque(ctx, n.Child, exprFunc)
+				if err != nil {
+					return nil, gmstransform.NewTree, err
+				}
+
+				if newTree == gmstransform.NewTree {
+					np := *n
+					np.Child = newChild
+					return &np, gmstransform.NewTree, nil
+				}
+			}
 		}
+
 		return node, gmstransform.SameTree, nil
 	})
 	if err != nil {
 		return nil, gmstransform.NewTree, err
 	}
+
 	node, exprCheck, err := gmstransform.NodeExprsWithOpaque(ctx, node, exprFunc)
 	if err != nil {
 		return nil, gmstransform.NewTree, err
 	}
+
 	return node, disjointCheck && exprCheck, nil
 }
 
 // NodeExprsWithNodeWithOpaque functions similarly to GMS' NodeExprsWithNodeWithOpaque function, except it also walks
-// through disjointed nodes.
+// through disjointed nodes and wrapper nodes such as *plan.DescribeQuery and *plan.PrepareQuery.
 func NodeExprsWithNodeWithOpaque(ctx *sql.Context, node sql.Node, exprFunc gmstransform.ExprWithNodeFunc) (sql.Node, gmstransform.TreeIdentity, error) {
 	node, disjointCheck, err := gmstransform.NodeWithOpaque(ctx, node, func(ctx *sql.Context, node sql.Node) (sql.Node, gmstransform.TreeIdentity, error) {
-		if disjointedNode, ok := node.(plan.DisjointedChildrenNode); ok {
-			return handleDisjointedNodes(disjointedNode, func(node sql.Node) (sql.Node, gmstransform.TreeIdentity, error) {
+		switch n := node.(type) {
+		case plan.DisjointedChildrenNode:
+			return handleDisjointedNodes(n, func(node sql.Node) (sql.Node, gmstransform.TreeIdentity, error) {
 				return NodeExprsWithNodeWithOpaque(ctx, node, exprFunc)
 			})
+		case *plan.DescribeQuery:
+			if n.Query() != nil {
+				newQuery, newTree, err := NodeExprsWithNodeWithOpaque(ctx, n.Query(), exprFunc)
+				if err != nil {
+					return nil, gmstransform.NewTree, err
+				}
+
+				if newTree == gmstransform.NewTree {
+					return n.WithQuery(newQuery), gmstransform.NewTree, nil
+				}
+			}
+		case *plan.PrepareQuery:
+			if n.Child != nil {
+				newChild, newTree, err := NodeExprsWithNodeWithOpaque(ctx, n.Child, exprFunc)
+				if err != nil {
+					return nil, gmstransform.NewTree, err
+				}
+
+				if newTree == gmstransform.NewTree {
+					np := *n
+					np.Child = newChild
+					return &np, gmstransform.NewTree, nil
+				}
+			}
 		}
+
 		return node, gmstransform.SameTree, nil
 	})
 	if err != nil {
 		return nil, gmstransform.NewTree, err
 	}
+
 	node, exprCheck, err := gmstransform.NodeExprsWithNodeWithOpaque(ctx, node, exprFunc)
 	if err != nil {
 		return nil, gmstransform.NewTree, err
 	}
+
 	return node, disjointCheck && exprCheck, nil
 }
 
