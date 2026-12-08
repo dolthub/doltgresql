@@ -25,6 +25,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/transform"
+	"github.com/dolthub/vitess/go/vt/sqlparser"
 	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/lib/pq/oid"
 	"github.com/sirupsen/logrus"
@@ -51,6 +52,8 @@ type preparedStatementData struct {
 	Query        ConvertedQuery
 	ReturnFields []pgproto3.FieldDescription
 	BindVarTypes []uint32
+	// DeferredPlanning is set when planning was deferred until Bind, so ReturnFields are not known yet.
+	DeferredPlanning bool
 }
 
 // extendedQueryObjects owns the prepared statements and portals belonging to one connection.
@@ -136,6 +139,23 @@ func (h *ConnectionHandler) handleParse(message *pgproto3.Parse) error {
 	if err != nil {
 		return err
 	}
+	if parsedQuery == nil {
+		// Planning was deferred until Bind, so parameters without a client-specified type are treated as text.
+		bindVarTypes := make([]uint32, max(query.NumPlaceholders, len(message.ParameterOIDs)))
+		for i := range bindVarTypes {
+			if i < len(message.ParameterOIDs) && message.ParameterOIDs[i] != 0 {
+				bindVarTypes[i] = message.ParameterOIDs[i]
+			} else {
+				bindVarTypes[i] = id.Cache().ToOID(pgtypes.Text.ID.AsId())
+			}
+		}
+		h.state.extendedQueryObjects.preparedStatements[message.Name] = preparedStatementData{
+			Query:            query,
+			BindVarTypes:     bindVarTypes,
+			DeferredPlanning: true,
+		}
+		return h.send(&pgproto3.ParseComplete{})
+	}
 
 	analyzedPlan, ok := parsedQuery.(sql.Node)
 	if !ok {
@@ -177,6 +197,13 @@ func (h *ConnectionHandler) handleDescribe(message *pgproto3.Describe) error {
 		if !ok {
 			return pgerror.Newf(pgcode.InvalidSQLStatementName,
 				"prepared statement %q does not exist", message.Name)
+		}
+		if preparedStatement.DeferredPlanning {
+			// The result columns depend on the parameter values, so they cannot be described before Bind. Reporting
+			// an empty RowDescription would cause clients to silently read rows with zero columns.
+			return pgerror.Newf(pgcode.FeatureNotSupported,
+				"cannot describe prepared statement %q: its result columns depend on table function parameters and are not known until Bind; describe the portal instead",
+				message.Name)
 		}
 		fields = preparedStatement.ReturnFields
 		bindVarTypes = preparedStatement.BindVarTypes
@@ -437,6 +464,37 @@ func bindInsertSelect(ctx *sql.Context, insert *plan.InsertInto, types map[strin
 			types[bindVar.Name] = typOID
 		}
 	}
+}
+
+// isUnboundTableFunctionParameterError returns whether |err| is one of the errors a table function returns when it is
+// planned with an unbound parameter as an argument. dolt_diff() reports the parameter as an invalid argument since its
+// type is not text, and dolt_query_diff() reports it as unbound when it evaluates the parameter.
+func isUnboundTableFunctionParameterError(err error) bool {
+	return sql.ErrInvalidArgumentDetails.Is(err) || sql.ErrUnboundPreparedStatementVariable.Is(err)
+}
+
+// hasTableFunctionParameter returns whether |stmt| passes a parameter as an argument to a table function.
+func hasTableFunctionParameter(stmt sqlparser.Statement) bool {
+	found := false
+	_ = sqlparser.Walk(func(node sqlparser.SQLNode) (bool, error) {
+		if tableFunc, ok := node.(*sqlparser.TableFuncExpr); ok {
+			found = hasParameter(tableFunc.Exprs)
+		}
+		return !found, nil
+	}, stmt)
+	return found
+}
+
+// hasParameter returns whether |node| references a parameter.
+func hasParameter(node sqlparser.SQLNode) bool {
+	found := false
+	_ = sqlparser.Walk(func(node sqlparser.SQLNode) (bool, error) {
+		if val, ok := node.(*sqlparser.SQLVal); ok && val.Type == sqlparser.ValArg {
+			found = true
+		}
+		return !found, nil
+	}, node)
+	return found
 }
 
 // recordBindVarType records one inferred parameter type after checking repeated uses for compatibility.
