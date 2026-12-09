@@ -47,6 +47,10 @@ type ConnectionHandler struct {
 	convertOptions  ast.ConvertOptions
 	// commandSession is the session on which this connection has a command open, or nil. See beginCommand.
 	commandSession sql.Session
+	// requireSecureTransport rejects the connection at startup unless it has negotiated TLS or is a Unix socket.
+	requireSecureTransport bool
+	// tlsActive is set once the connection has been upgraded to TLS through an SSLRequest.
+	tlsActive bool
 }
 
 // messageAction describes the connection-loop action after handling one frontend message.
