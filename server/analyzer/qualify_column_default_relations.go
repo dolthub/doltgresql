@@ -15,9 +15,7 @@
 package analyzer
 
 import (
-	"regexp"
 	"slices"
-	"strings"
 
 	"github.com/cockroachdb/errors"
 	"github.com/dolthub/dolt/go/libraries/doltcore/doltdb"
@@ -29,6 +27,7 @@ import (
 
 	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/core/id"
+	"github.com/dolthub/doltgresql/postgres/parser/lex"
 	"github.com/dolthub/doltgresql/server/ast"
 	pgexprs "github.com/dolthub/doltgresql/server/expression"
 	"github.com/dolthub/doltgresql/server/functions"
@@ -192,7 +191,7 @@ func qualifiedRelationName(ctx *sql.Context, name string, newTable *doltdb.Table
 			return "", pathErr
 		}
 		if newTableFirst {
-			return quoteIdentifierIfNeeded(newTable.Schema) + "." + quoteIdentifierIfNeeded(newTable.Name), nil
+			return lex.QuoteQualifiedIdentIfNeeded(newTable.Schema, newTable.Name), nil
 		}
 	}
 	if err != nil {
@@ -215,7 +214,7 @@ func qualifiedRelationName(ctx *sql.Context, name string, newTable *doltdb.Table
 	default:
 		return name, nil
 	}
-	return quoteIdentifierIfNeeded(schema) + "." + quoteIdentifierIfNeeded(relation), nil
+	return lex.QuoteQualifiedIdentIfNeeded(schema, relation), nil
 }
 
 // newTableComesFirst returns whether the search path finds the table being created ahead of the relation that regclass
@@ -241,15 +240,4 @@ func newTableComesFirst(ctx *sql.Context, newTable doltdb.TableName, resolved an
 	}
 	resolvedIndex := slices.Index(searchPath, relationID.Segment(0))
 	return resolvedIndex < 0 || newTableIndex < resolvedIndex, nil
-}
-
-// plainIdentifier matches the identifiers that do not need to be quoted.
-var plainIdentifier = regexp.MustCompile(`^[a-z_][a-z0-9_$]*$`)
-
-// quoteIdentifierIfNeeded quotes the given identifier when it would not otherwise be read back unchanged.
-func quoteIdentifierIfNeeded(identifier string) string {
-	if plainIdentifier.MatchString(identifier) {
-		return identifier
-	}
-	return `"` + strings.ReplaceAll(identifier, `"`, `""`) + `"`
 }

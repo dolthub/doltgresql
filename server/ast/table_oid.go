@@ -16,12 +16,12 @@ package ast
 
 import (
 	"maps"
-	"strings"
 
 	vitess "github.com/dolthub/vitess/go/vt/sqlparser"
 	"golang.org/x/text/cases"
 
 	"github.com/dolthub/doltgresql/core/id"
+	"github.com/dolthub/doltgresql/postgres/parser/lex"
 	"github.com/dolthub/doltgresql/postgres/parser/sem/tree"
 	"github.com/dolthub/doltgresql/postgres/parser/types"
 	pgexprs "github.com/dolthub/doltgresql/server/expression"
@@ -99,13 +99,10 @@ func foldAlias(alias string) string {
 
 // regclassTableName returns the table's name as regclass input, quoting each part so that it is used as written.
 func regclassTableName(table *tree.TableName) string {
-	quote := func(s string) string {
-		return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
-	}
 	if table.ExplicitSchema && table.Schema() != "" {
-		return quote(table.Schema()) + "." + quote(table.Table())
+		return lex.QuoteIdent(table.Schema()) + "." + lex.QuoteIdent(table.Table())
 	}
-	return quote(table.Table())
+	return lex.QuoteIdent(table.Table())
 }
 
 // nodeTableOid returns the expression for the tableoid system column with the given qualifier, which is the OID of the

@@ -15,11 +15,9 @@
 package functions
 
 import (
-	"fmt"
-	"strings"
-
 	"github.com/dolthub/go-mysql-server/sql"
 
+	"github.com/dolthub/doltgresql/postgres/parser/lex"
 	"github.com/dolthub/doltgresql/server/functions/framework"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
@@ -40,6 +38,6 @@ var quote_ident_text = framework.Function1{
 		if err != nil {
 			return nil, err
 		}
-		return fmt.Sprintf(`"%s"`, strings.Replace(valStr, "\"", "\"\"", -1)), nil
+		return lex.QuoteIdent(valStr), nil
 	},
 }

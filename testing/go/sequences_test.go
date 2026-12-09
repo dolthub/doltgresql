@@ -33,6 +33,86 @@ func TestSequences(t *testing.T) {
 
 	RunScripts(t, []ScriptTest{
 		{
+			Name: "sequence and table names that contain dots or upper case",
+			SetUpScript: []string{
+				`CREATE TABLE "MyTable" (id serial primary key, v int);`,
+				`CREATE TABLE "w934.dot" (id serial primary key, v int);`,
+				`CREATE SEQUENCE "MySeq";`,
+				`CREATE SCHEMA "New.Schema";`,
+				`CREATE SEQUENCE "New.Schema"."q.seq";`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: `SELECT table_name, column_default FROM information_schema.columns WHERE column_name = 'id' AND table_name IN ('MyTable', 'w934.dot') ORDER BY 1;`,
+					Expected: []sql.Row{
+						{"MyTable", `nextval('"MyTable_id_seq"'::regclass)`},
+						{"w934.dot", `nextval('"w934.dot_id_seq"'::regclass)`},
+					},
+				},
+				{
+					Query:    `INSERT INTO "MyTable" (v) VALUES (1) RETURNING id;`,
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    `INSERT INTO "w934.dot" (v) VALUES (1) RETURNING id;`,
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    `SELECT nextval('"MySeq"');`,
+					Expected: []sql.Row{{1}},
+				},
+				{
+					// Unquoted names are not case folded, matching the existing behavior for stored defaults
+					Query:    `SELECT nextval('MySeq');`,
+					Expected: []sql.Row{{2}},
+				},
+				{
+					Query:    `SELECT nextval('"New.Schema"."q.seq"');`,
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    `SELECT setval('"New.Schema"."q.seq"', 10);`,
+					Expected: []sql.Row{{10}},
+				},
+				{
+					Query:    `SELECT nextval(' "New.Schema" . "q.seq" ');`,
+					Expected: []sql.Row{{11}},
+				},
+				{
+					Query:    `SELECT '"New.Schema"."q.seq"'::regclass::text, '"w934.dot_id_seq"'::regclass::text;`,
+					Expected: []sql.Row{{`"New.Schema"."q.seq"`, `"w934.dot_id_seq"`}},
+				},
+				{
+					Query:    `SELECT pg_get_serial_sequence('public."w934.dot"', 'id'), pg_get_serial_sequence('"MyTable"', 'id');`,
+					Expected: []sql.Row{{`public."w934.dot_id_seq"`, `public."MyTable_id_seq"`}},
+				},
+				{
+					Query:    `SELECT setval(pg_get_serial_sequence('public."w934.dot"', 'id'), 50);`,
+					Expected: []sql.Row{{50}},
+				},
+				{
+					Query:    `INSERT INTO "w934.dot" (v) VALUES (2) RETURNING id;`,
+					Expected: []sql.Row{{51}},
+				},
+				{
+					Query:       `SELECT nextval('"New.Schema');`,
+					ExpectedErr: "invalid name syntax",
+				},
+				{
+					Query:       `SELECT nextval('a."b"c');`,
+					ExpectedErr: "invalid name syntax",
+				},
+				{
+					Query:       `SELECT nextval('a..b');`,
+					ExpectedErr: "invalid name syntax",
+				},
+				{
+					Query:       `SELECT nextval('a.b.c.d');`,
+					ExpectedErr: "cannot parse relation",
+				},
+			},
+		},
+		{
 			Name: "Basic CREATE SEQUENCE and DROP SEQUENCE",
 			Assertions: []ScriptTestAssertion{
 				{

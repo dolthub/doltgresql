@@ -2041,6 +2041,69 @@ func TestPgIndexes(t *testing.T) {
 				},
 			},
 		},
+		{
+			// https://github.com/dolthub/doltgresql/issues/4074
+			Name: "index definitions quote identifiers and handle table names containing a dot",
+			SetUpScript: []string{
+				`CREATE TABLE public."w934.dot" (id integer PRIMARY KEY, a integer, n integer);`,
+				`CREATE UNIQUE INDEX u_idx ON public."w934.dot" (n);`,
+				`CREATE INDEX a_n_idx ON public."w934.dot" (a, n DESC);`,
+				`CREATE TABLE "W934Mixed" ("Id" integer PRIMARY KEY, "select" integer, "q""uote" integer);`,
+				`CREATE INDEX "Mixed_Idx" ON "W934Mixed" ("select", "q""uote");`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: `SELECT idx.relname, pg_catalog.pg_get_indexdef(i.indexrelid)
+  FROM pg_catalog.pg_index i
+  JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
+  JOIN pg_catalog.pg_class idx ON idx.oid = i.indexrelid
+  WHERE c.relname = 'w934.dot' ORDER BY 1;`,
+					Expected: []sql.Row{
+						{"a_n_idx", `CREATE INDEX a_n_idx ON public."w934.dot" USING btree (a, n DESC)`},
+						{"u_idx", `CREATE UNIQUE INDEX u_idx ON public."w934.dot" USING btree (n)`},
+						{"w934.dot_pkey", `CREATE UNIQUE INDEX "w934.dot_pkey" ON public."w934.dot" USING btree (id)`},
+					},
+				},
+				{
+					Query: `SELECT indexname, indexdef FROM pg_catalog.pg_indexes WHERE tablename = 'w934.dot' ORDER BY 1;`,
+					Expected: []sql.Row{
+						{"a_n_idx", `CREATE INDEX a_n_idx ON public."w934.dot" USING btree (a, n DESC)`},
+						{"u_idx", `CREATE UNIQUE INDEX u_idx ON public."w934.dot" USING btree (n)`},
+						{"w934.dot_pkey", `CREATE UNIQUE INDEX "w934.dot_pkey" ON public."w934.dot" USING btree (id)`},
+					},
+				},
+				{
+					Query:    `SELECT pg_get_indexdef('a_n_idx'::regclass::oid, 2, false);`,
+					Expected: []sql.Row{{"n"}},
+				},
+				{
+					Query: `SELECT indexname, indexdef FROM pg_catalog.pg_indexes WHERE tablename = 'W934Mixed' ORDER BY 1;`,
+					Expected: []sql.Row{
+						{"Mixed_Idx", `CREATE INDEX "Mixed_Idx" ON public."W934Mixed" USING btree ("select", "q""uote")`},
+						{"W934Mixed_pkey", `CREATE UNIQUE INDEX "W934Mixed_pkey" ON public."W934Mixed" USING btree ("Id")`},
+					},
+				},
+				{
+					Query: `SELECT pg_get_indexdef('"Mixed_Idx"'::regclass::oid);`,
+					Expected: []sql.Row{
+						{`CREATE INDEX "Mixed_Idx" ON public."W934Mixed" USING btree ("select", "q""uote")`},
+					},
+				},
+				{
+					// The rendered definition can be run again
+					Query:    `DROP INDEX "Mixed_Idx";`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CREATE INDEX "Mixed_Idx" ON public."W934Mixed" USING btree ("select", "q""uote");`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CREATE UNIQUE INDEX "w934.dot_n2" ON public."w934.dot" USING btree (n);`,
+					Expected: []sql.Row{},
+				},
+			},
+		},
 	})
 }
 

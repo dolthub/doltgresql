@@ -26,6 +26,7 @@ import (
 	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/core/id"
 	"github.com/dolthub/doltgresql/core/procedures"
+	"github.com/dolthub/doltgresql/postgres/parser/lex"
 	"github.com/dolthub/doltgresql/server/plpgsql"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
@@ -411,7 +412,7 @@ func formatRecordBinding(ctx *sql.Context, bindingName string, variable plpgsql.
 	}
 	sb := strings.Builder{}
 	sb.WriteString("(SELECT ")
-	sb.WriteString(plpgsql.QuoteIdentifier(alias))
+	sb.WriteString(lex.QuoteIdent(alias))
 	sb.WriteString(" FROM (SELECT ")
 	for i, col := range variable.Record {
 		colType, ok := col.Type.(*pgtypes.DoltgresType)
@@ -431,10 +432,10 @@ func formatRecordBinding(ctx *sql.Context, bindingName string, variable plpgsql.
 		}
 		sb.WriteString(formattedField)
 		sb.WriteString(" AS ")
-		sb.WriteString(plpgsql.QuoteIdentifier(col.Name))
+		sb.WriteString(lex.QuoteIdent(col.Name))
 	}
 	sb.WriteString(") ")
-	sb.WriteString(plpgsql.QuoteIdentifier(alias))
+	sb.WriteString(lex.QuoteIdent(alias))
 	sb.WriteString(")")
 	return sb.String(), nil
 }

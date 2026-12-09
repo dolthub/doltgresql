@@ -32,6 +32,7 @@ import (
 	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/core/id"
 	"github.com/dolthub/doltgresql/core/sequences"
+	"github.com/dolthub/doltgresql/postgres/parser/lex"
 	"github.com/dolthub/doltgresql/server/auth"
 	pgexprs "github.com/dolthub/doltgresql/server/expression"
 	"github.com/dolthub/doltgresql/server/functions/framework"
@@ -221,9 +222,8 @@ func (c *CreateSequence) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, erro
 		if !ok {
 			return nil, errors.Errorf(`expected a Dolt table but received "%T"`, table)
 		}
-		// TODO: Do we need to convert to a TableName and then call String? Are we reliant on the specific way it's formatted?
-		//  This is how it's done in the analyzer for SERIAL types, so assuming it's for a good reason.
-		nextVal, foundFunc, err := framework.GetFunction(ctx, "nextval", pgexprs.NewTextLiteral(seqName.String()))
+		// The sequence name is quoted where needed, so that a name holding a dot or upper case is read back as written
+		nextVal, foundFunc, err := framework.GetFunction(ctx, "nextval", pgexprs.NewTextLiteral(lex.QuoteQualifiedIdentIfNeeded(seqName.Schema, seqName.Name)))
 		if err != nil {
 			return nil, err
 		}
