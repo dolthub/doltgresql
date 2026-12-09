@@ -18,6 +18,8 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"io"
+	"net"
 	"testing"
 	"time"
 
@@ -25,6 +27,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/vitess/go/mysql"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/madflojo/testcerts"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -60,7 +63,21 @@ func NewSslListener(_ server.Config, listenerCfg mysql.ListenerConfig, sel serve
 	}, nil
 }
 
-func TestSSL(t *testing.T) {
+// NewNoSslListener returns a listener without a certificate, so that SSL requests are rejected. The certificate is
+// global to the server package, so this clears any certificate set by NewSslListener.
+func NewNoSslListener(_ server.Config, listenerCfg mysql.ListenerConfig, sel server.ServerEventListener) (server.ProtocolListener, error) {
+	return dserver.NewListenerWithOpts(listenerCfg, sel, dserver.WithCertificate(tls.Certificate{}))
+}
+
+// runSSLServer starts an in-memory server that supports SSL, returning its port. The server is stopped when the test
+// finishes.
+func runSSLServer(t *testing.T) int {
+	return runServerWithListener(t, NewSslListener)
+}
+
+// runServerWithListener starts an in-memory server using the given listener, returning its port. The server is stopped
+// when the test finishes.
+func runServerWithListener(t *testing.T, listenerFunc server.ProtocolListenerFunc) int {
 	port, err := sql.GetEmptyPort()
 	require.NoError(t, err)
 	controller, err := dserver.RunInMemory(&servercfg.DoltgresConfig{
@@ -71,16 +88,19 @@ func TestSSL(t *testing.T) {
 				HostStr:    ptr("127.0.0.1"),
 			},
 		},
-	}, NewSslListener)
+	}, listenerFunc)
 	require.NoError(t, err)
-
-	defer func() {
+	t.Cleanup(func() {
 		controller.Stop()
 		require.NoError(t, controller.WaitForStop())
-	}()
+	})
+	return port
+}
 
+func TestSSL(t *testing.T) {
+	port := runSSLServer(t)
 	ctx := context.Background()
-	err = func() error {
+	err := func() error {
 		// The connection attempt may be made before the server has grabbed the port, so we'll retry the first
 		// connection a few times.
 		var conn *pgx.Conn
@@ -113,4 +133,140 @@ func TestSSL(t *testing.T) {
 	readRows, _, err := ReadRows(rows, true)
 	require.NoError(t, err)
 	assert.Equal(t, NormalizeExpectedRow(rows.FieldDescriptions(), []sql.Row{{3645, 37643}}), readRows)
+}
+
+// TestEncryptionRequestNegotiation verifies that SSLRequest and GSSEncRequest are accepted or rejected in the same
+// sequences as Postgres. Each request may be made once, a GSSEncRequest may not follow an established TLS connection,
+// and a rejected GSSEncRequest permits a following SSLRequest. Rejected requests return the error that Postgres returns.
+func TestEncryptionRequestNegotiation(t *testing.T) {
+	const sslRejected = "unsupported frontend protocol 1234.5679: server supports 3.0 to 3.0"
+	const gssRejected = "unsupported frontend protocol 1234.5680: server supports 3.0 to 3.0"
+	ssl := &pgproto3.SSLRequest{}
+	gss := &pgproto3.GSSEncRequest{}
+	tests := []struct {
+		name string
+		// withCertificate determines whether the server accepts SSL requests
+		withCertificate bool
+		// requests are sent in order, and each must be answered with the matching response byte
+		requests  []pgproto3.FrontendMessage
+		responses string
+		// rejected is the request sent after the others, which must be rejected with expectedMessage. When nil, the
+		// startup must succeed instead.
+		rejected        pgproto3.FrontendMessage
+		expectedMessage string
+	}{
+		{
+			name:            "SSLRequest after TLS is established",
+			withCertificate: true,
+			requests:        []pgproto3.FrontendMessage{ssl},
+			responses:       "S",
+			rejected:        ssl,
+			expectedMessage: sslRejected,
+		},
+		{
+			name:            "GSSEncRequest after TLS is established",
+			withCertificate: true,
+			requests:        []pgproto3.FrontendMessage{ssl},
+			responses:       "S",
+			rejected:        gss,
+			expectedMessage: gssRejected,
+		},
+		{
+			name:            "SSLRequest after SSLRequest is rejected",
+			withCertificate: false,
+			requests:        []pgproto3.FrontendMessage{ssl},
+			responses:       "N",
+			rejected:        ssl,
+			expectedMessage: sslRejected,
+		},
+		{
+			name:            "GSSEncRequest after GSSEncRequest is rejected",
+			withCertificate: false,
+			requests:        []pgproto3.FrontendMessage{gss},
+			responses:       "N",
+			rejected:        gss,
+			expectedMessage: gssRejected,
+		},
+		{
+			name:            "SSLRequest after SSLRequest and GSSEncRequest are rejected",
+			withCertificate: false,
+			requests:        []pgproto3.FrontendMessage{ssl, gss, ssl},
+			responses:       "NNN",
+		},
+		{
+			name:            "GSSEncRequest after SSLRequest is rejected",
+			withCertificate: false,
+			requests:        []pgproto3.FrontendMessage{ssl, gss},
+			responses:       "NN",
+		},
+		{
+			name:            "SSLRequest after GSSEncRequest is rejected",
+			withCertificate: true,
+			requests:        []pgproto3.FrontendMessage{gss, ssl},
+			responses:       "NS",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			listenerFunc := NewNoSslListener
+			if test.withCertificate {
+				listenerFunc = NewSslListener
+			}
+			port := runServerWithListener(t, listenerFunc)
+
+			// The connection attempt may be made before the server has grabbed the port, so we'll retry a few times.
+			var conn net.Conn
+			var err error
+			for i := 0; i < 3; i++ {
+				conn, err = net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+				if err == nil {
+					break
+				}
+				time.Sleep(time.Second)
+			}
+			require.NoError(t, err)
+			defer conn.Close()
+			require.NoError(t, conn.SetDeadline(time.Now().Add(30*time.Second)))
+
+			require.Len(t, test.responses, len(test.requests))
+			for i, request := range test.requests {
+				encoded, err := request.Encode(nil)
+				require.NoError(t, err)
+				_, err = conn.Write(encoded)
+				require.NoError(t, err)
+				response := make([]byte, 1)
+				_, err = io.ReadFull(conn, response)
+				require.NoError(t, err)
+				require.Equal(t, string(test.responses[i]), string(response), "response to request %d", i)
+				if response[0] == 'S' {
+					tlsConn := tls.Client(conn, &tls.Config{InsecureSkipVerify: true})
+					require.NoError(t, tlsConn.Handshake())
+					conn = tlsConn
+				}
+			}
+
+			frontend := pgproto3.NewFrontend(conn, conn)
+			if test.rejected == nil {
+				frontend.Send(&pgproto3.StartupMessage{
+					ProtocolVersion: pgproto3.ProtocolVersionNumber,
+					Parameters:      map[string]string{"user": "postgres", "database": "postgres"},
+				})
+				require.NoError(t, frontend.Flush())
+				msg, err := frontend.Receive()
+				require.NoError(t, err)
+				_, isError := msg.(*pgproto3.ErrorResponse)
+				require.Falsef(t, isError, "expected the startup to proceed, got %#v", msg)
+				return
+			}
+			frontend.Send(test.rejected)
+			require.NoError(t, frontend.Flush())
+			msg, err := frontend.Receive()
+			require.NoError(t, err)
+			errResponse, ok := msg.(*pgproto3.ErrorResponse)
+			require.Truef(t, ok, "expected ErrorResponse, got %T", msg)
+			assert.Equal(t, "FATAL", errResponse.Severity)
+			assert.Equal(t, "0A000", errResponse.Code)
+			assert.Equal(t, test.expectedMessage, errResponse.Message)
+		})
+	}
 }
