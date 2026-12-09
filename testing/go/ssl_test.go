@@ -19,6 +19,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -67,7 +68,9 @@ func NewSslListener(_ server.Config, listenerCfg mysql.ListenerConfig, sel serve
 	}, nil
 }
 
-func TestSSL(t *testing.T) {
+// runSSLServer starts an in-memory server that supports SSL, returning its port. The server is stopped when the test
+// finishes.
+func runSSLServer(t *testing.T) int {
 	port, err := sql.GetEmptyPort()
 	require.NoError(t, err)
 	controller, err := dserver.RunInMemory(&servercfg.DoltgresConfig{
@@ -80,14 +83,17 @@ func TestSSL(t *testing.T) {
 		},
 	}, NewSslListener)
 	require.NoError(t, err)
-
-	defer func() {
+	t.Cleanup(func() {
 		controller.Stop()
 		require.NoError(t, controller.WaitForStop())
-	}()
+	})
+	return port
+}
 
+func TestSSL(t *testing.T) {
+	port := runSSLServer(t)
 	ctx := context.Background()
-	err = func() error {
+	err := func() error {
 		// The connection attempt may be made before the server has grabbed the port, so we'll retry the first
 		// connection a few times.
 		var conn *pgx.Conn
@@ -257,4 +263,47 @@ func TestRequireSecureTransport(t *testing.T) {
 		require.False(t, connect(t, fmt.Sprintf("postgres://postgres:password@127.0.0.1:%d/postgres?sslmode=disable", port)))
 		require.True(t, connect(t, fmt.Sprintf("postgres://postgres:password@127.0.0.1:%d/postgres?sslmode=require", port)))
 	})
+}
+
+// TestSSLRequestOnTLSConnection verifies that an SSLRequest sent on a connection that has already negotiated TLS is
+// rejected with the same error that Postgres returns.
+func TestSSLRequestOnTLSConnection(t *testing.T) {
+	port := runSSLServer(t)
+
+	// The connection attempt may be made before the server has grabbed the port, so we'll retry a few times.
+	var conn net.Conn
+	var err error
+	for i := 0; i < 3; i++ {
+		conn, err = net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err == nil {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	require.NoError(t, err)
+	defer conn.Close()
+	require.NoError(t, conn.SetDeadline(time.Now().Add(30*time.Second)))
+
+	sslRequest, err := (&pgproto3.SSLRequest{}).Encode(nil)
+	require.NoError(t, err)
+	_, err = conn.Write(sslRequest)
+	require.NoError(t, err)
+	response := make([]byte, 1)
+	_, err = io.ReadFull(conn, response)
+	require.NoError(t, err)
+	require.Equal(t, "S", string(response))
+
+	tlsConn := tls.Client(conn, &tls.Config{InsecureSkipVerify: true})
+	require.NoError(t, tlsConn.Handshake())
+
+	frontend := pgproto3.NewFrontend(tlsConn, tlsConn)
+	frontend.Send(&pgproto3.SSLRequest{})
+	require.NoError(t, frontend.Flush())
+	msg, err := frontend.Receive()
+	require.NoError(t, err)
+	errResponse, ok := msg.(*pgproto3.ErrorResponse)
+	require.Truef(t, ok, "expected ErrorResponse, got %T", msg)
+	assert.Equal(t, "FATAL", errResponse.Severity)
+	assert.Equal(t, "0A000", errResponse.Code)
+	assert.Equal(t, "unsupported frontend protocol 1234.5679: server supports 3.0 to 3.0", errResponse.Message)
 }
