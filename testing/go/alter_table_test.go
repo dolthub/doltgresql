@@ -150,6 +150,14 @@ func TestAlterTable(t *testing.T) {
 					Query:       "ALTER TABLE t ADD CONSTRAINT c PRIMARY USING INDEX t_a;",
 					ExpectedErr: "syntax error",
 				},
+				{
+					Query:       "ALTER TABLE does_not_exist ADD CONSTRAINT c UNIQUE USING INDEX t_a;",
+					ExpectedErr: "not found",
+				},
+				{
+					Query:    "ALTER TABLE IF EXISTS does_not_exist ADD CONSTRAINT c UNIQUE USING INDEX t_a;",
+					Expected: []sql.Row{},
+				},
 			},
 		},
 		{

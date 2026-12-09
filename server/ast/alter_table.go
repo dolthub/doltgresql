@@ -56,7 +56,7 @@ func nodeAlterTable(ctx *Context, node *tree.AlterTable) (vitess.Statement, erro
 			}, nil
 		}
 		if ucmd, ok := node.Cmds[0].(*tree.AlterTableConstraintUsingIndex); ok {
-			return nodeAlterTableConstraintUsingIndex(ctx, ucmd, tableName)
+			return nodeAlterTableConstraintUsingIndex(ctx, ucmd, tableName, node.IfExists)
 		}
 		if tcmd, ok := node.Cmds[0].(*tree.AlterTableAlterColumnType); ok && tcmd.Using != nil {
 			return nodeAlterTableAlterColumnTypeUsing(ctx, tcmd, tableName, node.IfExists)
@@ -256,7 +256,7 @@ func nodeAlterTableAddConstraint(
 
 // nodeAlterTableConstraintUsingIndex handles the ALTER TABLE ... ADD [CONSTRAINT name] { UNIQUE | PRIMARY KEY } USING
 // INDEX command. Only UNIQUE is currently supported.
-func nodeAlterTableConstraintUsingIndex(ctx *Context, node *tree.AlterTableConstraintUsingIndex, tableName vitess.TableName) (vitess.Statement, error) {
+func nodeAlterTableConstraintUsingIndex(ctx *Context, node *tree.AlterTableConstraintUsingIndex, tableName vitess.TableName, ifExists bool) (vitess.Statement, error) {
 	if !node.IsUnique {
 		return nil, errors.Errorf("ALTER TABLE ... ADD PRIMARY KEY USING INDEX is not yet supported")
 	}
@@ -272,6 +272,8 @@ func nodeAlterTableConstraintUsingIndex(ctx *Context, node *tree.AlterTableConst
 	}
 	return vitess.InjectedStatement{
 		Statement: pgnodes.NewAddConstraintUsingIndex(
+			ifExists,
+			tableName.DbQualifier.String(),
 			tableName.SchemaQualifier.String(),
 			tableName.Name.String(),
 			bareIdentifier(node.Constraint),
