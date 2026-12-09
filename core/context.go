@@ -20,6 +20,7 @@ import (
 	"sync"
 
 	"github.com/cockroachdb/errors"
+	"github.com/dolthub/dolt/go/libraries/doltcore/branch_control"
 	"github.com/dolthub/dolt/go/libraries/doltcore/doltdb"
 	"github.com/dolthub/dolt/go/libraries/doltcore/sqle/dsess"
 	"github.com/dolthub/dolt/go/libraries/doltcore/sqle/resolve"
@@ -749,6 +750,18 @@ func updateSessionRootForDatabase(ctx *sql.Context, db string, dbColls *database
 	rootChanged, err := rootValueChanged(newRoot, root)
 	if err != nil || !rootChanged {
 		return err
+	}
+	// Statements that write root objects check branch control up front, so a user without write permission only gets
+	// here from a read: flushing a cached collection re-serializes the objects it loaded, which changes any stored in
+	// an older format. That change must neither reach the working set nor fail the read, so it's discarded along with
+	// the cached collections. Any write that skipped its up-front check is discarded the same way.
+	if err = CheckBranchWriteAccess(ctx, db); err != nil {
+		if !branch_control.ErrIncorrectPermissions.Is(err) {
+			return err
+		}
+		*dbColls = databaseCollections{}
+		ctx.GetLogger().Debugf("discarded root object changes to `%s` without branch write permission: %s", db, err.Error())
+		return nil
 	}
 	if err = session.SetWorkingRoot(ctx, db, newRoot); err != nil {
 		// TODO: We need a way to see if the session has a writeable working root

@@ -83,6 +83,9 @@ func (c *CreateOperator) Resolved() bool {
 
 // RowIter implements the interface sql.ExecSourceRel.
 func (c *CreateOperator) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, error) {
+	if err := core.CheckBranchWriteAccess(ctx, ""); err != nil {
+		return nil, err
+	}
 	if c.Left == nil {
 		if c.Commutator != "" {
 			return nil, errors.New("only binary operators can have commutators")

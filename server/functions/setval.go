@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/cockroachdb/errors"
+	"github.com/dolthub/dolt/go/libraries/doltcore/branch_control"
 	"github.com/dolthub/dolt/go/libraries/doltcore/doltdb"
 	"github.com/dolthub/dolt/go/libraries/doltcore/sqle"
 	"github.com/dolthub/dolt/go/libraries/doltcore/sqle/dsess"
@@ -68,11 +69,16 @@ var setval_text_int64_boolean = framework.Function3{
 		}
 		newVal := val2.(int64)
 		autoAdvance := val3.(bool)
-		collection, err := core.GetSequencesCollectionFromContext(ctx, ctx.GetCurrentDatabase())
+		db, err := getDb(ctx)
 		if err != nil {
 			return nil, err
 		}
-		db, err := getDb(ctx)
+		// setval changes the sequence in the branch's working set, as well as the sequence tracker that's shared with
+		// other sessions, so it requires write permission on the branch before either is touched.
+		if err = dsess.CheckAccessForDb(ctx, db, branch_control.Permissions_Write); err != nil {
+			return nil, err
+		}
+		collection, err := core.GetSequencesCollectionFromContext(ctx, ctx.GetCurrentDatabase())
 		if err != nil {
 			return nil, err
 		}
@@ -187,11 +193,19 @@ func ParseRelationName(ctx *sql.Context, name string) (schema string, relation s
 	}
 }
 
-func getSequenceTracker(ctx *sql.Context) (*sequences.SequenceTracker, error) {
+// getWritableSequenceTracker returns the sequence tracker for the current database, after checking that the user has
+// write permission on its branch. Advancing a sequence changes both the branch's working set and the tracker that's
+// shared with other sessions, so the check must come before either is touched.
+func getWritableSequenceTracker(ctx *sql.Context) (*sequences.SequenceTracker, error) {
 	sess := dsess.DSessFromSess(ctx.Session)
 	db, err := sess.Provider().Database(ctx, sess.GetCurrentDatabase())
 	if err != nil {
 		return nil, err
+	}
+	if sqlDb, ok := db.(dsess.SqlDatabase); ok {
+		if err = dsess.CheckAccessForDb(ctx, sqlDb, branch_control.Permissions_Write); err != nil {
+			return nil, err
+		}
 	}
 	globalStateProvider, ok := db.(globalstate.GlobalStateProvider)
 	if !ok {

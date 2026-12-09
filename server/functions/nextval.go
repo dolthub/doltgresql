@@ -97,7 +97,7 @@ var nextval_text = framework.Function1{
 	IsNonDeterministic: true,
 	Strict:             true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val any) (any, error) {
-		ait, err := getSequenceTracker(ctx)
+		ait, err := getWritableSequenceTracker(ctx)
 		if err != nil {
 			return 0, err
 		}
@@ -117,7 +117,7 @@ var nextval_regclass = framework.Function1{
 	IsNonDeterministic: true,
 	Strict:             true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val any) (any, error) {
-		ait, err := getSequenceTracker(ctx)
+		ait, err := getWritableSequenceTracker(ctx)
 		if err != nil {
 			return 0, err
 		}
