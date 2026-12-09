@@ -74,6 +74,17 @@ func (h *ConnectionHandler) handleStartup() (bool, error) {
 		}
 		return true, h.send(&pgproto3.ReadyForQuery{TxStatus: byte(ReadyForQueryTransactionIndicator_Idle)})
 	case *pgproto3.SSLRequest:
+		// Postgres only handles an SSLRequest before encryption has been negotiated. Once the connection is using TLS,
+		// another SSLRequest is treated as a startup message with an unsupported protocol version.
+		if _, ok := h.Conn().(*tls.Conn); ok {
+			_ = h.send(&pgproto3.ErrorResponse{
+				Severity: string(ErrorResponseSeverity_Fatal),
+				Code:     "0A000", // feature_not_supported
+				Message:  "unsupported frontend protocol 1234.5679: server supports 3.0 to 3.0",
+				Routine:  "ProcessStartupPacket",
+			})
+			return false, errors.New("terminating connection: received SSLRequest on a connection already using TLS")
+		}
 		hasCertificate := len(certificate.Certificate) > 0
 		performSSL := []byte("N")
 		if hasCertificate {
