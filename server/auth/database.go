@@ -295,11 +295,10 @@ func dbInit(dEnv *env.DoltEnv, cfg Config) {
 				panic(err)
 			} else if err = globalDatabase.deserialize(authData); err != nil {
 				panic(err)
-			} else if globalDatabase.ensureBuiltInRoles() {
-				// Persist the added built-in roles, along with any renames needed to resolve name collisions
-				if err = fileSystem.WriteFile(authFileName, globalDatabase.serialize(), 0644); err != nil {
-					panic(err)
-				}
+			} else {
+				// The built-in roles are added in memory only. Loading must not rewrite the file, as that would upgrade
+				// its format and prevent older versions from reading it, so they're persisted with the next change.
+				globalDatabase.ensureBuiltInRoles()
 			}
 		} else {
 			dbInitDefault()

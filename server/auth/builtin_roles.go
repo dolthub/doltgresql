@@ -55,7 +55,9 @@ func IsReservedRoleName(name string) bool {
 // ensureBuiltInRoles adds any built-in role that is missing from the database. An auth database created before a
 // built-in role existed may contain an ordinary role with the same name. Such a role is never treated as the built-in
 // role, since its memberships may have been granted by anyone able to create roles. Instead, it is renamed, keeping its
-// ID, attributes, privileges, and memberships, and a warning is logged. Returns whether the database was modified.
+// ID, attributes, privileges, and memberships, and a warning is logged. Changes are made in memory only, and are
+// persisted along with the next change to the database. As this is deterministic, every load before then makes the same
+// changes. Returns whether the database was modified.
 func (db *Database) ensureBuiltInRoles() bool {
 	modified := false
 	for _, builtIn := range builtInRoles {
