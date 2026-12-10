@@ -136,7 +136,8 @@ func getRowFromColumn(ctx *sql.Context, curOrdPos int, col *sql.Column, catName,
 		isGenerated = "NEVER"
 	)
 
-	dataType, udtName := getDataAndUdtType(col.Type, col.Name)
+	dataType, udtSchema, udtName := getDataAndUdtType(col.Type)
+	domainCatalog, domainSchema, domainName := getDomainNames(col.Type, catName)
 
 	if col.Nullable {
 		nullable = "YES"
@@ -200,11 +201,11 @@ func getRowFromColumn(ctx *sql.Context, curOrdPos int, col *sql.Column, catName,
 		nil,                   // collation_catalog TODO
 		nil,                   // collation_schema TODO
 		collName,              // collation_name
-		nil,                   // domain_catalog TODO
-		nil,                   // domain_schema TODO
-		nil,                   // domain_name TODO
+		domainCatalog,         // domain_catalog
+		domainSchema,          // domain_schema
+		domainName,            // domain_name
 		catName,               // udt_catalog
-		"pg_catalog",          // udt_schema
+		udtSchema,             // udt_schema
 		udtName,               // udt_name
 		nil,                   // scope_catalog TODO
 		nil,                   // scope_schema TODO
@@ -328,31 +329,44 @@ func getRowsFromDatabase(ctx *sql.Context, db information_schema.DbWithNames, al
 	return rows, nil
 }
 
-// getDataAndUdtType returns data types for given DoltgresType. udt_name is the
-// base name of the type (i.e. "varchar"). data_type is the SQL standard name of
-// the type (i.e. "character varying").
-func getDataAndUdtType(colType sql.Type, colName string) (string, string) {
-	udtName := ""
-	dataType := ""
+// getDataAndUdtType returns the data_type, udt_schema and udt_name of a column type. udt_name is the base name of the
+// type (i.e. "varchar") and data_type is its SQL standard name (i.e. "character varying"). As in Postgres, a domain
+// reports its base type, and a type outside pg_catalog reports a data_type of "USER-DEFINED".
+func getDataAndUdtType(colType sql.Type) (dataType string, udtSchema string, udtName string) {
 	dgType, ok := colType.(*pgtypes.DoltgresType)
-	if ok {
-		udtName = dgType.Name()
-		if t, ok := partypes.OidToType[oid.Oid(id.Cache().ToOID(dgType.ID.AsId()))]; ok {
-			dataType = t.SQLStandardName()
-		} else if dgType.IsArrayType() {
-			dataType = "ARRAY"
-		} else {
-			dataType = udtName
-		}
-	} else {
+	if !ok {
 		dtdId := strings.Split(strings.Split(colType.String(), " COLLATE")[0], " CHARACTER SET")[0]
 
 		// The DATA_TYPE value is the type name only with no other information
 		dataType = strings.Split(dtdId, "(")[0]
 		dataType = strings.Split(dataType, " ")[0]
-		udtName = dataType
+		return dataType, "pg_catalog", dataType
 	}
-	return dataType, udtName
+	if dgType.TypType == pgtypes.TypeType_Domain && dgType.BaseTypeType != nil {
+		dgType = dgType.BaseTypeType
+	}
+	udtSchema = dgType.ID.SchemaName()
+	udtName = dgType.Name()
+	if t, ok := partypes.OidToType[oid.Oid(id.Cache().ToOID(dgType.ID.AsId()))]; ok {
+		dataType = t.SQLStandardName()
+	} else if dgType.IsArrayType() {
+		dataType = "ARRAY"
+	} else if udtSchema == "pg_catalog" {
+		dataType = udtName
+	} else {
+		dataType = "USER-DEFINED"
+	}
+	return dataType, udtSchema, udtName
+}
+
+// getDomainNames returns the domain_catalog, domain_schema and domain_name of a column type, which are all nil unless
+// the type is a domain.
+func getDomainNames(colType sql.Type, catName string) (any, any, any) {
+	dgType, ok := colType.(*pgtypes.DoltgresType)
+	if !ok || dgType.TypType != pgtypes.TypeType_Domain {
+		return nil, nil, nil
+	}
+	return catName, dgType.ID.SchemaName(), dgType.Name()
 }
 
 // getColumnPrecisionAndScale returns the precision or a number of postgres type. For non-numeric or decimal types this
