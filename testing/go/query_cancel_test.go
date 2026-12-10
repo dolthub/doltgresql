@@ -389,6 +389,23 @@ func TestQueryCancellationPermissions(t *testing.T) {
 	_, err = alice.Exec(ctx, "SELECT pg_cancel_backend($1::int4)", bobPid)
 	require.ErrorAs(t, err, &pgErr)
 	require.Equal(t, "42501", pgErr.Code)
+	// A backend is identified by the role that authenticated it, even if another role later takes that role's name
+	_, err = conn.Default.Exec(ctx, "CREATE USER reused PASSWORD 'pw'")
+	require.NoError(t, err)
+	reusedPid := pidOf(t, connectAs(t, "reused"))
+	for _, stmt := range []string{"DROP ROLE reused", "CREATE ROLE reused", "GRANT reused TO alice"} {
+		_, err = conn.Default.Exec(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+	_, err = alice.Exec(ctx, "SELECT pg_cancel_backend($1::int4)", reusedPid)
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, "42501", pgErr.Code)
+	require.Equal(t, "must be a member of the role whose query is being canceled or member of pg_signal_backend", pgErr.Message)
+	_, err = alice.Exec(ctx, "SELECT pg_terminate_backend($1::int4)", reusedPid)
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, "must be a member of the role whose process is being terminated or member of pg_signal_backend", pgErr.Message)
+	require.NoError(t, conn.Default.QueryRow(ctx, "SELECT pg_cancel_backend($1::int4)", reusedPid).Scan(&ok))
+	require.True(t, ok)
 	// Superusers may signal any backend
 	require.NoError(t, conn.Default.QueryRow(ctx, "SELECT pg_terminate_backend($1::int4, 5000)", bobPid).Scan(&ok))
 	require.True(t, ok)

@@ -27,6 +27,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/dolthub/doltgresql/core/sessionstate"
 )
 
 var (
@@ -42,7 +44,7 @@ var (
 type Backend struct {
 	id         uint32
 	secretKey  []byte
-	user       string
+	roleID     sessionstate.RoleID
 	conn       net.Conn
 	mu         sync.Mutex
 	cancel     context.CancelCauseFunc
@@ -56,9 +58,10 @@ var (
 	registry   = make(map[uint32]*Backend)
 )
 
-// Register adds a backend for the connection with the given ID, which is also its process ID as seen by clients. The
-// returned backend must be unregistered once the connection closes.
-func Register(id uint32, user string, conn net.Conn) (*Backend, error) {
+// Register adds a backend for the connection with the given ID, which is also its process ID as seen by clients, and
+// the ID of the role that authenticated the connection. The returned backend must be unregistered once the connection
+// closes.
+func Register(id uint32, roleID sessionstate.RoleID, conn net.Conn) (*Backend, error) {
 	secretKey := make([]byte, 4)
 	if _, err := rand.Read(secretKey); err != nil {
 		return nil, err
@@ -66,7 +69,7 @@ func Register(id uint32, user string, conn net.Conn) (*Backend, error) {
 	b := &Backend{
 		id:        id,
 		secretKey: secretKey,
-		user:      user,
+		roleID:    roleID,
 		conn:      conn,
 		done:      make(chan struct{}),
 	}
@@ -114,9 +117,10 @@ func (b *Backend) SecretKey() []byte {
 	return b.secretKey
 }
 
-// User returns the name of the role that authenticated the connection.
-func (b *Backend) User() string {
-	return b.user
+// RoleID returns the ID of the role that authenticated the connection. Unlike the role's name, the ID always refers to
+// that role, even if the role is renamed or dropped and its name is reused.
+func (b *Backend) RoleID() sessionstate.RoleID {
+	return b.roleID
 }
 
 // Done returns a channel that is closed once the backend has been unregistered.

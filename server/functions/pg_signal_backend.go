@@ -125,8 +125,10 @@ func signalableBackend(ctx *sql.Context, pid int32, terminate bool) (*backends.B
 		if err != nil || actor.IsSuperUser {
 			return
 		}
-		target, ok := auth.LookupRole(backend.User())
-		if !ok || target.IsSuperUser {
+		// The target is identified by the ID of the role that authenticated it, as its name may have since been reused.
+		// As in Postgres, a role that has since been dropped is not a superuser, and no role inherits its privileges.
+		targetID := auth.RoleID(backend.RoleID())
+		if target, ok := auth.LookupRoleByID(targetID); ok && target.IsSuperUser {
 			if terminate {
 				err = pgerror.New(pgcode.InsufficientPrivilege, "must be a superuser to terminate superuser process")
 			} else {
@@ -134,7 +136,7 @@ func signalableBackend(ctx *sql.Context, pid int32, terminate bool) (*backends.B
 			}
 			return
 		}
-		if auth.InheritsPrivileges(actor.ID(), target.ID()) {
+		if auth.InheritsPrivileges(actor.ID(), targetID) {
 			return
 		}
 		// Membership is checked against the built-in role's ID, since a different role could have the same name

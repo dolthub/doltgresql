@@ -26,6 +26,7 @@ import (
 	"github.com/dolthub/vitess/go/vt/sqlparser"
 	"github.com/jackc/pgx/v5/pgproto3"
 
+	"github.com/dolthub/doltgresql/core"
 	psql "github.com/dolthub/doltgresql/postgres/parser/parser/sql"
 	"github.com/dolthub/doltgresql/server/auth"
 	"github.com/dolthub/doltgresql/server/backends"
@@ -115,7 +116,11 @@ func (h *ConnectionHandler) sendClientStartupMessages() error {
 	}
 	// The process ID is the connection ID, which matches pg_backend_pid() and pg_stat_activity, so that the key data
 	// identifies this connection for CancelRequest.
-	pgBackend, err := backends.Register(h.mysqlConn.ConnectionID, h.mysqlConn.User, h.Conn())
+	identity, err := core.IdentityFromSession(h.doltgresHandler.sm.GetSession(h.mysqlConn))
+	if err != nil {
+		return err
+	}
+	pgBackend, err := backends.Register(h.mysqlConn.ConnectionID, identity.AuthenticatedRole(), h.Conn())
 	if err != nil {
 		return err
 	}
