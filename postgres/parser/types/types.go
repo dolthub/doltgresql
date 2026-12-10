@@ -1504,10 +1504,10 @@ func (t *T) SQLStandardNameWithTypmod(haveTypmod bool, typmod int) string {
 			panic(errors.AssertionFailedf("programming error: unknown int width: %d", t.Width()))
 		}
 	case IntervalFamily:
-		// TODO(jordan): intervals can have typmods, but we don't support them in the same way.
-		// Masking is used to extract the precision (src/include/utils/timestamp.h), whereas
-		// we store it as `IntervalDurationField`.
-		return "interval"
+		if !haveTypmod {
+			return "interval"
+		}
+		return "interval" + IntervalTypmodString(int32(typmod))
 	case JsonFamily:
 		if t.Oid() == oid.T_json {
 			return "json"

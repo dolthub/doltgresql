@@ -754,6 +754,76 @@ func TestInfoSchemaColumns(t *testing.T) {
 				},
 			},
 		},
+		{
+			Name: "datetime, interval and bit column metadata",
+			SetUpScript: []string{
+				`CREATE TABLE t3970 (
+					ts timestamp(0) without time zone, tsz timestamptz(3), tm time(2), tmz time(1) with time zone, tsd6 timestamp,
+					iv interval, ivt interval year, ivp interval(3), ivds interval day to second(2), ivhm interval hour to minute,
+					b bit, b4 bit(4), vb bit varying(8), vbu varbit
+				);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: "SELECT column_name, data_type, datetime_precision, interval_type, interval_precision, character_maximum_length FROM information_schema.columns WHERE table_name = 't3970' ORDER BY ordinal_position;",
+					Expected: []sql.Row{
+						{"ts", "timestamp without time zone", 0, nil, nil, nil},
+						{"tsz", "timestamp with time zone", 3, nil, nil, nil},
+						{"tm", "time without time zone", 2, nil, nil, nil},
+						{"tmz", "time with time zone", 1, nil, nil, nil},
+						{"tsd6", "timestamp without time zone", 6, nil, nil, nil},
+						{"iv", "interval", 6, nil, nil, nil},
+						{"ivt", "interval", 6, "YEAR", nil, nil},
+						{"ivp", "interval", 3, nil, nil, nil},
+						{"ivds", "interval", 2, "DAY TO SECOND", nil, nil},
+						{"ivhm", "interval", 6, "HOUR TO MINUTE", nil, nil},
+						{"b", "bit", nil, nil, nil, 1},
+						{"b4", "bit", nil, nil, nil, 4},
+						{"vb", "bit varying", nil, nil, nil, 8},
+						{"vbu", "bit varying", nil, nil, nil, nil},
+					},
+				},
+				{
+					Query: "SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 't3970'::regclass AND attnum > 0 ORDER BY attnum;",
+					Expected: []sql.Row{
+						{"ts", "timestamp(0) without time zone"},
+						{"tsz", "timestamp(3) with time zone"},
+						{"tm", "time(2) without time zone"},
+						{"tmz", "time(1) with time zone"},
+						{"tsd6", "timestamp without time zone"},
+						{"iv", "interval"},
+						{"ivt", "interval year"},
+						{"ivp", "interval(3)"},
+						{"ivds", "interval day to second(2)"},
+						{"ivhm", "interval hour to minute"},
+						{"b", "bit(1)"},
+						{"b4", "bit(4)"},
+						{"vb", "bit varying(8)"},
+						{"vbu", "bit varying"},
+					},
+				},
+			},
+		},
+		{
+			Name: "SQL value functions in column defaults",
+			SetUpScript: []string{
+				"CREATE TABLE t3970_defaults (d date DEFAULT CURRENT_DATE, ts timestamp DEFAULT CURRENT_TIMESTAMP, ts3 timestamptz DEFAULT CURRENT_TIMESTAMP(3), t time DEFAULT LOCALTIME, lts timestamp DEFAULT LOCALTIMESTAMP, tz timetz DEFAULT CURRENT_TIME, n timestamptz DEFAULT now());",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: "SELECT column_name, column_default FROM information_schema.columns WHERE table_name = 't3970_defaults' ORDER BY ordinal_position;",
+					Expected: []sql.Row{
+						{"d", "CURRENT_DATE"},
+						{"ts", "CURRENT_TIMESTAMP"},
+						{"ts3", "CURRENT_TIMESTAMP(3)"},
+						{"t", "LOCALTIME"},
+						{"lts", "LOCALTIMESTAMP"},
+						{"tz", "CURRENT_TIME"},
+						{"n", "now()"},
+					},
+				},
+			},
+		},
 	})
 }
 

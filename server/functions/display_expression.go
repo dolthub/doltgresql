@@ -132,6 +132,10 @@ func DisplayExpression(ctx *sql.Context, expr sql.Expression) (sql.Expression, e
 			if function.IsOperator {
 				return e, transform.SameTree, nil
 			}
+			if keyword, ok := sqlValueFunctionKeywords[function.Name]; ok && function.SchemaName() == "pg_catalog" {
+				text, err = sqlValueFunctionString(ctx, keyword, function.Arguments)
+				break
+			}
 			schema := ""
 			if !function.IsVisible(ctx) {
 				schema = function.SchemaName()
@@ -139,6 +143,10 @@ func DisplayExpression(ctx *sql.Context, expr sql.Expression) (sql.Expression, e
 			text, err = postgresFunctionString(ctx, schema, function.Name, function.Arguments, function.ResolvedParameterTypes())
 		case framework.QuickFunction:
 			// Quick functions are built-in functions, which only need their schema when the search path hides them
+			if keyword, ok := sqlValueFunctionKeywords[function.FunctionName()]; ok {
+				text, err = sqlValueFunctionString(ctx, keyword, function.Children())
+				break
+			}
 			resolvedTypes := function.ResolvedTypes()
 			paramTypes := resolvedTypes[:len(resolvedTypes)-1]
 			schema := ""
@@ -155,6 +163,29 @@ func DisplayExpression(ctx *sql.Context, expr sql.Expression) (sql.Expression, e
 		return displayedFunction{Expression: e, text: text}, transform.NewTree, nil
 	})
 	return newExpr, err
+}
+
+// sqlValueFunctionKeywords maps the built-in functions that implement SQL value functions, such as CURRENT_DATE, to
+// the keywords that call them. Postgres shows these calls as their keywords.
+var sqlValueFunctionKeywords = map[string]string{
+	"current_date":      "CURRENT_DATE",
+	"current_time":      "CURRENT_TIME",
+	"current_timestamp": "CURRENT_TIMESTAMP",
+	"localtime":         "LOCALTIME",
+	"localtimestamp":    "LOCALTIMESTAMP",
+}
+
+// sqlValueFunctionString returns the text that Postgres shows for a SQL value function, which is its keyword followed
+// by its precision when one is given.
+func sqlValueFunctionString(ctx *sql.Context, keyword string, args []sql.Expression) (string, error) {
+	if len(args) == 0 {
+		return keyword, nil
+	}
+	precision, err := postgresArgumentString(ctx, args[0], pgtypes.Int32, false)
+	if err != nil {
+		return "", err
+	}
+	return keyword + "(" + precision + ")", nil
 }
 
 // postgresFunctionString returns the text that Postgres shows for a call of the named function, qualified by the given
