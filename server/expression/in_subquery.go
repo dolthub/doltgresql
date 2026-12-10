@@ -132,7 +132,17 @@ func (in *InSubquery) Eval(ctx *sql.Context, row sql.Row) (any, error) {
 func (in *InSubquery) valuesEqual(ctx *sql.Context, left interface{}, row sql.Row) (bool, error) {
 	// Note that we have to edit the literals in place, since the comparison functions reference them directly.
 	in.leftLiteral.Val = left
+	sch := in.rightExpr.Query.Schema(ctx)
 	for i, v := range row {
+		if v != nil && i < len(sch) {
+			if _, ok := sch[i].Type.(*pgtypes.DoltgresType); !ok {
+				var err error
+				v, err = framework.ConvertGMSValueToDoltgresValue(ctx, sch[i].Type, v)
+				if err != nil {
+					return false, err
+				}
+			}
+		}
 		in.rightLiterals[i].Val = v
 	}
 
@@ -224,9 +234,17 @@ func (in *InSubquery) WithChildren(ctx *sql.Context, children ...sql.Expression)
 	if !ok {
 		return nil, errors.Errorf("%T: expected right child to be `%T` but has type `%T`", in, &plan.Subquery{}, children[1])
 	}
+	leftExpr := children[0]
+	if leftExpr.Resolved() {
+		switch leftExpr.(type) {
+		case expression.Tuple, *RecordExpr, sql.WindowAdaptableExpression:
+		default:
+			leftExpr = castToDoltgresExpression(ctx, leftExpr)
+		}
+	}
 	// We'll only resolve the comparison functions once we have all Doltgres types.
 	// We may see GMS types during some analyzer steps, so we should wait until those are done.
-	if leftType, ok := children[0].Type(ctx).(*pgtypes.DoltgresType); ok {
+	if leftType, ok := leftExpr.Type(ctx).(*pgtypes.DoltgresType); ok && sq.Resolved() {
 		// Rather than finding and resolving a comparison function every time we call Eval, we resolve them once and
 		// reuse the functions. We also want to avoid re-assigning the parameters of the comparison functions since that
 		// will also cause the functions to resolve again. To do this, we store expressions within our struct that the
@@ -244,6 +262,12 @@ func (in *InSubquery) WithChildren(ctx *sql.Context, children ...sql.Expression)
 		allValidChildren := true
 		for i, rightCol := range sch {
 			rightType, ok := rightCol.Type.(*pgtypes.DoltgresType)
+			if !ok && !types.IsDeferredType(rightCol.Type) {
+				if dt, err := pgtypes.FromGmsTypeToDoltgresType(rightCol.Type); err == nil {
+					rightType = dt
+					ok = true
+				}
+			}
 			if !ok {
 				allValidChildren = false
 				break
@@ -262,7 +286,7 @@ func (in *InSubquery) WithChildren(ctx *sql.Context, children ...sql.Expression)
 		}
 		if allValidChildren {
 			return &InSubquery{
-				leftExpr:      children[0],
+				leftExpr:      leftExpr,
 				rightExpr:     sq,
 				leftLiteral:   leftLiteral,
 				rightLiterals: rightLiterals,
@@ -271,7 +295,7 @@ func (in *InSubquery) WithChildren(ctx *sql.Context, children ...sql.Expression)
 		}
 	}
 	return &InSubquery{
-		leftExpr:  children[0],
+		leftExpr:  leftExpr,
 		rightExpr: sq,
 	}, nil
 }

@@ -187,9 +187,29 @@ func (it *InTuple) WithChildren(ctx *sql.Context, children ...sql.Expression) (s
 	if len(rightTuple) == 0 {
 		return nil, errors.Errorf("IN must contain at least 1 expression")
 	}
+	leftExpr := children[0]
+	if leftExpr.Resolved() {
+		switch leftExpr.(type) {
+		case expression.Tuple, *RecordExpr, sql.WindowAdaptableExpression:
+		default:
+			leftExpr = castToDoltgresExpression(ctx, leftExpr)
+		}
+	}
+	castedTuple := make(expression.Tuple, len(rightTuple))
+	for i, rightExpr := range rightTuple {
+		if rightExpr.Resolved() {
+			switch rightExpr.(type) {
+			case expression.Tuple, *RecordExpr, sql.WindowAdaptableExpression:
+			default:
+				rightExpr = castToDoltgresExpression(ctx, rightExpr)
+			}
+		}
+		castedTuple[i] = rightExpr
+	}
+	rightTuple = castedTuple
 	// We'll only resolve the comparison functions once we have all Doltgres types.
 	// We may see GMS types during some analyzer steps, so we should wait until those are done.
-	if leftType, ok := children[0].Type(ctx).(*pgtypes.DoltgresType); ok {
+	if leftType, ok := leftExpr.Type(ctx).(*pgtypes.DoltgresType); ok {
 		// Rather than finding and resolving a comparison function every time we call Eval, we resolve them once and
 		// reuse the functions. We also want to avoid re-assigning the parameters of the comparison functions since that
 		// will also cause the functions to resolve again. To do this, we store expressions within our struct that the
@@ -232,7 +252,7 @@ func (it *InTuple) WithChildren(ctx *sql.Context, children ...sql.Expression) (s
 		}
 		if allValidChildren {
 			return &InTuple{
-				leftExpr:      children[0],
+				leftExpr:      leftExpr,
 				rightExpr:     rightTuple,
 				staticLiteral: staticLiteral,
 				arrayLiterals: arrayLiterals,
@@ -241,7 +261,7 @@ func (it *InTuple) WithChildren(ctx *sql.Context, children ...sql.Expression) (s
 		}
 	}
 	return &InTuple{
-		leftExpr:  children[0],
+		leftExpr:  leftExpr,
 		rightExpr: rightTuple,
 	}, nil
 }

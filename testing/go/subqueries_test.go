@@ -580,5 +580,55 @@ func TestExistSubquery(t *testing.T) {
 				},
 			},
 		},
+		{
+			// https://github.com/dolthub/doltgresql/issues/4108
+			Name: "COUNT in derived table with NOT IN subquery and IN tuple",
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: `SELECT sub.c0
+FROM (SELECT count(x) AS c0 FROM (SELECT 1 AS x) t) AS sub
+WHERE sub.c0 NOT IN (SELECT 2);`,
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query: `SELECT sub.c0
+FROM (SELECT count(x) AS c0 FROM (SELECT 1 AS x) t) AS sub
+WHERE sub.c0 NOT IN (SELECT 1);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query: `SELECT sub.c0
+FROM (SELECT count(x) AS c0 FROM (SELECT 1 AS x) t) AS sub
+WHERE sub.c0 NOT IN (2, 3);`,
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query: `SELECT sub.c0
+FROM (SELECT count(x) AS c0 FROM (SELECT 1 AS x) t) AS sub
+WHERE sub.c0 NOT IN (1, 2);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query: `SELECT sub.c0
+FROM (SELECT count(x) AS c0 FROM (SELECT 1 AS x) t) AS sub
+WHERE 2 NOT IN (SELECT sub.c0);`,
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query: `SELECT sub.c0
+FROM (SELECT count(x) AS c0 FROM (SELECT 1 AS x) t) AS sub
+WHERE 1 NOT IN (SELECT sub.c0);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT 2 NOT IN (SELECT count(x) FROM (SELECT 1 AS x) t);`,
+					Expected: []sql.Row{{"t"}},
+				},
+				{
+					Query:    `SELECT 1 NOT IN (SELECT count(x) FROM (SELECT 1 AS x) t);`,
+					Expected: []sql.Row{{"f"}},
+				},
+			},
+		},
 	})
 }
