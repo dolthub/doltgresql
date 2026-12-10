@@ -1,3 +1,5 @@
+use sqlx::Column;
+use sqlx::Executor;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::types::Uuid;
 use sqlx::types::chrono::Utc;
@@ -70,6 +72,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		.bind(some_id)
 		.fetch_one(&pool)
 		.await?;
+
+	// Verify Executor::describe(), which uses EXPLAIN (VERBOSE, FORMAT JSON) EXECUTE <stmt>
+	// to inspect column metadata and outer-join nullability.
+	let desc_simple = pool.describe("SELECT 1 AS value").await?;
+	assert_eq!(desc_simple.columns().len(), 1);
+	assert_eq!(desc_simple.columns()[0].name(), "value");
+
+	let desc_param = pool
+		.describe("SELECT id, name FROM users WHERE email = $1")
+		.await?;
+	assert_eq!(desc_param.columns().len(), 2);
+	assert_eq!(desc_param.columns()[0].name(), "id");
+	assert_eq!(desc_param.columns()[1].name(), "name");
+
+	let desc_join = pool
+		.describe("SELECT users.id, users.name, events.event_date FROM users LEFT JOIN events ON users.id = events.id")
+		.await?;
+	assert_eq!(desc_join.columns().len(), 3);
+	assert_eq!(desc_join.nullable(2), Some(true));
+
+	let desc_insert = pool
+		.describe("INSERT INTO events (id, event_date) VALUES ($1, $2) RETURNING id")
+		.await?;
+	assert_eq!(desc_insert.columns().len(), 1);
+	assert_eq!(desc_insert.columns()[0].name(), "id");
 
 	Ok(())
 }

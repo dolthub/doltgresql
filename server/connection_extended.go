@@ -127,6 +127,23 @@ func (h *ConnectionHandler) handleParse(message *pgproto3.Parse) error {
 		return nil
 	}
 
+	if exec, ok := asExecute(query); ok {
+		var fields []pgproto3.FieldDescription
+		var deferred bool
+		if target, found := h.state.extendedQueryObjects.preparedStatements[exec.Name]; found {
+			fields = target.ReturnFields
+			deferred = target.DeferredPlanning
+		}
+
+		h.state.extendedQueryObjects.preparedStatements[message.Name] = preparedStatementData{
+			Query:            query,
+			ReturnFields:     fields,
+			BindVarTypes:     []uint32{},
+			DeferredPlanning: deferred,
+		}
+		return h.send(&pgproto3.ParseComplete{})
+	}
+
 	ctx, err := h.doltgresHandler.NewContext(context.Background(), h.mysqlConn, query.String)
 	if err != nil {
 		return err
@@ -217,6 +234,19 @@ func (h *ConnectionHandler) handleDescribe(message *pgproto3.Describe) error {
 		query = portal.Query
 	}
 
+	if exec, ok := asExecute(query); ok {
+		target, found := h.state.extendedQueryObjects.preparedStatements[exec.Name]
+		if !found {
+			return pgerror.Newf(pgcode.InvalidSQLStatementName,
+				"prepared statement %q does not exist", exec.Name)
+		}
+
+		if message.ObjectType == 'S' {
+			fields = target.ReturnFields
+		}
+		query = target.Query
+	}
+
 	return h.sendDescribeResponse(fields, bindVarTypes, query)
 }
 
@@ -245,6 +275,25 @@ func (h *ConnectionHandler) handleBind(message *pgproto3.Bind) error {
 	}
 	if declare, ok := asDeclareCursor(preparedData.Query); ok {
 		return h.bindDeclareCursor(message, preparedData, declare)
+	}
+	if exec, ok := asExecute(preparedData.Query); ok {
+		target, found := h.state.extendedQueryObjects.preparedStatements[exec.Name]
+		if !found {
+			return pgerror.Newf(pgcode.InvalidSQLStatementName,
+				"prepared statement %q does not exist", exec.Name)
+		}
+
+		resultFormatCodes, err := extendFormatCodes(len(target.ReturnFields), message.ResultFormatCodes)
+		if err != nil {
+			return err
+		}
+
+		h.state.extendedQueryObjects.portals[message.DestinationPortal] = portalData{
+			Query:       preparedData.Query,
+			Fields:      target.ReturnFields,
+			FormatCodes: resultFormatCodes,
+		}
+		return h.send(&pgproto3.BindComplete{})
 	}
 
 	analyzedPlan, fields, err := h.doltgresHandler.ComBind(
@@ -309,7 +358,7 @@ func (h *ConnectionHandler) handleExecute(message *pgproto3.Execute) error {
 		return err
 	}
 
-	handled, _, err := h.handleQueryOutsideEngine(query, nil)
+	handled, _, err := h.handleQueryOutsideEngine(query, nil, portalData.FormatCodes)
 	if handled {
 		return err
 	}

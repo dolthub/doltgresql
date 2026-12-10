@@ -66,7 +66,12 @@ func ConvertWithContext(ctx *sql.Context, postgresStmt parser.Statement) (vitess
 // ConvertWithOptions converts a Postgres AST into a Vitess AST using the given options.
 func ConvertWithOptions(postgresStmt parser.Statement, options ConvertOptions) (vitess.Statement, error) {
 	ctx := NewContextWithOptions(postgresStmt, options)
-	switch stmt := postgresStmt.AST.(type) {
+	return convertStatement(ctx, postgresStmt.AST)
+}
+
+// convertStatement converts a single tree.Statement into a Vitess AST using an existing conversion context.
+func convertStatement(ctx *Context, stmt tree.Statement) (vitess.Statement, error) {
+	switch stmt := stmt.(type) {
 	case *tree.AlterAggregate:
 		return nodeAlterAggregate(ctx, stmt)
 	case *tree.AlterDatabase:
