@@ -272,6 +272,19 @@ func TestQueryCancellation(t *testing.T) {
 		require.True(t, c.IsClosed())
 	})
 
+	t.Run("application errors using the termination SQLSTATE", func(t *testing.T) {
+		c := connect(t)
+		// Only the backend's own termination is reported at most once, so every exception raised with the same
+		// SQLSTATE is reported, and the connection remains usable
+		for i := 0; i < 2; i++ {
+			_, err := c.Exec(ctx, "DO $$ BEGIN RAISE EXCEPTION 'app error' USING ERRCODE = '57P01'; END; $$")
+			requireError(t, err, "ERROR", "57P01", "app error")
+		}
+		var one int32
+		require.NoError(t, c.QueryRow(ctx, "SELECT 1").Scan(&one))
+		require.Equal(t, int32(1), one)
+	})
+
 	t.Run("pg_terminate_backend errors", func(t *testing.T) {
 		observer := connect(t)
 		var terminated bool

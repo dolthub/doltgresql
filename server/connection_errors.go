@@ -99,7 +99,9 @@ func (h *ConnectionHandler) handleOperationError(err error) {
 // sendError sends one PostgreSQL ErrorResponse to the client.
 func (h *ConnectionHandler) sendError(err error) {
 	pgErr := castSQLError(err)
-	if pgErr.Code == backends.ErrAdminShutdown.Code {
+	// Only this backend's own termination error is sent at most once. Other errors may use the same SQLSTATE, such as
+	// an exception raised by a function, and those are always sent.
+	if pgErr == backends.ErrAdminShutdown {
 		if h.sentTermination {
 			return
 		}
