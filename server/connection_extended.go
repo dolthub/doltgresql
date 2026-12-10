@@ -35,6 +35,7 @@ import (
 	"github.com/dolthub/doltgresql/postgres/parser/pgerror"
 	pgexprs "github.com/dolthub/doltgresql/server/expression"
 	"github.com/dolthub/doltgresql/server/functions/framework"
+	"github.com/dolthub/doltgresql/server/node"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
 
@@ -128,20 +129,7 @@ func (h *ConnectionHandler) handleParse(message *pgproto3.Parse) error {
 	}
 
 	if exec, ok := asExecute(query); ok {
-		var fields []pgproto3.FieldDescription
-		var deferred bool
-		if target, found := h.state.extendedQueryObjects.preparedStatements[exec.Name]; found {
-			fields = target.ReturnFields
-			deferred = target.DeferredPlanning
-		}
-
-		h.state.extendedQueryObjects.preparedStatements[message.Name] = preparedStatementData{
-			Query:            query,
-			ReturnFields:     fields,
-			BindVarTypes:     []uint32{},
-			DeferredPlanning: deferred,
-		}
-		return h.send(&pgproto3.ParseComplete{})
+		return h.parseExecute(message.Name, query, exec)
 	}
 
 	ctx, err := h.doltgresHandler.NewContext(context.Background(), h.mysqlConn, query.String)
@@ -235,19 +223,51 @@ func (h *ConnectionHandler) handleDescribe(message *pgproto3.Describe) error {
 	}
 
 	if exec, ok := asExecute(query); ok {
-		target, found := h.state.extendedQueryObjects.preparedStatements[exec.Name]
-		if !found {
-			return pgerror.Newf(pgcode.InvalidSQLStatementName,
-				"prepared statement %q does not exist", exec.Name)
+		var err error
+		query, fields, err = h.describeExecute(message.ObjectType, exec, fields)
+		if err != nil {
+			return err
 		}
-
-		if message.ObjectType == 'S' {
-			fields = target.ReturnFields
-		}
-		query = target.Query
 	}
 
 	return h.sendDescribeResponse(fields, bindVarTypes, query)
+}
+
+// parseExecute records a Parse message whose statement is a SQL EXECUTE.
+func (h *ConnectionHandler) parseExecute(stmtName string, query ConvertedQuery, exec *node.Execute) error {
+	var fields []pgproto3.FieldDescription
+	var deferred bool
+	if target, found := h.state.extendedQueryObjects.preparedStatements[exec.Name]; found {
+		fields = target.ReturnFields
+		deferred = target.DeferredPlanning
+	}
+
+	h.state.extendedQueryObjects.preparedStatements[stmtName] = preparedStatementData{
+		Query:            query,
+		ReturnFields:     fields,
+		BindVarTypes:     []uint32{},
+		DeferredPlanning: deferred,
+	}
+	return h.send(&pgproto3.ParseComplete{})
+}
+
+// describeExecute resolves the target prepared statement and fields for a Describe message on a SQL EXECUTE.
+func (h *ConnectionHandler) describeExecute(
+	objectType byte,
+	exec *node.Execute,
+	fields []pgproto3.FieldDescription,
+) (ConvertedQuery, []pgproto3.FieldDescription, error) {
+	target, found := h.state.extendedQueryObjects.preparedStatements[exec.Name]
+	if !found {
+		return ConvertedQuery{}, nil, pgerror.Newf(pgcode.InvalidSQLStatementName,
+			"prepared statement %q does not exist", exec.Name)
+	}
+
+	if objectType == 'S' {
+		fields = target.ReturnFields
+	}
+
+	return target.Query, fields, nil
 }
 
 // handleBind handles a Bind message.
