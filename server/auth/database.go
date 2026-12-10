@@ -295,6 +295,11 @@ func dbInit(dEnv *env.DoltEnv, cfg Config) {
 				panic(err)
 			} else if err = globalDatabase.deserialize(authData); err != nil {
 				panic(err)
+			} else if globalDatabase.ensureBuiltInRoles() {
+				// Persist the added built-in roles, along with any renames needed to resolve name collisions
+				if err = fileSystem.WriteFile(authFileName, globalDatabase.serialize(), 0644); err != nil {
+					panic(err)
+				}
 			}
 		} else {
 			dbInitDefault()
@@ -339,6 +344,7 @@ func dbInitDefault() {
 		panic(err)
 	}
 	SetRole(superUser)
+	globalDatabase.ensureBuiltInRoles()
 }
 
 // dbInitCreateAuthDirectory creates the directory structure pointed to by the auth file if it does not already exist.

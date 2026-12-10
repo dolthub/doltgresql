@@ -70,6 +70,7 @@ func OverwriteDatabase(data []byte) error {
 		if err = fresh.deserialize(data); err != nil {
 			return
 		}
+		fresh.ensureBuiltInRoles()
 		globalDatabase = fresh
 		roleNamesDirty = true
 		err = WriteSerializedDatabase(fresh.serialize())

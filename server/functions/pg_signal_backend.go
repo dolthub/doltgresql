@@ -137,7 +137,8 @@ func signalableBackend(ctx *sql.Context, pid int32, terminate bool) (*backends.B
 		if auth.InheritsPrivileges(actor.ID(), target.ID()) {
 			return
 		}
-		if signalRole, ok := auth.LookupRole("pg_signal_backend"); ok && auth.InheritsPrivileges(actor.ID(), signalRole.ID()) {
+		// Membership is checked against the built-in role's ID, since a different role could have the same name
+		if auth.InheritsPrivileges(actor.ID(), auth.PgSignalBackendRoleID) {
 			return
 		}
 		if terminate {
