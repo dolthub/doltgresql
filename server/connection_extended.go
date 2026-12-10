@@ -269,64 +269,93 @@ func (h *ConnectionHandler) handleBind(message *pgproto3.Bind) error {
 		return err
 	}
 
+	sqlCtx, err := h.doltgresHandler.NewContext(context.Background(), h.mysqlConn, preparedData.Query.String)
+	if err != nil {
+		return err
+	}
+
+	bvs, err := h.doltgresHandler.convertBindParameters(sqlCtx, preparedData.BindVarTypes, message.ParameterFormatCodes, message.Parameters)
+	if err != nil {
+		if printErrorStackTraces {
+			fmt.Printf("unable to convert bind params: %+v\n", err)
+		}
+
+		return err
+	}
+
+	portal, err := h.bindPreparedStatement(sqlCtx, preparedData, bvs, message.ResultFormatCodes)
+	if err != nil {
+		return err
+	}
+
+	h.state.extendedQueryObjects.portals[message.DestinationPortal] = portal
+	return h.send(&pgproto3.BindComplete{})
+}
+
+// bindPreparedStatement binds a prepared statement and its converted bind variables into a portalData.
+// Used by both extended-protocol Bind messages and SQL EXECUTE statements.
+func (h *ConnectionHandler) bindPreparedStatement(
+	sqlCtx *sql.Context,
+	preparedData preparedStatementData,
+	bvs map[string]sqlparser.Expr,
+	resultFormatCodes []int16,
+) (portalData, error) {
 	if preparedData.Query.AST == nil {
-		h.state.extendedQueryObjects.portals[message.DestinationPortal] = portalData{Query: preparedData.Query, IsEmptyQuery: true}
-		return h.send(&pgproto3.BindComplete{})
+		return portalData{Query: preparedData.Query, IsEmptyQuery: true}, nil
 	}
+
 	if declare, ok := asDeclareCursor(preparedData.Query); ok {
-		return h.bindDeclareCursor(message, preparedData, declare)
+		boundDeclare := *declare
+		boundDeclare.Bindings = bvs
+		query := preparedData.Query
+		query.AST = sqlparser.InjectedStatement{Statement: &boundDeclare}
+		return portalData{Query: query}, nil
 	}
+
 	if exec, ok := asExecute(preparedData.Query); ok {
 		target, found := h.state.extendedQueryObjects.preparedStatements[exec.Name]
 		if !found {
-			return pgerror.Newf(pgcode.InvalidSQLStatementName,
+			return portalData{}, pgerror.Newf(pgcode.InvalidSQLStatementName,
 				"prepared statement %q does not exist", exec.Name)
 		}
 
-		resultFormatCodes, err := extendFormatCodes(len(target.ReturnFields), message.ResultFormatCodes)
+		extendedFormatCodes, err := extendFormatCodes(len(target.ReturnFields), resultFormatCodes)
 		if err != nil {
-			return err
+			return portalData{}, err
 		}
 
-		h.state.extendedQueryObjects.portals[message.DestinationPortal] = portalData{
+		return portalData{
 			Query:       preparedData.Query,
 			Fields:      target.ReturnFields,
-			FormatCodes: resultFormatCodes,
+			FormatCodes: extendedFormatCodes,
+		}, nil
+	}
+
+	boundPlan, err := h.doltgresHandler.e.BoundQueryPlan(sqlCtx, preparedData.Query.String, preparedData.Query.AST, bvs)
+	if err != nil {
+		if printErrorStackTraces {
+			fmt.Printf("unable to bind query plan: %+v\n", err)
 		}
-		return h.send(&pgproto3.BindComplete{})
+
+		return portalData{}, err
 	}
 
-	analyzedPlan, fields, err := h.doltgresHandler.ComBind(
-		context.Background(),
-		h.mysqlConn,
-		preparedData.Query.String,
-		preparedData.Query.AST,
-		BindVariables{
-			varTypes:    preparedData.BindVarTypes,
-			formatCodes: message.ParameterFormatCodes,
-			parameters:  message.Parameters,
-		},
-		message.ResultFormatCodes)
+	fields, err := schemaToFieldDescriptions(sqlCtx, boundPlan.Schema(sqlCtx), resultFormatCodes)
 	if err != nil {
-		return err
+		return portalData{}, err
 	}
 
-	boundPlan, ok := analyzedPlan.(sql.Node)
-	if !ok {
-		return errors.Errorf("expected a sql.Node, got %T", analyzedPlan)
-	}
-
-	resultFormatCodes, err := extendFormatCodes(len(fields), message.ResultFormatCodes)
+	extendedFormatCodes, err := extendFormatCodes(len(fields), resultFormatCodes)
 	if err != nil {
-		return err
+		return portalData{}, err
 	}
-	h.state.extendedQueryObjects.portals[message.DestinationPortal] = portalData{
+
+	return portalData{
 		Query:       preparedData.Query,
 		Fields:      fields,
 		BoundPlan:   boundPlan,
-		FormatCodes: resultFormatCodes,
-	}
-	return h.send(&pgproto3.BindComplete{})
+		FormatCodes: extendedFormatCodes,
+	}, nil
 }
 
 // handleClose removes the named statement or portal identified by a valid Close message.
@@ -341,37 +370,50 @@ func (h *ConnectionHandler) handleClose(message *pgproto3.Close) error {
 // handleExecute handles an Execute message.
 func (h *ConnectionHandler) handleExecute(message *pgproto3.Execute) error {
 	// TODO: Implement RowMax.
-	portalData, ok := h.state.extendedQueryObjects.portals[message.Portal]
+	portal, ok := h.state.extendedQueryObjects.portals[message.Portal]
 	if !ok {
 		return pgerror.Newf(pgcode.InvalidCursorName, "portal %q does not exist", message.Portal)
 	}
 
-	logrus.Tracef("executing portal %s with contents %v", message.Portal, portalData)
-	query := portalData.Query
-	if portalData.IsEmptyQuery {
+	logrus.Tracef("executing portal %s with contents %v", message.Portal, portal)
+	return h.executePortal(portal, nil)
+}
+
+// executePortal executes a bound portal, either from an extended-protocol Execute message (when
+// simpleQuery is nil) or from a SQL EXECUTE statement.
+func (h *ConnectionHandler) executePortal(portal portalData, simpleQuery *simpleQueryExecution) error {
+	query := portal.Query
+	if portal.IsEmptyQuery {
 		return h.send(&pgproto3.EmptyQueryResponse{})
 	}
+
 	if err := h.rejectStatementIfTransactionFailed(query); err != nil {
 		return err
 	}
-	if err := h.startImplicitTransaction(query); err != nil {
-		return err
+
+	isExtendedExecute := simpleQuery == nil
+	if isExtendedExecute {
+		if err := h.startImplicitTransaction(query); err != nil {
+			return err
+		}
 	}
 
-	handled, _, err := h.handleQueryOutsideEngine(query, nil, portalData.FormatCodes)
+	handled, _, err := h.handleQueryOutsideEngine(query, simpleQuery, portal.FormatCodes)
 	if handled {
 		return err
 	}
-	if err := h.warnSetLocalOutsideTransaction(query, h.state.txState.inExplicitTransactionBlock()); err != nil {
+
+	if err := h.warnSetLocalOutsideTransaction(query, h.isInTransactionBlock(simpleQuery)); err != nil {
 		return err
 	}
 
 	rowsAffected := int32(0)
-	callback := h.spoolRowsCallback(query, &rowsAffected, true)
-	err = h.doltgresHandler.ComExecuteBound(context.Background(), h.mysqlConn, query.String, portalData.BoundPlan, portalData.FormatCodes, callback)
+	callback := h.spoolRowsCallback(query, &rowsAffected, isExtendedExecute)
+	err = h.doltgresHandler.ComExecuteBound(context.Background(), h.mysqlConn, query.String, portal.BoundPlan, portal.FormatCodes, callback)
 	if err != nil {
 		return err
 	}
+
 	return h.send(makeCommandComplete(query.StatementTag, rowsAffected))
 }
 

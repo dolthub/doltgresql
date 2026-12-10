@@ -35,11 +35,29 @@ type Explain struct {
 }
 
 var _ sql.ExecSourceRel = (*Explain)(nil)
+var _ sql.DebugStringer = (*Explain)(nil)
 var _ vitess.Injectable = (*Explain)(nil)
 
 // Children implements the interface sql.ExecSourceRel.
 func (e *Explain) Children() []sql.Node {
 	return nil
+}
+
+// DebugString implements the interface sql.DebugStringer.
+func (e *Explain) DebugString(ctx *sql.Context) string {
+	pr := sql.NewTreePrinter()
+	_ = pr.WriteNode("EXPLAIN(format=%s, verbose=%t, analyze=%t)",
+		e.Options.OutputFormat.String(),
+		e.Options.Flags[tree.ExplainFlagVerbose],
+		e.Options.Flags[tree.ExplainFlagAnalyze],
+	)
+	if e.Execute != nil {
+		_ = pr.WriteChildren(e.Execute.DebugString(ctx))
+	} else if e.Statement != nil {
+		_ = pr.WriteChildren(vitess.String(e.Statement))
+	}
+
+	return pr.String()
 }
 
 // IsReadOnly implements the interface sql.ExecSourceRel.

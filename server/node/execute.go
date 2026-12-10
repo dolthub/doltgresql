@@ -16,6 +16,7 @@ package node
 
 import (
 	"context"
+	"strings"
 
 	"github.com/cockroachdb/errors"
 	"github.com/dolthub/go-mysql-server/sql"
@@ -31,11 +32,26 @@ type Execute struct {
 }
 
 var _ sql.ExecSourceRel = (*Execute)(nil)
+var _ sql.DebugStringer = (*Execute)(nil)
 var _ vitess.Injectable = (*Execute)(nil)
 
 // Children implements the interface sql.ExecSourceRel.
 func (e *Execute) Children() []sql.Node {
 	return nil
+}
+
+// DebugString implements the interface sql.DebugStringer.
+func (e *Execute) DebugString(ctx *sql.Context) string {
+	if len(e.Params) == 0 {
+		return "EXECUTE " + e.Name
+	}
+
+	params := make([]string, len(e.Params))
+	for i, param := range e.Params {
+		params[i] = vitess.String(param)
+	}
+
+	return "EXECUTE " + e.Name + "(" + strings.Join(params, ", ") + ")"
 }
 
 // IsReadOnly implements the interface sql.ExecSourceRel.

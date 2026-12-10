@@ -20,7 +20,6 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/planbuilder"
 	vitess "github.com/dolthub/vitess/go/vt/sqlparser"
-	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/sirupsen/logrus"
 
 	"github.com/dolthub/doltgresql/core"
@@ -83,24 +82,6 @@ func asDeclareCursor(query ConvertedQuery) (*node.DeclareCursor, bool) {
 	}
 	declare, ok := injected.Statement.(*node.DeclareCursor)
 	return declare, ok
-}
-
-// bindDeclareCursor handles a Bind message for a DECLARE CURSOR statement, whose parameters are given to its query
-// once the cursor is declared.
-func (h *ConnectionHandler) bindDeclareCursor(message *pgproto3.Bind, preparedData preparedStatementData, declare *node.DeclareCursor) error {
-	sqlCtx, err := h.doltgresHandler.sm.NewContextWithQuery(context.Background(), h.mysqlConn, preparedData.Query.String)
-	if err != nil {
-		return err
-	}
-	boundDeclare := *declare
-	boundDeclare.Bindings, err = h.doltgresHandler.convertBindParameters(sqlCtx, preparedData.BindVarTypes, message.ParameterFormatCodes, message.Parameters)
-	if err != nil {
-		return err
-	}
-	query := preparedData.Query
-	query.AST = vitess.InjectedStatement{Statement: &boundDeclare}
-	h.state.extendedQueryObjects.portals[message.DestinationPortal] = portalData{Query: query}
-	return h.send(&pgproto3.BindComplete{})
 }
 
 // closeTransactionCursors closes the cursors that end with a transaction, given whether that transaction committed.

@@ -76,7 +76,7 @@ func (h *ConnectionHandler) handleQueryOutsideEngine(query ConvertedQuery, simpl
 		case *node.CopyTo:
 			return true, true, h.handleCopyTo(injectedStmt)
 		case *node.Execute:
-			return true, true, h.executePreparedStatement(injectedStmt, formatCodes, simpleQuery == nil)
+			return true, true, h.executePreparedStatement(injectedStmt, simpleQuery, formatCodes)
 		case *node.Explain:
 			return true, true, h.explainStatement(injectedStmt, query, formatCodes, simpleQuery == nil)
 		}

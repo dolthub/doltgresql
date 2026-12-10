@@ -26,7 +26,6 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/planbuilder"
 	"github.com/dolthub/vitess/go/vt/sqlparser"
-	"github.com/jackc/pgx/v5/pgproto3"
 
 	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/core/id"
@@ -51,14 +50,10 @@ func asExecute(query ConvertedQuery) (*node.Execute, bool) {
 }
 
 // executePreparedStatement implements SQL EXECUTE for a prepared statement owned by this connection.
-func (h *ConnectionHandler) executePreparedStatement(exec *node.Execute, formatCodes []int16, isExecute bool) error {
+func (h *ConnectionHandler) executePreparedStatement(exec *node.Execute, simpleQuery *simpleQueryExecution, formatCodes []int16) error {
 	preparedData, ok := h.state.extendedQueryObjects.preparedStatements[exec.Name]
 	if !ok {
 		return pgerror.Newf(pgcode.InvalidSQLStatementName, "prepared statement %q does not exist", exec.Name)
-	}
-
-	if preparedData.Query.AST == nil {
-		return h.send(&pgproto3.EmptyQueryResponse{})
 	}
 
 	if err := h.rejectStatementIfTransactionFailed(preparedData.Query); err != nil {
@@ -75,25 +70,12 @@ func (h *ConnectionHandler) executePreparedStatement(exec *node.Execute, formatC
 		return err
 	}
 
-	if declare, ok := asDeclareCursor(preparedData.Query); ok {
-		boundDeclare := *declare
-		boundDeclare.Bindings = bvs
-		return h.declareCursor(&boundDeclare, preparedData.Query, nil)
-	}
-
-	boundPlan, err := h.doltgresHandler.e.BoundQueryPlan(sqlCtx, preparedData.Query.String, preparedData.Query.AST, bvs)
+	portal, err := h.bindPreparedStatement(sqlCtx, preparedData, bvs, formatCodes)
 	if err != nil {
 		return castSQLError(err)
 	}
 
-	rowsAffected := int32(0)
-	callback := h.spoolRowsCallback(preparedData.Query, &rowsAffected, isExecute)
-	err = h.doltgresHandler.ComExecuteBound(context.Background(), h.mysqlConn, preparedData.Query.String, boundPlan, formatCodes, callback)
-	if err != nil {
-		return err
-	}
-
-	return h.send(makeCommandComplete(preparedData.Query.StatementTag, rowsAffected))
+	return h.executePortal(portal, simpleQuery)
 }
 
 // explainStatement implements connection-handled EXPLAIN statements, including EXPLAIN EXECUTE

@@ -115,25 +115,83 @@ EXPLAIN
 				{
 					Query: `EXPLAIN (FORMAT JSON) SELECT 1 AS value;`,
 					Expected: []sql.Row{
-						{"[\n  {\n    \"Plan\": {\n      \"Node Type\": \"Result\"\n    }\n  }\n]"},
+						{`[
+  {
+    "Plan": {
+      "Node Type": "Result"
+    }
+  }
+]`},
 					},
 				},
 				{
 					Query: `EXPLAIN (VERBOSE, FORMAT JSON) SELECT 1 AS value;`,
 					Expected: []sql.Row{
-						{"[\n  {\n    \"Plan\": {\n      \"Node Type\": \"Result\",\n      \"Output\": [\n        \"value\"\n      ]\n    }\n  }\n]"},
+						{`[
+  {
+    "Plan": {
+      "Node Type": "Result",
+      "Output": [
+        "value"
+      ]
+    }
+  }
+]`},
 					},
 				},
 				{
 					Query: `EXPLAIN (FORMAT 'json', ANALYZE OFF, VERBOSE ON) SELECT 1 AS value;`,
 					Expected: []sql.Row{
-						{"[\n  {\n    \"Plan\": {\n      \"Node Type\": \"Result\",\n      \"Output\": [\n        \"value\"\n      ]\n    }\n  }\n]"},
+						{`[
+  {
+    "Plan": {
+      "Node Type": "Result",
+      "Output": [
+        "value"
+      ]
+    }
+  }
+]`},
 					},
 				},
 				{
 					Query: `EXPLAIN (VERBOSE, FORMAT JSON) SELECT t1.id, t1.a, t2.b FROM t1 LEFT JOIN t2 ON t1.id = t2.id;`,
 					Expected: []sql.Row{
-						{"[\n  {\n    \"Plan\": {\n      \"Node Type\": \"Nested Loop\",\n      \"Join Type\": \"Left\",\n      \"Output\": [\n        \"t1.id\",\n        \"t1.a\",\n        \"t2.b\"\n      ],\n      \"Plans\": [\n        {\n          \"Node Type\": \"Seq Scan\",\n          \"Parent Relationship\": \"Outer\",\n          \"Relation Name\": \"t1\",\n          \"Alias\": \"t1\",\n          \"Output\": [\n            \"t1.id\",\n            \"t1.a\"\n          ]\n        },\n        {\n          \"Node Type\": \"Seq Scan\",\n          \"Parent Relationship\": \"Inner\",\n          \"Relation Name\": \"t2\",\n          \"Alias\": \"t2\",\n          \"Output\": [\n            \"t2.id\",\n            \"t2.b\"\n          ]\n        }\n      ]\n    }\n  }\n]"},
+						{`[
+  {
+    "Plan": {
+      "Node Type": "Nested Loop",
+      "Join Type": "Left",
+      "Output": [
+        "t1.id",
+        "t1.a",
+        "t2.b"
+      ],
+      "Plans": [
+        {
+          "Node Type": "Seq Scan",
+          "Parent Relationship": "Outer",
+          "Relation Name": "t1",
+          "Alias": "t1",
+          "Output": [
+            "t1.id",
+            "t1.a"
+          ]
+        },
+        {
+          "Node Type": "Seq Scan",
+          "Parent Relationship": "Inner",
+          "Relation Name": "t2",
+          "Alias": "t2",
+          "Output": [
+            "t2.id",
+            "t2.b"
+          ]
+        }
+      ]
+    }
+  }
+]`},
 					},
 				},
 			},
@@ -171,7 +229,16 @@ func TestExplainAndExecutePreparedStatements(t *testing.T) {
 						{
 							Tag: "EXPLAIN",
 							Rows: [][]string{
-								{"[\n  {\n    \"Plan\": {\n      \"Node Type\": \"Result\",\n      \"Output\": [\n        \"value\"\n      ]\n    }\n  }\n]"},
+								{`[
+  {
+    "Plan": {
+      "Node Type": "Result",
+      "Output": [
+        "value"
+      ]
+    }
+  }
+]`},
 							},
 						},
 					},
@@ -205,7 +272,39 @@ func TestExplainAndExecutePreparedStatements(t *testing.T) {
 						{
 							Tag: "EXPLAIN",
 							Rows: [][]string{
-								{"[\n  {\n    \"Plan\": {\n      \"Node Type\": \"ModifyTable\",\n      \"Output\": [\n        \"items.id\",\n        \"items.name\"\n      ],\n      \"Plans\": [\n        {\n          \"Node Type\": \"InsertDestination\",\n          \"Parent Relationship\": \"Outer\",\n          \"Output\": [\n            \"items.id\",\n            \"items.name\"\n          ],\n          \"Plans\": [\n            {\n              \"Node Type\": \"Seq Scan\",\n              \"Parent Relationship\": \"Outer\",\n              \"Relation Name\": \"items\",\n              \"Alias\": \"items\",\n              \"Output\": [\n                \"items.id\",\n                \"items.name\"\n              ]\n            }\n          ]\n        }\n      ]\n    }\n  }\n]"},
+								{`[
+  {
+    "Plan": {
+      "Node Type": "ModifyTable",
+      "Output": [
+        "items.id",
+        "items.name"
+      ],
+      "Plans": [
+        {
+          "Node Type": "InsertDestination",
+          "Parent Relationship": "Outer",
+          "Output": [
+            "items.id",
+            "items.name"
+          ],
+          "Plans": [
+            {
+              "Node Type": "Seq Scan",
+              "Parent Relationship": "Outer",
+              "Relation Name": "items",
+              "Alias": "items",
+              "Output": [
+                "items.id",
+                "items.name"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+]`},
 							},
 						},
 					},
@@ -241,7 +340,19 @@ func TestExplainAndExecutePreparedStatements(t *testing.T) {
 						{
 							Tag: "EXPLAIN",
 							Rows: [][]string{
-								{"[\n  {\n    \"Plan\": {\n      \"Node Type\": \"Index Scan\",\n      \"Relation Name\": \"items\",\n      \"Alias\": \"items\",\n      \"Output\": [\n        \"items.id\",\n        \"items.name\"\n      ]\n    }\n  }\n]"},
+								{`[
+  {
+    "Plan": {
+      "Node Type": "Index Scan",
+      "Relation Name": "items",
+      "Alias": "items",
+      "Output": [
+        "items.id",
+        "items.name"
+      ]
+    }
+  }
+]`},
 							},
 						},
 					},
@@ -292,7 +403,14 @@ func TestExplainAndExecutePreparedStatements(t *testing.T) {
 				SimpleQuery{
 					Query: "EXPLAIN (VERBOSE, FORMAT JSON) EXECUTE ddl;",
 					Expected: []StatementResult{
-						{Tag: "EXPLAIN", Rows: [][]string{{"[\n  \"Utility Statement\"\n]"}}},
+						{
+							Tag: "EXPLAIN",
+							Rows: [][]string{
+								{`[
+  "Utility Statement"
+]`},
+							},
+						},
 					},
 				},
 			},
@@ -308,7 +426,16 @@ func TestExplainAndExecutePreparedStatements(t *testing.T) {
 				Execute{
 					Tag: "EXPLAIN",
 					Rows: [][]string{
-						{"[\n  {\n    \"Plan\": {\n      \"Node Type\": \"Result\",\n      \"Output\": [\n        \"answer\"\n      ]\n    }\n  }\n]"},
+						{`[
+  {
+    "Plan": {
+      "Node Type": "Result",
+      "Output": [
+        "answer"
+      ]
+    }
+  }
+]`},
 					},
 				},
 				Sync{},
