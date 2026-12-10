@@ -115,6 +115,45 @@ func TestQueryCancellation(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("statement_timeout while waiting for an advisory lock", func(t *testing.T) {
+		holder := connect(t)
+		waiter := connect(t)
+		var ok bool
+		require.NoError(t, holder.QueryRow(ctx, "SELECT pg_advisory_lock(723)").Scan(&ok))
+		require.True(t, ok)
+		_, err := waiter.Exec(ctx, "SET statement_timeout = 100")
+		require.NoError(t, err)
+		errCh := make(chan error, 1)
+		go func() {
+			_, err := waiter.Exec(ctx, "SELECT pg_advisory_lock(723)")
+			errCh <- err
+		}()
+		// Release the lock after the waiter's statement has timed out. The waiter must not acquire it afterward.
+		time.Sleep(450 * time.Millisecond)
+		require.NoError(t, holder.QueryRow(ctx, "SELECT pg_advisory_unlock(723)").Scan(&ok))
+		require.True(t, ok)
+		requireError(t, receive(t, errCh), "ERROR", "57014", "canceling statement due to statement timeout")
+		require.NoError(t, waiter.QueryRow(ctx, "SELECT pg_advisory_unlock(723)").Scan(&ok))
+		require.False(t, ok)
+		// The lock is free for other sessions
+		require.NoError(t, holder.QueryRow(ctx, "SELECT pg_try_advisory_lock(723)").Scan(&ok))
+		require.True(t, ok)
+		require.NoError(t, holder.QueryRow(ctx, "SELECT pg_advisory_unlock(723)").Scan(&ok))
+		require.True(t, ok)
+
+		// The same applies to transaction-scoped locks
+		require.NoError(t, holder.QueryRow(ctx, "SELECT pg_advisory_lock(724)").Scan(&ok))
+		require.True(t, ok)
+		_, err = waiter.Exec(ctx, "SELECT pg_advisory_xact_lock(724)")
+		requireError(t, err, "ERROR", "57014", "canceling statement due to statement timeout")
+		require.NoError(t, holder.QueryRow(ctx, "SELECT pg_advisory_unlock(724)").Scan(&ok))
+		require.True(t, ok)
+		require.NoError(t, holder.QueryRow(ctx, "SELECT pg_try_advisory_lock(724)").Scan(&ok))
+		require.True(t, ok)
+		require.NoError(t, holder.QueryRow(ctx, "SELECT pg_advisory_unlock(724)").Scan(&ok))
+		require.True(t, ok)
+	})
+
 	t.Run("CancelRequest", func(t *testing.T) {
 		c := connect(t)
 		observer := connect(t)

@@ -15,6 +15,7 @@
 package functions
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -81,7 +82,7 @@ func acquireTransactionAdvisoryLock(ctx *sql.Context, lockName string, try bool)
 	if try {
 		acquired, err = lockSubsystem.TryLock(ctx, lockName)
 	} else {
-		err = lockSubsystem.Lock(ctx, lockName, time.Millisecond*-1)
+		err = waitForAdvisoryLock(ctx, lockSubsystem, lockName)
 	}
 	if err != nil || !acquired {
 		return acquired, err
@@ -137,7 +138,7 @@ func acquireSessionAdvisoryLock(ctx *sql.Context, lockName string, try bool) (bo
 	if try {
 		acquired, err = lockSubsystem.TryLock(ctx, lockName)
 	} else {
-		err = lockSubsystem.Lock(ctx, lockName, time.Millisecond*-1)
+		err = waitForAdvisoryLock(ctx, lockSubsystem, lockName)
 	}
 	if err != nil || !acquired {
 		return acquired, err
@@ -148,6 +149,45 @@ func acquireSessionAdvisoryLock(ctx *sql.Context, lockName string, try bool) (bo
 		return false, err
 	}
 	return true, nil
+}
+
+// advisoryLockPollInterval is how long a blocking advisory lock acquisition waits between attempts.
+const advisoryLockPollInterval = time.Millisecond
+
+// waitForAdvisoryLock blocks until the named lock is acquired or the statement's context is done (canceled by the
+// client, by another session, or by statement_timeout). Unlike LockSubsystem.Lock, it never acquires the lock after the
+// context is done, so a statement that reports cancellation does not leave behind a lock acquired by that call.
+func waitForAdvisoryLock(ctx *sql.Context, lockSubsystem *sql.LockSubsystem, lockName string) error {
+	var timer *time.Timer
+	for {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		acquired, err := lockSubsystem.TryLock(ctx, lockName)
+		if err != nil {
+			return err
+		}
+		if acquired {
+			// The context may have been canceled while acquiring the lock, in which case the statement is going to
+			// report the cancellation, so the lock must not remain held by this call.
+			if ctx.Err() != nil {
+				_ = lockSubsystem.Unlock(ctx, lockName)
+				return context.Cause(ctx)
+			}
+			return nil
+		}
+		if timer == nil {
+			timer = time.NewTimer(advisoryLockPollInterval)
+			defer timer.Stop()
+		} else {
+			timer.Reset(advisoryLockPollInterval)
+		}
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-timer.C:
+		}
+	}
 }
 
 // pg_advisory_unlock_bigint represents the pg_advisory_unlock(bigint) function.
