@@ -20,6 +20,8 @@ import (
 
 	"github.com/dolthub/doltgresql/server/auth"
 
+	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
+	"github.com/dolthub/doltgresql/postgres/parser/pgerror"
 	"github.com/dolthub/doltgresql/postgres/parser/sem/tree"
 	pgnodes "github.com/dolthub/doltgresql/server/node"
 )
@@ -64,12 +66,34 @@ func nodeCall(ctx *Context, node *tree.Call) (vitess.Statement, error) {
 	default:
 		return nil, errors.Errorf("unknown function reference")
 	}
-	exprs, err := nodeExprs(ctx, node.Procedure.Exprs)
+	argExprs := make(tree.Exprs, len(node.Procedure.Exprs))
+	var argNames []string
+	for i, arg := range node.Procedure.Exprs {
+		if namedArg, ok := arg.(*tree.NamedArgExpr); ok {
+			if argNames == nil {
+				argNames = make([]string, len(node.Procedure.Exprs))
+			}
+			argName := string(namedArg.Name)
+			for _, existingName := range argNames[:i] {
+				if existingName == argName {
+					return nil, pgerror.Newf(pgcode.Syntax, `argument name "%s" used more than once`, argName)
+				}
+			}
+			argNames[i] = argName
+			argExprs[i] = namedArg.Expr
+		} else {
+			if argNames != nil {
+				return nil, pgerror.New(pgcode.Syntax, "positional argument cannot follow named argument")
+			}
+			argExprs[i] = arg
+		}
+	}
+	exprs, err := nodeExprs(ctx, argExprs)
 	if err != nil {
 		return nil, err
 	}
 	return vitess.InjectedStatement{
-		Statement: pgnodes.NewCall(qualifier.String(), name.String(), exprs),
+		Statement: pgnodes.NewCall(qualifier.String(), name.String(), exprs, argNames),
 		Children:  exprs,
 		Auth: vitess.AuthInformation{
 			AuthType:    auth.AuthType_EXECUTE,

@@ -1,0 +1,260 @@
+// Copyright 2026 Dolthub, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package _go
+
+import (
+	"testing"
+
+	"github.com/dolthub/go-mysql-server/sql"
+)
+
+func TestCallNamedArguments(t *testing.T) {
+	RunScripts(t, []ScriptTest{
+		{
+			// https://github.com/dolthub/doltgresql/issues/3978
+			Name: "named notation with plpgsql procedure",
+			SetUpScript: []string{
+				`CREATE TABLE organizations (id SERIAL PRIMARY KEY, type VARCHAR, name VARCHAR, url VARCHAR);`,
+				`CREATE TABLE organization_locations (organization_id INT, subdivision_code VARCHAR);`,
+				`CREATE PROCEDURE add_organization(p_type VARCHAR, p_name VARCHAR, p_url VARCHAR, p_subdivision_codes VARCHAR[]) AS $$
+DECLARE
+	v_id INT;
+BEGIN
+	IF p_type IS NULL OR p_type = 'organization' OR p_type = 'team' THEN
+		INSERT INTO organizations (type, name, url) VALUES (COALESCE(p_type, 'organization'), p_name, p_url) RETURNING id INTO v_id;
+	ELSE
+		RAISE EXCEPTION 'unknown organization type: %', p_type;
+	END IF;
+	INSERT INTO organization_locations SELECT v_id, unnest(p_subdivision_codes);
+END;
+$$ LANGUAGE plpgsql;`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `CALL add_organization('team', 'Positional', 'https://positional.com', ARRAY['US-MN']);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL add_organization(p_type => 'team', p_name => 'Named', p_url => 'https://named.com', p_subdivision_codes => ARRAY['US-WI', 'US-IA']);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL add_organization(p_subdivision_codes => ARRAY['US-ND'], p_url => 'https://reordered.com', p_name => 'Reordered', p_type => 'organization');`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL add_organization(NULL, 'Mixed', p_subdivision_codes => ARRAY['US-SD'], p_url => 'https://mixed.com');`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL add_organization(p_type := 'team', p_name := 'ColonEquals', p_url := 'https://colonequals.com', p_subdivision_codes := ARRAY['US-MT']);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query: `SELECT o.id, o.type, o.name, o.url, l.subdivision_code FROM organizations o JOIN organization_locations l ON o.id = l.organization_id ORDER BY o.id, l.subdivision_code;`,
+					Expected: []sql.Row{
+						{1, "team", "Positional", "https://positional.com", "US-MN"},
+						{2, "team", "Named", "https://named.com", "US-IA"},
+						{2, "team", "Named", "https://named.com", "US-WI"},
+						{3, "organization", "Reordered", "https://reordered.com", "US-ND"},
+						{4, "organization", "Mixed", "https://mixed.com", "US-SD"},
+						{5, "team", "ColonEquals", "https://colonequals.com", "US-MT"},
+					},
+				},
+				{
+					Query:       `CALL add_organization(p_type => 'other', p_name => 'Bad', p_url => 'https://bad.com', p_subdivision_codes => ARRAY['US-MN']);`,
+					ExpectedErr: "unknown organization type: other",
+				},
+				{
+					Query:       `CALL add_organization(p_type => 'team', p_name => 'Missing', p_url => 'https://missing.com');`,
+					ExpectedErr: "does not exist",
+				},
+				{
+					Query:       `CALL add_organization(p_type => 'team', p_name => 'Unknown', p_url => 'https://unknown.com', p_codes => ARRAY['US-MN']);`,
+					ExpectedErr: "does not exist",
+				},
+				{
+					Query:       `CALL add_organization(p_type => 'team', p_type => 'team', p_url => 'https://dup.com', p_subdivision_codes => ARRAY['US-MN']);`,
+					ExpectedErr: `argument name "p_type" used more than once`,
+				},
+				{
+					Query:       `CALL add_organization(p_type => 'team', 'Positional', 'https://positional.com', ARRAY['US-MN']);`,
+					ExpectedErr: "positional argument cannot follow named argument",
+				},
+				{
+					Query:       `CALL add_organization('team', p_type => 'team', p_url => 'https://positional.com', p_subdivision_codes => ARRAY['US-MN']);`,
+					ExpectedErr: "does not exist",
+				},
+			},
+		},
+		{
+			Name: "named notation with defaults and sql procedure",
+			SetUpScript: []string{
+				`CREATE TABLE test (a INT4, b INT4, c TEXT);`,
+				`CREATE PROCEDURE insert_test(a INT4, b INT4 DEFAULT 20, c TEXT DEFAULT 'default') LANGUAGE SQL AS $$
+					INSERT INTO test VALUES (a, b, c);
+				$$;`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `CALL insert_test(a => 1);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL insert_test(c => 'two', a => 2);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL insert_test(3, c => 'three');`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL insert_test(b => 44, a => 4, c => 'four');`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query: `SELECT * FROM test ORDER BY a;`,
+					Expected: []sql.Row{
+						{1, 20, "default"},
+						{2, 20, "two"},
+						{3, 20, "three"},
+						{4, 44, "four"},
+					},
+				},
+				{
+					Query:       `CALL insert_test(b => 5);`,
+					ExpectedErr: "does not exist",
+				},
+			},
+		},
+		{
+			Name: "named notation with overloaded procedures",
+			SetUpScript: []string{
+				`CREATE TABLE test (v TEXT);`,
+				`CREATE PROCEDURE overloaded(x INT4) LANGUAGE SQL AS $$ INSERT INTO test VALUES ('x int'); $$;`,
+				`CREATE PROCEDURE overloaded(y INT4, z TEXT DEFAULT 'z') LANGUAGE SQL AS $$ INSERT INTO test VALUES ('y int ' || z); $$;`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `CALL overloaded(y => 1);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL overloaded(x => 1);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL overloaded(z => 'zz', y => 1);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT * FROM test ORDER BY v;`,
+					Expected: []sql.Row{{"x int"}, {"y int z"}, {"y int zz"}},
+				},
+			},
+		},
+		{
+			Name: "named notation edge cases",
+			SetUpScript: []string{
+				`CREATE TABLE t (v TEXT);`,
+				`CREATE PROCEDURE p(a INT4, b TEXT DEFAULT 'b') LANGUAGE SQL AS $$ INSERT INTO t VALUES (a::text || ':' || b); $$;`,
+				`CREATE PROCEDURE kw(type TEXT, name TEXT, value TEXT) LANGUAGE SQL AS $$ INSERT INTO t VALUES ('kw:' || type || name || value); $$;`,
+				`CREATE PROCEDURE ov(x INT4) LANGUAGE SQL AS $$ INSERT INTO t VALUES ('ov int'); $$;`,
+				`CREATE PROCEDURE ov(x TEXT) LANGUAGE SQL AS $$ INSERT INTO t VALUES ('ov text'); $$;`,
+				`CREATE PROCEDURE amb(x INT4, y INT4 DEFAULT 0) LANGUAGE SQL AS $$ INSERT INTO t VALUES ('amb y'); $$;`,
+				`CREATE PROCEDURE amb(x INT4, z TEXT DEFAULT 'z') LANGUAGE SQL AS $$ INSERT INTO t VALUES ('amb z'); $$;`,
+				`CREATE PROCEDURE io(INOUT x INT4, y INT4) LANGUAGE plpgsql AS $$ BEGIN x := x + y; END; $$;`,
+				`CREATE PROCEDURE outer_p() LANGUAGE plpgsql AS $$ BEGIN CALL p(b => 'nested', a => 9); END; $$;`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `CALL p(A => 1);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:       `CALL p("A" => 1);`,
+					ExpectedErr: "does not exist",
+				},
+				{
+					Query:    `CALL public.p(a => 2);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL p(a=>3,b=>'nospace');`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL p(a => 1 + 3, b => 'expr' || '!');`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL kw(value => 'v', type => 't', name => 'n');`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL ov(x => 1);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL ov(x => 'a');`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL amb(x => 1, z => 'zz');`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:       `CALL amb(x => 1);`,
+					ExpectedErr: "is not unique",
+				},
+				{
+					Query:    `CALL io(y => 2, x => 40);`,
+					Expected: []sql.Row{{42}},
+				},
+				{
+					Query:    `CALL outer_p();`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:       `CALL p(1, 'b', b => 'c');`,
+					ExpectedErr: "does not exist",
+				},
+				{
+					Query:       `CALL p(1, 'b', 'c');`,
+					ExpectedErr: "does not exist",
+				},
+				{
+					Query: `SELECT * FROM t ORDER BY v;`,
+					Expected: []sql.Row{
+						{"1:b"}, {"2:b"}, {"3:nospace"}, {"4:expr!"}, {"9:nested"},
+						{"amb z"}, {"kw:tnv"}, {"ov int"}, {"ov text"},
+					},
+				},
+			},
+		},
+		{
+			Name: "named notation is not yet supported for function calls",
+			SetUpScript: []string{
+				`CREATE FUNCTION add_one(x INT4) RETURNS INT4 LANGUAGE SQL AS $$ SELECT x + 1; $$;`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:       `SELECT add_one(x => 1);`,
+					ExpectedErr: "named argument notation is not yet supported",
+				},
+			},
+		},
+	})
+}
