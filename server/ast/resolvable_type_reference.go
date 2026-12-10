@@ -148,11 +148,7 @@ func nodeResolvableTypeReference(ctx *Context, typ tree.ResolvableTypeReference,
 				if err != nil {
 					return nil, nil, err
 				}
-				typmod, err := types.IntervalTypmod(metadata)
-				if err != nil {
-					return nil, nil, err
-				}
-				doltgresType = pgtypes.Interval.WithAttTypMod(typmod)
+				doltgresType = pgtypes.Interval.WithAttTypMod(types.IntervalTypmod(metadata))
 			case oid.T_json:
 				doltgresType = pgtypes.Json
 			case oid.T_jsonb:

@@ -116,7 +116,8 @@ var intervaltypmodin = framework.Function1{
 	Parameters: [1]*pgtypes.DoltgresType{pgtypes.CstringArray},
 	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val any) (any, error) {
-		return intervalTypmodIn(ctx, val.([]any))
+		// TODO: implement interval fields and precision
+		return int32(0), nil
 	},
 }
 

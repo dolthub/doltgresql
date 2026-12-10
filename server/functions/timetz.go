@@ -15,6 +15,7 @@
 package functions
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -128,7 +129,8 @@ var timetztypmodin = framework.Function1{
 	Parameters: [1]*pgtypes.DoltgresType{pgtypes.CstringArray},
 	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val any) (any, error) {
-		return timePrecisionTypmodIn(ctx, "TIME(%d) WITH TIME ZONE", val.([]any))
+		// TODO: typmod=(precision<<16)∣scale
+		return nil, nil
 	},
 }
 
@@ -139,7 +141,7 @@ var timetztypmodout = framework.Function1{
 	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Int32},
 	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val any) (any, error) {
-		return timePrecisionTypmodOut(val.(int32)), nil
+		return fmt.Sprintf("(%d)", val.(int32)), nil
 	},
 }
 
