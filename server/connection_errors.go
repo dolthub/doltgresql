@@ -110,6 +110,11 @@ func (h *ConnectionHandler) sendError(err error) {
 		Code:     pgErr.Code,
 		Message:  pgErr.Message,
 	}); sendErr != nil {
+		if h.terminated() {
+			// Writes to a terminated backend's client are bounded, so they're expected to fail when the client is not
+			// reading. The connection is closing regardless, so there's no error to report.
+			return
+		}
 		panic(sendErr)
 	}
 }

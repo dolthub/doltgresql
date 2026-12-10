@@ -233,6 +233,33 @@ func TestQueryCancellation(t *testing.T) {
 		require.Equal(t, int64(0), count)
 	})
 
+	t.Run("pg_terminate_backend while blocked writing results", func(t *testing.T) {
+		c := connect(t)
+		observer := connect(t)
+		pid := backendPid(t, c)
+		var ok bool
+		require.NoError(t, c.QueryRow(ctx, "SELECT pg_advisory_lock(725)").Scan(&ok))
+		require.True(t, ok)
+		// The client stops reading after the start of a large result, so the backend blocks writing the rest of it
+		rows, err := c.Query(ctx, "SELECT repeat('x', 1000) FROM generate_series(1, 10000000)")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = c.PgConn().Conn().Close() })
+		_ = rows
+		waitForActive(t, observer, pid)
+		time.Sleep(500 * time.Millisecond)
+		var terminated bool
+		require.NoError(t, observer.QueryRow(ctx, "SELECT pg_terminate_backend($1::int4, 5000)", pid).Scan(&terminated))
+		require.True(t, terminated)
+		var count int64
+		require.NoError(t, observer.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE pid = $1", pid).Scan(&count))
+		require.Equal(t, int64(0), count)
+		// The terminated session's locks were released
+		require.NoError(t, observer.QueryRow(ctx, "SELECT pg_try_advisory_lock(725)").Scan(&ok))
+		require.True(t, ok)
+		require.NoError(t, observer.QueryRow(ctx, "SELECT pg_advisory_unlock(725)").Scan(&ok))
+		require.True(t, ok)
+	})
+
 	t.Run("pg_terminate_backend idle", func(t *testing.T) {
 		c := connect(t)
 		observer := connect(t)

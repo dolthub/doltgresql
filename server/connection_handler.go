@@ -292,6 +292,9 @@ func (h *ConnectionHandler) sendTermination() {
 		return
 	}
 	h.sentTermination = true
+	// The connection's write deadline may have already passed while sending the terminated statement's results, so
+	// this message receives its own bounded write.
+	backends.BoundWrites(h.Conn())
 	_ = h.send(&pgproto3.ErrorResponse{
 		Severity: backends.ErrAdminShutdown.Severity,
 		Code:     backends.ErrAdminShutdown.Code,

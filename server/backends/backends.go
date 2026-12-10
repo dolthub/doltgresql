@@ -176,6 +176,20 @@ func (b *Backend) Terminate() {
 	b.Cancel(ErrAdminShutdown)
 	// Interrupt an idle connection that is waiting for its next message, so that it notices the termination.
 	_ = b.conn.SetReadDeadline(time.Now())
+	// A statement's context does not interrupt a write to the client, so a backend whose client has stopped reading
+	// could otherwise remain blocked while sending results, holding its session's locks. Writes are bounded rather
+	// than interrupted immediately so that a client that is still reading receives the rest of the response along
+	// with the reason for the termination.
+	BoundWrites(b.conn)
+}
+
+// TerminationWriteTimeout is how long a write to the client of a terminated backend may take before it fails.
+const TerminationWriteTimeout = time.Second
+
+// BoundWrites causes writes to the given connection that do not complete within TerminationWriteTimeout to fail,
+// including a write that is already in progress.
+func BoundWrites(conn net.Conn) {
+	_ = conn.SetWriteDeadline(time.Now().Add(TerminationWriteTimeout))
 }
 
 // StatementError returns the error that a statement should report given the error |err| that it failed with and its
