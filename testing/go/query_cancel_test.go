@@ -16,11 +16,14 @@ package _go
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 )
 
@@ -206,6 +209,30 @@ func TestQueryCancellation(t *testing.T) {
 		require.Equal(t, int64(0), count)
 	})
 
+	t.Run("pg_terminate_backend waits for session teardown", func(t *testing.T) {
+		c := connect(t)
+		observer := connect(t)
+		pid := backendPid(t, c)
+		// Delay the target's session cleanup, which pg_terminate_backend must wait for before reporting success
+		hook := &connectionClosedDelayHook{connectionID: uint32(pid), delay: 300 * time.Millisecond}
+		logger := logrus.StandardLogger()
+		originalHooks := logger.ReplaceHooks(make(logrus.LevelHooks))
+		originalLevel := logger.GetLevel()
+		logger.AddHook(hook)
+		logger.SetLevel(logrus.InfoLevel)
+		t.Cleanup(func() {
+			logger.SetLevel(originalLevel)
+			logger.ReplaceHooks(originalHooks)
+		})
+		var terminated bool
+		require.NoError(t, observer.QueryRow(ctx, "SELECT pg_terminate_backend($1::int4, 5000)", pid).Scan(&terminated))
+		require.True(t, terminated)
+		require.True(t, hook.fired.Load())
+		var count int64
+		require.NoError(t, observer.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE pid = $1", pid).Scan(&count))
+		require.Equal(t, int64(0), count)
+	})
+
 	t.Run("pg_terminate_backend idle", func(t *testing.T) {
 		c := connect(t)
 		observer := connect(t)
@@ -325,4 +352,28 @@ func TestQueryCancellationPermissions(t *testing.T) {
 	// Superusers may signal any backend
 	require.NoError(t, conn.Default.QueryRow(ctx, "SELECT pg_terminate_backend($1::int4, 5000)", bobPid).Scan(&ok))
 	require.True(t, ok)
+}
+
+// connectionClosedDelayHook delays the logging of a connection's ConnectionClosed message, which occurs during the
+// connection's session cleanup.
+type connectionClosedDelayHook struct {
+	connectionID uint32
+	delay        time.Duration
+	fired        atomic.Bool
+}
+
+var _ logrus.Hook = (*connectionClosedDelayHook)(nil)
+
+// Levels implements the interface logrus.Hook.
+func (h *connectionClosedDelayHook) Levels() []logrus.Level {
+	return []logrus.Level{logrus.InfoLevel}
+}
+
+// Fire implements the interface logrus.Hook.
+func (h *connectionClosedDelayHook) Fire(entry *logrus.Entry) error {
+	if id, ok := entry.Data[sql.ConnectionIdLogField].(uint32); ok && id == h.connectionID && entry.Message == "ConnectionClosed" {
+		h.fired.Store(true)
+		time.Sleep(h.delay)
+	}
+	return nil
 }

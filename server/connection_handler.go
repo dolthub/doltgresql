@@ -150,6 +150,14 @@ func NewConnectionHandler(conn net.Conn, handler mysql.Handler, sel server.Serve
 // Expected to run in a goroutine per connection.
 func (h *ConnectionHandler) HandleConnection() {
 	var returnErr error
+	// The backend is unregistered last, as unregistering signals that the connection is gone, so every other part of
+	// the teardown (including the session cleanup and closing the socket) must have already finished. Deferred
+	// functions run in reverse order, so this must be deferred first.
+	defer func() {
+		if h.pgBackend != nil {
+			h.pgBackend.Unregister()
+		}
+	}()
 	if HandlePanics {
 		defer func() {
 			if r := recover(); r != nil {
@@ -187,12 +195,6 @@ func (h *ConnectionHandler) HandleConnection() {
 	defer func() {
 		h.doltgresHandler.ConnectionClosed(h.mysqlConn)
 	}()
-	defer func() {
-		if h.pgBackend != nil {
-			h.pgBackend.Unregister()
-		}
-	}()
-
 	if proceed, err := h.handleStartup(); err != nil || !proceed {
 		returnErr = err
 		return
