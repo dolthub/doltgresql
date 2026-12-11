@@ -201,6 +201,32 @@ await using (var cmd = new NpgsqlCommand("SELECT COUNT(*) FROM test", conn))
         throw new Exception($"expected 2 rows after recovery, got {count}");
 }
 
+// IN subquery over information_schema with bound parameters (issue #3752)
+foreach (var q in new[]
+{
+    "CREATE SCHEMA fk_s",
+    "CREATE TABLE fk_s.p (a varchar(10), b varchar(10), PRIMARY KEY (a, b))",
+    "CREATE TABLE fk_s.c (id varchar(10) PRIMARY KEY, a varchar(10), b varchar(10), CONSTRAINT fk_c FOREIGN KEY (a, b) REFERENCES fk_s.p (a, b))",
+})
+{
+    await using var cmd = new NpgsqlCommand(q, conn);
+    await cmd.ExecuteNonQueryAsync();
+}
+await RunPreparedQuery(
+    @"SELECT table_name, column_name FROM information_schema.key_column_usage
+      WHERE table_schema = $1 AND constraint_name IN (
+        SELECT constraint_name FROM information_schema.table_constraints WHERE table_schema = $1 AND constraint_type = $2)
+      ORDER BY column_name",
+    new object[] { "fk_s", "FOREIGN KEY" },
+    async reader =>
+    {
+        var rows = new List<string>();
+        while (await reader.ReadAsync())
+            rows.Add($"{reader.GetString(0)}.{reader.GetString(1)}");
+        if (string.Join(",", rows) != "c.a,c.b")
+            throw new Exception($"expected foreign key columns c.a,c.b, got {string.Join(",", rows)}");
+    });
+
 Console.WriteLine("Npgsql test passed");
 
 async Task RunPreparedQuery(string query, object[] queryArgs, Func<NpgsqlDataReader, Task> check)
