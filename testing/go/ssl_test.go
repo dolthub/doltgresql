@@ -17,7 +17,12 @@ package _go
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -25,6 +30,8 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/vitess/go/mysql"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/madflojo/testcerts"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -113,4 +120,141 @@ func TestSSL(t *testing.T) {
 	readRows, _, err := ReadRows(rows, true)
 	require.NoError(t, err)
 	assert.Equal(t, NormalizeExpectedRow(rows.FieldDescriptions(), []sql.Row{{3645, 37643}}), readRows)
+}
+
+// TestRequireSecureTransport checks that listener.require_secure_transport rejects TCP connections that do not
+// negotiate TLS, before authentication and with the same error as Postgres, and that Unix socket connections are
+// exempt.
+func TestRequireSecureTransport(t *testing.T) {
+	certFile := filepath.Join(t.TempDir(), "server.crt")
+	keyFile := filepath.Join(t.TempDir(), "server.key")
+	require.NoError(t, testcerts.GenerateCertsToFile(certFile, keyFile))
+	ctx := context.Background()
+
+	// startServer starts a server with a TLS certificate and returns its port and socket directory. The socket
+	// directory is empty on Windows, where there is no Unix socket.
+	startServer := func(t *testing.T, requireSecureTransport bool) (int, string) {
+		port, err := sql.GetEmptyPort()
+		require.NoError(t, err)
+		listenerCfg := &cfgdetails.DoltgresListenerConfig{
+			PortNumber:             &port,
+			HostStr:                ptr("127.0.0.1"),
+			TLSCert:                &certFile,
+			TLSKey:                 &keyFile,
+			RequireSecureTransport: &requireSecureTransport,
+		}
+		var socketDir string
+		if runtime.GOOS != "windows" {
+			// t.TempDir() can exceed the maximum length of a Unix socket path on macOS
+			socketDir, err = os.MkdirTemp("", "dgsock")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
+			listenerCfg.Socket = ptr(filepath.Join(socketDir, fmt.Sprintf(".s.PGSQL.%d", port)))
+		}
+		controller, err := dserver.RunInMemory(&servercfg.DoltgresConfig{
+			DoltgresConfig: cfgdetails.DoltgresConfig{
+				LogLevelStr:    &testServerLogLevel,
+				ListenerConfig: listenerCfg,
+			},
+		}, dserver.NewListener)
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			controller.Stop()
+			require.NoError(t, controller.WaitForStop())
+		})
+
+		// The connection attempt may be made before the server has grabbed the port, so we retry the first
+		// connection a few times. This connection must succeed in every configuration.
+		for i := 0; i < 3; i++ {
+			var conn *pgx.Conn
+			conn, err = pgx.Connect(ctx, fmt.Sprintf("postgres://postgres:password@127.0.0.1:%d/postgres?sslmode=require", port))
+			if err == nil {
+				require.NoError(t, conn.Close(ctx))
+				break
+			}
+			time.Sleep(time.Second)
+		}
+		require.NoError(t, err)
+		return port, socketDir
+	}
+
+	// connect opens a connection, checks that it can run a query, and returns whether it uses TLS.
+	connect := func(t *testing.T, connString string) bool {
+		conn, err := pgx.Connect(ctx, connString)
+		require.NoError(t, err)
+		defer conn.Close(ctx)
+		var one int
+		require.NoError(t, conn.QueryRow(ctx, "SELECT 1;").Scan(&one))
+		require.Equal(t, 1, one)
+		_, isTLS := conn.PgConn().Conn().(*tls.Conn)
+		return isTLS
+	}
+
+	// requireRejected checks that the error is the one Postgres sends for a connection without encryption that no
+	// pg_hba.conf entry allows.
+	requireRejected := func(t *testing.T, err error, user string, database string) {
+		var pgErr *pgconn.PgError
+		require.True(t, errors.As(err, &pgErr), "expected a PgError, got: %v", err)
+		assert.Equal(t, "FATAL", pgErr.Severity)
+		assert.Equal(t, "28000", pgErr.Code)
+		assert.Equal(t, fmt.Sprintf(`no pg_hba.conf entry for host "127.0.0.1", user "%s", database "%s", no encryption`, user, database), pgErr.Message)
+		assert.Equal(t, "ClientAuthentication", pgErr.Routine)
+	}
+
+	t.Run("required", func(t *testing.T) {
+		port, socketDir := startServer(t, true)
+
+		t.Run("sslmode=require connects with TLS", func(t *testing.T) {
+			require.True(t, connect(t, fmt.Sprintf("postgres://postgres:password@127.0.0.1:%d/postgres?sslmode=require", port)))
+		})
+		t.Run("sslmode=prefer connects with TLS", func(t *testing.T) {
+			require.True(t, connect(t, fmt.Sprintf("postgres://postgres:password@127.0.0.1:%d/postgres?sslmode=prefer", port)))
+		})
+		t.Run("sslmode=disable is rejected", func(t *testing.T) {
+			_, err := pgx.Connect(ctx, fmt.Sprintf("postgres://postgres:password@127.0.0.1:%d/postgres?sslmode=disable", port))
+			requireRejected(t, err, "postgres", "postgres")
+		})
+		t.Run("rejected before authentication", func(t *testing.T) {
+			// An unknown user with a wrong password gets the same error rather than an authentication failure (28P01),
+			// and the database defaults to the user name as in Postgres.
+			_, err := pgx.Connect(ctx, fmt.Sprintf("postgres://nobody:wrong@127.0.0.1:%d/?sslmode=disable", port))
+			requireRejected(t, err, "nobody", "nobody")
+		})
+		t.Run("GSSEncRequest then plaintext is rejected", func(t *testing.T) {
+			conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+			require.NoError(t, err)
+			defer conn.Close()
+			require.NoError(t, conn.SetDeadline(time.Now().Add(10*time.Second)))
+			frontend := pgproto3.NewFrontend(conn, conn)
+			frontend.Send(&pgproto3.GSSEncRequest{})
+			require.NoError(t, frontend.Flush())
+			response := make([]byte, 1)
+			_, err = conn.Read(response)
+			require.NoError(t, err)
+			require.Equal(t, "N", string(response))
+			frontend.Send(&pgproto3.StartupMessage{
+				ProtocolVersion: pgproto3.ProtocolVersionNumber,
+				Parameters:      map[string]string{"user": "postgres", "database": "postgres"},
+			})
+			require.NoError(t, frontend.Flush())
+			// The first message must be the error, not an authentication request
+			msg, err := frontend.Receive()
+			require.NoError(t, err)
+			errResponse, ok := msg.(*pgproto3.ErrorResponse)
+			require.True(t, ok, "expected an ErrorResponse, got: %#v", msg)
+			requireRejected(t, pgconn.ErrorResponseToPgError(errResponse), "postgres", "postgres")
+		})
+		t.Run("Unix socket is exempt", func(t *testing.T) {
+			if socketDir == "" {
+				t.Skip("Unix sockets are not supported on Windows")
+			}
+			require.False(t, connect(t, fmt.Sprintf("host=%s port=%d user=postgres password=password dbname=postgres sslmode=disable", socketDir, port)))
+		})
+	})
+
+	t.Run("not required", func(t *testing.T) {
+		port, _ := startServer(t, false)
+		require.False(t, connect(t, fmt.Sprintf("postgres://postgres:password@127.0.0.1:%d/postgres?sslmode=disable", port)))
+		require.True(t, connect(t, fmt.Sprintf("postgres://postgres:password@127.0.0.1:%d/postgres?sslmode=require", port)))
+	})
 }

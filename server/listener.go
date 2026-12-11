@@ -36,6 +36,8 @@ type Listener struct {
 	listener net.Listener
 	cfg      mysql.ListenerConfig
 	sel      server.ServerEventListener
+	// requireSecureTransport rejects TCP connections that do not negotiate TLS before sending their StartupMessage.
+	requireSecureTransport bool
 }
 
 var _ server.ProtocolListener = (*Listener)(nil)
@@ -48,9 +50,17 @@ func WithCertificate(cert tls.Certificate) ListenerOpt {
 	}
 }
 
+// WithRequireSecureTransport sets whether TCP connections must negotiate TLS before authenticating. Unix socket
+// connections are always allowed.
+func WithRequireSecureTransport(require bool) ListenerOpt {
+	return func(l *Listener) {
+		l.requireSecureTransport = require
+	}
+}
+
 // NewListener creates a new Listener.
 func NewListener(cfg server.Config, listenerCfg mysql.ListenerConfig, sel server.ServerEventListener) (server.ProtocolListener, error) {
-	return NewListenerWithOpts(listenerCfg, sel)
+	return NewListenerWithOpts(listenerCfg, sel, WithRequireSecureTransport(cfg.RequireSecureTransport))
 }
 
 func NewListenerWithOpts(listenerCfg mysql.ListenerConfig, sel server.ServerEventListener, opts ...ListenerOpt) (server.ProtocolListener, error) {
@@ -86,6 +96,7 @@ func (l *Listener) Accept() {
 		}
 
 		connectionHandler := NewConnectionHandler(conn, l.cfg.Handler, l.sel)
+		connectionHandler.requireSecureTransport = l.requireSecureTransport
 		go connectionHandler.HandleConnection()
 	}
 }
