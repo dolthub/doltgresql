@@ -626,6 +626,39 @@ func TestInfoSchemaColumns(t *testing.T) {
 			},
 		},
 		{
+			Name: "user-defined and domain columns",
+			SetUpScript: []string{
+				"CREATE TYPE mood AS ENUM ('sad', 'ok');",
+				"CREATE TYPE pair AS (a int, b text);",
+				"CREATE DOMAIN short_text AS varchar(10);",
+				"CREATE DOMAIN pos_int AS integer;",
+				"CREATE DOMAIN nested_text AS short_text;",
+				"CREATE TABLE e (id int PRIMARY KEY, m mood, ms mood[], p pair, st short_text, pi pos_int, nt nested_text);",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: `SELECT column_name, data_type, udt_schema, udt_name, domain_schema, domain_name
+						FROM information_schema.columns WHERE table_name = 'e' ORDER BY ordinal_position;`,
+					Expected: []sql.Row{
+						{"id", "integer", "pg_catalog", "int4", nil, nil},
+						{"m", "USER-DEFINED", "public", "mood", nil, nil},
+						{"ms", "ARRAY", "public", "_mood", nil, nil},
+						{"p", "USER-DEFINED", "public", "pair", nil, nil},
+						{"st", "character varying", "pg_catalog", "varchar", "public", "short_text"},
+						{"pi", "integer", "pg_catalog", "int4", "public", "pos_int"},
+						{"nt", "USER-DEFINED", "public", "short_text", "public", "nested_text"},
+					},
+				},
+				{
+					Query: `SELECT c.column_name, c.data_type, c.udt_name, t.typtype
+						FROM information_schema.columns c
+						JOIN pg_catalog.pg_type t ON t.typname = c.udt_name
+						WHERE c.table_name = 'e' AND c.column_name = 'm';`,
+					Expected: []sql.Row{{"m", "USER-DEFINED", "mood", "e"}},
+				},
+			},
+		},
+		{
 			Name: "literal column defaults",
 			SetUpScript: []string{
 				"CREATE TABLE t3432 (i0 INTEGER NOT NULL DEFAULT 0, b0 BIGINT NOT NULL DEFAULT 0, s42 SMALLINT NOT NULL DEFAULT 42, d15 DOUBLE PRECISION NOT NULL DEFAULT 1.5, r0 REAL NOT NULL DEFAULT 0.0, bp BIGINT NOT NULL DEFAULT (0), n NUMERIC DEFAULT 1.5, bo BOOLEAN DEFAULT true, f8i DOUBLE PRECISION DEFAULT 3, t TEXT DEFAULT 'abc', v VARCHAR(10) DEFAULT 'x', i5 INTEGER DEFAULT '5', b5 BIGINT DEFAULT '5', d DATE DEFAULT '2020-01-01', bs BOOLEAN DEFAULT 'true', q TEXT DEFAULT 'it''s', bn BIGINT DEFAULT -5, big BIGINT DEFAULT 5000000000, nn NUMERIC DEFAULT -1.5, ni NUMERIC DEFAULT 7, tn TEXT DEFAULT NULL);",
