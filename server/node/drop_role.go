@@ -23,6 +23,8 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	vitess "github.com/dolthub/vitess/go/vt/sqlparser"
 
+	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
+	"github.com/dolthub/doltgresql/postgres/parser/pgerror"
 	"github.com/dolthub/doltgresql/server/auth"
 )
 
@@ -64,6 +66,11 @@ func (c *DropRole) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, error) {
 		}
 		for _, roleName := range c.Names {
 			role := auth.GetRole(roleName)
+			if auth.IsBuiltInRoleID(role.ID()) {
+				err = pgerror.Newf(pgcode.DependentObjectsStillExist,
+					`cannot drop role %s because it is required by the database system`, role.Name)
+				break
+			}
 			if role.IsValid() {
 				roles = append(roles, role)
 			} else if !c.IfExists {

@@ -22,6 +22,7 @@ import (
 
 	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
 	"github.com/dolthub/doltgresql/postgres/parser/pgerror"
+	"github.com/dolthub/doltgresql/server/backends"
 	"github.com/dolthub/doltgresql/server/functions/framework"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
@@ -44,6 +45,10 @@ const (
 func (h *ConnectionHandler) endOfMessages(err error) {
 	if err != nil {
 		h.handleOperationError(err)
+	}
+	if h.terminated() {
+		// The connection is about to close, so the client is not ready for another query
+		return
 	}
 	if sendErr := h.send(&pgproto3.ReadyForQuery{TxStatus: h.state.txState.readyStatus()}); sendErr != nil {
 		panic(sendErr)
@@ -94,11 +99,24 @@ func (h *ConnectionHandler) handleOperationError(err error) {
 // sendError sends one PostgreSQL ErrorResponse to the client.
 func (h *ConnectionHandler) sendError(err error) {
 	pgErr := castSQLError(err)
+	// Only this backend's own termination error is sent at most once. Other errors may use the same SQLSTATE, such as
+	// an exception raised by a function, and those are always sent.
+	if pgErr == backends.ErrAdminShutdown {
+		if h.sentTermination {
+			return
+		}
+		h.sentTermination = true
+	}
 	if sendErr := h.send(&pgproto3.ErrorResponse{
 		Severity: pgErr.Severity,
 		Code:     pgErr.Code,
 		Message:  pgErr.Message,
 	}); sendErr != nil {
+		if h.terminated() {
+			// Writes to a terminated backend's client are bounded, so they're expected to fail when the client is not
+			// reading. The connection is closing regardless, so there's no error to report.
+			return
+		}
 		panic(sendErr)
 	}
 }
