@@ -76,7 +76,7 @@ func (p PgStatActivityHandler) RowIter(ctx *sql.Context, partition sql.Partition
 			}
 
 			iter.waitEvents[lock.SessionID] = "tuple"
-			if lock.Target.WholeTable {
+			if lock.LockTarget.WholeTable {
 				iter.waitEvents[lock.SessionID] = "relation"
 			}
 		}

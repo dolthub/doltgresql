@@ -152,6 +152,21 @@ func TestRowLocks(t *testing.T) {
 			},
 		},
 		{
+			Name: "updating a secondary unique key blocks on FOR KEY SHARE",
+			SetUpScript: []string{
+				"CREATE TABLE u (pk INT PRIMARY KEY, code INT UNIQUE, v INT)",
+				"INSERT INTO u VALUES (1, 10, 100)",
+			},
+			Assertions: []ScriptTestAssertion{
+				{Query: "/* client a */ BEGIN", Expected: []sql.Row{}},
+				{Query: "/* client a */ SELECT * FROM u WHERE pk = 1 FOR KEY SHARE", Expected: []sql.Row{{1, 10, 100}}},
+				{Query: "/* client b */ UPDATE u SET v = 101 WHERE pk = 1", Expected: []sql.Row{}},
+				{Query: "/* client b */ UPDATE u SET code = 11 WHERE pk = 1", ExpectedBlocking: true},
+				{Query: "/* client a */ COMMIT", Expected: []sql.Row{}},
+				{Query: "/* client b */ SELECT * FROM u WHERE pk = 1", Expected: []sql.Row{{1, 11, 101}}},
+			},
+		},
+		{
 			Name:        "NOWAIT fails and SKIP LOCKED leaves out a row that is locked",
 			SetUpScript: rowLockSetup,
 			Assertions: []ScriptTestAssertion{

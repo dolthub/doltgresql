@@ -67,7 +67,7 @@ func (p PgLocksHandler) RowIter(ctx *sql.Context, partition sql.Partition) (sql.
 	rows := make([]sql.Row, len(locks))
 	for i, lock := range locks {
 		lockType := "tuple"
-		if lock.Target.WholeTable {
+		if lock.LockTarget.WholeTable {
 			lockType = "relation"
 		}
 
