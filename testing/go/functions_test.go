@@ -7791,14 +7791,57 @@ ORDER BY sp.r, pg_type.oid DESC;`,
 			},
 			{
 				Name: "nested generate_series",
-				// Nested SRF expressions cause an infinite loop, skipped in regression tests.
-				// Challenging to fix with the current expression eval architecture and very marginal as a use case.
-				Skip: true,
+				SetUpScript: []string{
+					`CREATE TABLE nested_srf (a INT PRIMARY KEY)`,
+					`INSERT INTO nested_srf VALUES (1), (2)`,
+				},
 				Assertions: []ScriptTestAssertion{
 					{
 						Query: `SELECT generate_series(1, generate_series(1, 3))`,
 						Expected: []sql.Row{
 							{1}, {1}, {2}, {1}, {2}, {3},
+						},
+					},
+					{
+						Query: `SELECT generate_series(1, generate_series(1, generate_series(1, 2)))`,
+						Expected: []sql.Row{
+							{1}, {1}, {1}, {2},
+						},
+					},
+					{
+						// Set-returning functions at the same level are evaluated in lockstep, with NULL once exhausted
+						Query: `SELECT generate_series(1, generate_series(1, 3)), generate_series(1, 2)`,
+						Expected: []sql.Row{
+							{1, 1}, {1, 2}, {2, 2}, {1, nil}, {2, nil}, {3, nil},
+						},
+					},
+					{
+						Query: `SELECT generate_series(1, generate_series(1, 3)) AS x, 'a' AS y`,
+						Expected: []sql.Row{
+							{1, "a"}, {1, "a"}, {2, "a"}, {1, "a"}, {2, "a"}, {3, "a"},
+						},
+					},
+					{
+						Query: `SELECT generate_series(1, generate_series(1, 2) + 1) * 10`,
+						Expected: []sql.Row{
+							{10}, {20}, {10}, {20}, {30},
+						},
+					},
+					{
+						Query:    `SELECT generate_series(1, generate_series(3, 1))`,
+						Expected: []sql.Row{},
+					},
+					{
+						Query: `SELECT a, generate_series(a, generate_series(a, a + 1)) FROM nested_srf ORDER BY a`,
+						Expected: []sql.Row{
+							{1, 1}, {1, 1}, {1, 2}, {2, 2}, {2, 2}, {2, 3},
+						},
+					},
+					{
+						// Rows inside a correlated subquery are prefixed with the outer row
+						Query: `SELECT a, (SELECT sum(g) FROM (SELECT generate_series(a, generate_series(a, a + 1)) AS g) s) FROM nested_srf ORDER BY a`,
+						Expected: []sql.Row{
+							{1, 4}, {2, 7},
 						},
 					},
 				},
