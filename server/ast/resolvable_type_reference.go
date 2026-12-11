@@ -144,7 +144,11 @@ func nodeResolvableTypeReference(ctx *Context, typ tree.ResolvableTypeReference,
 			case oid.T_int8:
 				doltgresType = pgtypes.Int64
 			case oid.T_interval:
-				doltgresType = pgtypes.Interval
+				metadata, err := columnType.IntervalTypeMetadata()
+				if err != nil {
+					return nil, nil, err
+				}
+				doltgresType = pgtypes.Interval.WithAttTypMod(types.IntervalTypmod(metadata))
 			case oid.T_json:
 				doltgresType = pgtypes.Json
 			case oid.T_jsonb:
@@ -181,13 +185,13 @@ func nodeResolvableTypeReference(ctx *Context, typ tree.ResolvableTypeReference,
 			case oid.T_tid:
 				doltgresType = pgtypes.Tid
 			case oid.T_time:
-				doltgresType = pgtypes.Time
+				doltgresType = timeFamilyType(pgtypes.Time, columnType)
 			case oid.T_timestamp:
-				doltgresType = pgtypes.Timestamp
+				doltgresType = timeFamilyType(pgtypes.Timestamp, columnType)
 			case oid.T_timestamptz:
-				doltgresType = pgtypes.TimestampTZ
+				doltgresType = timeFamilyType(pgtypes.TimestampTZ, columnType)
 			case oid.T_timetz:
-				doltgresType = pgtypes.TimeTZ
+				doltgresType = timeFamilyType(pgtypes.TimeTZ, columnType)
 			case oid.T_uuid:
 				doltgresType = pgtypes.Uuid
 			case oid.T_varchar:
@@ -245,6 +249,15 @@ func nodeResolvableTypeReference(ctx *Context, typ tree.ResolvableTypeReference,
 		Scale:   columnTypeScale,
 		Charset: "", // TODO
 	}, doltgresType, nil
+}
+
+// timeFamilyType returns the given time or timestamp type with the precision of the parsed type as its type modifier,
+// when that precision was given.
+func timeFamilyType(baseType *pgtypes.DoltgresType, columnType *types.T) *pgtypes.DoltgresType {
+	if !columnType.InternalType.TimePrecisionIsSet {
+		return baseType
+	}
+	return baseType.WithAttTypMod(columnType.Precision())
 }
 
 // typeModifierStrings converts parsed type modifier expressions to the strings that a typmodin function receives.

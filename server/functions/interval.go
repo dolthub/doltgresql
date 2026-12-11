@@ -22,6 +22,7 @@ import (
 
 	"github.com/dolthub/doltgresql/postgres/parser/duration"
 	"github.com/dolthub/doltgresql/postgres/parser/sem/tree"
+	"github.com/dolthub/doltgresql/postgres/parser/types"
 	"github.com/dolthub/doltgresql/server/functions/framework"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
@@ -127,8 +128,7 @@ var intervaltypmodout = framework.Function1{
 	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Int32},
 	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val any) (any, error) {
-		// TODO: implement interval fields and precision
-		return "", nil
+		return types.IntervalTypmodString(val.(int32)), nil
 	},
 }
 

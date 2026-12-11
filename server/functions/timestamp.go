@@ -132,10 +132,7 @@ var timestamptypmodout = framework.Function1{
 	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Int32},
 	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val any) (any, error) {
-		// TODO
-		// Precision = typmod & 0xFFFF
-		// Scale = (typmod >> 16) & 0xFFFF
-		return nil, nil
+		return fmt.Sprintf("(%d)", val.(int32)), nil
 	},
 }
 

@@ -148,6 +148,7 @@ func getRowFromColumn(ctx *sql.Context, curOrdPos int, col *sql.Column, catName,
 	charName, collName, charMaxLen, charOctetLen := getCharAndCollNamesAndCharMaxAndOctetLens(ctx, col.Type)
 	numericPrecision, numericPrecisionRadix, numericScale := getColumnPrecisionAndScale(col.Type)
 	datetimePrecision := getDatetimePrecision(col.Type)
+	intervalType := getIntervalType(col.Type)
 
 	displayedDefault, err := postgresColumnDefault(ctx, col.Default)
 	if err != nil {
@@ -192,7 +193,7 @@ func getRowFromColumn(ctx *sql.Context, curOrdPos int, col *sql.Column, catName,
 		numericPrecisionRadix, // numeric_precision_radix
 		numericScale,          // numeric_scale
 		datetimePrecision,     // datetime_precision
-		nil,                   // interval_type TODO
+		intervalType,          // interval_type
 		nil,                   // interval_precision TODO
 		nil,                   // character_set_catalog TODO
 		nil,                   // character_set_schema TODO
@@ -403,7 +404,8 @@ func getCharAndCollNamesAndCharMaxAndOctetLens(ctx *sql.Context, colType sql.Typ
 
 	switch t := colType.(type) {
 	case *pgtypes.DoltgresType:
-		if t.TypCategory == pgtypes.TypeCategory_StringTypes {
+		switch t.TypCategory {
+		case pgtypes.TypeCategory_StringTypes:
 			tm := t.GetAttTypMod()
 			if tm == -1 {
 				charOctetLen = int32(maxCharacterOctetLength)
@@ -412,22 +414,42 @@ func getCharAndCollNamesAndCharMaxAndOctetLens(ctx *sql.Context, colType sql.Typ
 				charOctetLen = l * 4
 				charMaxLen = l
 			}
+		case pgtypes.TypeCategory_BitStringTypes:
+			// The typmod of a bit string is its length in bits
+			if tm := t.GetAttTypMod(); tm != -1 {
+				charMaxLen = tm
+			}
 		}
 	}
 
 	return charName, collName, charMaxLen, charOctetLen
 }
 
+// getDatetimePrecision returns the fractional seconds precision of a date, time, timestamp or interval type.
 func getDatetimePrecision(colType sql.Type) interface{} {
 	if dgType, ok := colType.(*pgtypes.DoltgresType); ok {
 		switch dgType.ID {
 		case pgtypes.Date.ID:
 			return int32(0)
 		case pgtypes.Time.ID, pgtypes.TimeTZ.ID, pgtypes.Timestamp.ID, pgtypes.TimestampTZ.ID:
-			// TODO: TIME length not yet supported
+			if tm := dgType.GetAttTypMod(); tm >= 0 {
+				return tm
+			}
 			return int32(6)
+		case pgtypes.Interval.ID:
+			return partypes.IntervalTypmodPrecision(dgType.GetAttTypMod())
 		default:
 			return nil
+		}
+	}
+	return nil
+}
+
+// getIntervalType returns the field restriction of an interval type, such as "DAY TO SECOND", or nil when it has none.
+func getIntervalType(colType sql.Type) interface{} {
+	if dgType, ok := colType.(*pgtypes.DoltgresType); ok && dgType.ID == pgtypes.Interval.ID {
+		if fields := partypes.IntervalTypmodFields(dgType.GetAttTypMod()); fields != "" {
+			return strings.ToUpper(fields)
 		}
 	}
 	return nil
