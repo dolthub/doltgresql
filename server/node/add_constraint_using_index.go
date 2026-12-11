@@ -25,8 +25,7 @@ import (
 
 // AddConstraintUsingIndex handles the ALTER TABLE ... ADD [CONSTRAINT name] UNIQUE USING INDEX index statement, which
 // promotes an existing unique index to a unique constraint. Unique indexes are already reported as unique constraints,
-// so this renames the index to the constraint name, as PostgreSQL does. The target table and index are resolved and
-// validated at analysis time by the resolveTableForDDL analyzer rule.
+// so this renames the index to the constraint name.
 type AddConstraintUsingIndex struct {
 	IfExists       bool
 	DbName         string
@@ -48,14 +47,14 @@ var _ sql.ExecSourceRel = (*AddConstraintUsingIndex)(nil)
 var _ vitess.Injectable = (*AddConstraintUsingIndex)(nil)
 
 // NewAddConstraintUsingIndex returns a new *AddConstraintUsingIndex. An empty |constraintName| keeps the index name.
-func NewAddConstraintUsingIndex(ifExists bool, dbName, schemaName, tableName, constraintName, indexName string) *AddConstraintUsingIndex {
+func NewAddConstraintUsingIndex(dbName, schemaName, tableName, constraintName, indexName string, ifExists bool) *AddConstraintUsingIndex {
 	return &AddConstraintUsingIndex{
-		IfExists:       ifExists,
 		DbName:         dbName,
 		SchemaName:     schemaName,
 		TableName:      tableName,
 		ConstraintName: constraintName,
 		IndexName:      indexName,
+		IfExists:       ifExists,
 	}
 }
 

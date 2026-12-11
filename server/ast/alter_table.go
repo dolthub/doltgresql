@@ -272,12 +272,12 @@ func nodeAlterTableConstraintUsingIndex(ctx *Context, node *tree.AlterTableConst
 	}
 	return vitess.InjectedStatement{
 		Statement: pgnodes.NewAddConstraintUsingIndex(
-			ifExists,
 			tableName.DbQualifier.String(),
 			tableName.SchemaQualifier.String(),
 			tableName.Name.String(),
 			bareIdentifier(node.Constraint),
 			node.Index.Object(),
+			ifExists,
 		),
 		Children: nil,
 	}, nil
