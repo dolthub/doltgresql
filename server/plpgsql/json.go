@@ -21,6 +21,7 @@ import (
 
 	"github.com/cockroachdb/errors"
 
+	"github.com/dolthub/doltgresql/postgres/parser/lex"
 	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
 )
 
@@ -646,7 +647,7 @@ func (stmt *plpgSQL_stmt_foreach_a) Convert(datums datumNames) (block Block, err
 	}
 	if stmt.Slice > 0 {
 		checks := []Statement{
-			If{Condition: fmt.Sprintf("CAST(pg_typeof(%s) AS TEXT) LIKE '%%[]'", QuoteIdentifier(varName)), GotoOffset: 2},
+			If{Condition: fmt.Sprintf("CAST(pg_typeof(%s) AS TEXT) LIKE '%%[]'", lex.QuoteIdent(varName)), GotoOffset: 2},
 			Raise{
 				Level:    NoticeLevelException.String(),
 				Message:  "FOREACH ... SLICE loop variable must be of an array type",
@@ -676,7 +677,7 @@ func (stmt *plpgSQL_stmt_fori) Convert(datums datumNames) (block Block, err erro
 	// The name is already in its declared form, so it is quoted where it goes into generated SQL rather
 	// than mentioned bare, which would fold away any capitals a quoted declaration gave it. Assignment
 	// targets take the plain name, since those are matched against the stack rather than parsed as SQL.
-	quotedVarName := QuoteIdentifier(varName)
+	quotedVarName := lex.QuoteIdent(varName)
 
 	// Extract bound and step expressions
 	lowerExpr := "1"

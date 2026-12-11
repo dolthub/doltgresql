@@ -21,6 +21,7 @@ import (
 
 	"github.com/dolthub/go-mysql-server/sql"
 
+	"github.com/dolthub/doltgresql/postgres/parser/lex"
 	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
 	"github.com/dolthub/doltgresql/postgres/parser/pgerror"
 	"github.com/dolthub/doltgresql/server/functions/framework"
@@ -119,7 +120,7 @@ var format_text = framework.Function1N{
 				str = output.ToString()
 				switch conversion {
 				case 'I':
-					str = quoteTypeIdentifier(str)
+					str = lex.QuoteIdentIfNeeded(str)
 				case 'L':
 					str = quoteLiteral(str)
 				}

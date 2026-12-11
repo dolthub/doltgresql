@@ -21,6 +21,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 
 	"github.com/dolthub/doltgresql/core/id"
+	"github.com/dolthub/doltgresql/postgres/parser/lex"
 	"github.com/dolthub/doltgresql/server/auth"
 	"github.com/dolthub/doltgresql/server/functions/framework"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
@@ -92,7 +93,7 @@ var regroleout = framework.Function1{
 				exists = auth.RoleExists(roleName)
 			})
 			if exists {
-				return quoteTypeIdentifier(roleName), nil
+				return lex.QuoteIdentIfNeeded(roleName), nil
 			}
 		} else if id.Cache().ToOID(input) == 0 {
 			return "-", nil

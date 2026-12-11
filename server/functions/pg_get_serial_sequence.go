@@ -15,8 +15,6 @@
 package functions
 
 import (
-	"strings"
-
 	"github.com/cockroachdb/errors"
 	"github.com/dolthub/dolt/go/libraries/doltcore/doltdb"
 	"github.com/dolthub/dolt/go/libraries/doltcore/sqle/dsess"
@@ -24,6 +22,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 
 	"github.com/dolthub/doltgresql/core"
+	"github.com/dolthub/doltgresql/postgres/parser/lex"
 	"github.com/dolthub/doltgresql/server/functions/framework"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
@@ -52,12 +51,9 @@ var pg_get_serial_sequence_text_text = framework.Function2{
 		}
 
 		// Parse out the schema if one was supplied
-		schemaName := ""
-		if strings.Contains(tableName, ".") {
-			schemaName, tableName, err = ParseRelationName(ctx, tableName)
-			if err != nil {
-				return nil, err
-			}
+		schemaName, tableName, err := ParseRelationName(ctx, tableName)
+		if err != nil {
+			return nil, err
 		}
 
 		// Resolve the table's schema if it wasn't specified
@@ -117,7 +113,7 @@ var pg_get_serial_sequence_text_text = framework.Function2{
 		for _, sequence := range sequences {
 			if sequence.OwnerColumn == column.Name {
 				// pg_get_serial_sequence() always includes the schema name in its output
-				return schemaName + "." + sequence.Id.SequenceName(), nil
+				return lex.QuoteQualifiedIdentIfNeeded(schemaName, sequence.Id.SequenceName()), nil
 			}
 		}
 

@@ -23,6 +23,7 @@ import (
 
 	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/core/id"
+	"github.com/dolthub/doltgresql/postgres/parser/lex"
 	"github.com/dolthub/doltgresql/server/functions/framework"
 	"github.com/dolthub/doltgresql/server/settings"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
@@ -155,45 +156,30 @@ var regclassout = framework.Function1{
 		if input.Section() == id.Section_OID {
 			return input.Segment(0), nil
 		}
+		// A relation in a schema on the search path is named without its schema. Names are quoted where needed, so
+		// that the output can be read back as regclass input.
+		qualify := func(schemaName string, name string) string {
+			if _, ok := schemasMap[schemaName]; ok {
+				return lex.QuoteIdentIfNeeded(name)
+			}
+			return lex.QuoteQualifiedIdentIfNeeded(schemaName, name)
+		}
 		var output string
 		err = RunCallback(ctx, input, Callbacks{
 			Index: func(ctx *sql.Context, schema ItemSchema, table ItemTable, index ItemIndex) (cont bool, err error) {
-				output = index.Item.ID()
-				if output == "PRIMARY" {
-					schemaName := schema.Item.SchemaName()
-					if _, ok := schemasMap[schemaName]; ok {
-						output = fmt.Sprintf("%s_pkey", index.Item.Table())
-					} else {
-						output = fmt.Sprintf("%s.%s_pkey", schemaName, index.Item.Table())
-					}
-				}
+				output = qualify(schema.Item.SchemaName(), IndexName(index.Item))
 				return false, nil
 			},
 			Sequence: func(ctx *sql.Context, schema ItemSchema, sequence ItemSequence) (cont bool, err error) {
-				schemaName := schema.Item.SchemaName()
-				if _, ok := schemasMap[schemaName]; ok {
-					output = sequence.Item.Id.SequenceName()
-				} else {
-					output = fmt.Sprintf("%s.%s", schemaName, sequence.Item.Id.SequenceName())
-				}
+				output = qualify(schema.Item.SchemaName(), sequence.Item.Id.SequenceName())
 				return false, nil
 			},
 			Table: func(ctx *sql.Context, schema ItemSchema, table ItemTable) (cont bool, err error) {
-				schemaName := schema.Item.SchemaName()
-				if _, ok := schemasMap[schemaName]; ok {
-					output = table.Item.Name()
-				} else {
-					output = fmt.Sprintf("%s.%s", schemaName, table.Item.Name())
-				}
+				output = qualify(schema.Item.SchemaName(), table.Item.Name())
 				return false, nil
 			},
 			View: func(ctx *sql.Context, schema ItemSchema, view ItemView) (cont bool, err error) {
-				schemaName := schema.Item.SchemaName()
-				if _, ok := schemasMap[schemaName]; ok {
-					output = view.Item.Name
-				} else {
-					output = fmt.Sprintf("%s.%s", schemaName, view.Item.Name)
-				}
+				output = qualify(schema.Item.SchemaName(), view.Item.Name)
 				return false, nil
 			},
 		})

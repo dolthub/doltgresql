@@ -1490,7 +1490,7 @@ func TestFunctionsOID(t *testing.T) {
 				{
 					Query: `SELECT to_regclass('"Testing2"');`,
 					Expected: []sql.Row{
-						{"Testing2"},
+						{`"Testing2"`},
 					},
 				},
 				{
