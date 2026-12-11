@@ -55,6 +55,9 @@ func nodeAlterTable(ctx *Context, node *tree.AlterTable) (vitess.Statement, erro
 				Children: nil,
 			}, nil
 		}
+		if ucmd, ok := node.Cmds[0].(*tree.AlterTableConstraintUsingIndex); ok {
+			return nodeAlterTableConstraintUsingIndex(ctx, ucmd, tableName, node.IfExists)
+		}
 		if tcmd, ok := node.Cmds[0].(*tree.AlterTableAlterColumnType); ok && tcmd.Using != nil {
 			return nodeAlterTableAlterColumnTypeUsing(ctx, tcmd, tableName, node.IfExists)
 		}
@@ -187,6 +190,8 @@ func nodeAlterTableCmds(
 			unsupportedWarnings = append(unsupportedWarnings, fmt.Sprintf("ALTER TABLE %s OWNER TO %s", tableName.String(), cmd.Owner))
 		case *tree.AlterTableComputed:
 			return nil, nil, errors.New("This command does not currently support multiple actions in one statement")
+		case *tree.AlterTableConstraintUsingIndex:
+			return nil, nil, errors.New("ALTER TABLE ... ADD CONSTRAINT ... USING INDEX is not yet supported in a multi-action ALTER TABLE statement")
 		case *tree.AlterTableSetStatistics:
 			// is unsupported and ignored
 		case *tree.AlterTableRowLevelSecurity:
@@ -247,6 +252,35 @@ func nodeAlterTableAddConstraint(
 		return nil, errors.Errorf("ALTER TABLE with unsupported constraint "+
 			"definition type %T", node)
 	}
+}
+
+// nodeAlterTableConstraintUsingIndex handles the ALTER TABLE ... ADD [CONSTRAINT name] { UNIQUE | PRIMARY KEY } USING
+// INDEX command. Only UNIQUE is currently supported.
+func nodeAlterTableConstraintUsingIndex(ctx *Context, node *tree.AlterTableConstraintUsingIndex, tableName vitess.TableName, ifExists bool) (vitess.Statement, error) {
+	if !node.IsUnique {
+		return nil, errors.Errorf("ALTER TABLE ... ADD PRIMARY KEY USING INDEX is not yet supported")
+	}
+	if tree.IsDeferrable(node.Deferrable, node.Initially) {
+		return nil, errors.Errorf("DEFERRABLE constraints are not yet supported")
+	}
+	if node.Index == nil {
+		return nil, errors.Errorf("index name must be specified")
+	}
+	// PostgreSQL requires an unqualified index name, which must be in the same schema as the table
+	if node.Index.NumParts > 1 {
+		return nil, errors.Errorf("index name cannot be qualified")
+	}
+	return vitess.InjectedStatement{
+		Statement: pgnodes.NewAddConstraintUsingIndex(
+			tableName.DbQualifier.String(),
+			tableName.SchemaQualifier.String(),
+			tableName.Name.String(),
+			bareIdentifier(node.Constraint),
+			node.Index.Object(),
+			ifExists,
+		),
+		Children: nil,
+	}, nil
 }
 
 // bareIdentifier returns the string representation of a name without any quoting

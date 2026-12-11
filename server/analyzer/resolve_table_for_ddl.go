@@ -79,9 +79,57 @@ func resolveTableForDDL(ctx *sql.Context, a *analyzer.Analyzer, n sql.Node, scop
 			return n, transform.SameTree, nil
 		}
 		return node.WithResolvedTable(tbl), transform.NewTree, nil
+	case *pgnodes.AddConstraintUsingIndex:
+		if node.Resolved() {
+			return n, transform.SameTree, nil
+		}
+		return resolveAddConstraintUsingIndex(ctx, node)
 	default:
 		return n, transform.SameTree, nil
 	}
+}
+
+// resolveAddConstraintUsingIndex resolves the target table of an ALTER TABLE ... ADD CONSTRAINT ... USING INDEX
+// statement, and validates that the named index on that table can back a unique constraint.
+func resolveAddConstraintUsingIndex(ctx *sql.Context, node *pgnodes.AddConstraintUsingIndex) (sql.Node, transform.TreeIdentity, error) {
+	tbl, schema, err := resolveTableUsingSearchPath(ctx, node.DbName, node.SchemaName, node.TableName)
+	if err != nil {
+		return nil, transform.SameTree, err
+	}
+	if tbl == nil {
+		if !node.IfExists {
+			return nil, transform.SameTree, sql.ErrTableNotFound.New(node.TableName)
+		}
+		return node.WithResolvedTable(nil, ""), transform.NewTree, nil
+	}
+	index, err := findTableIndex(ctx, tbl.UnderlyingTable(), node.IndexName)
+	if err != nil {
+		return nil, transform.SameTree, err
+	}
+	if index == nil {
+		return nil, transform.SameTree, errors.Errorf(`index "%s" does not exist`, node.IndexName)
+	}
+	if strings.EqualFold(index.ID(), "PRIMARY") {
+		return nil, transform.SameTree, errors.Errorf(`index "%s" is already associated with a constraint`, node.IndexName)
+	}
+	if !index.IsUnique() {
+		return nil, transform.SameTree, errors.Errorf(`"%s" is not a unique index`, node.IndexName)
+	}
+	if partial, ok := index.(sql.PartialIndex); ok && partial.Predicate() != "" {
+		return nil, transform.SameTree, errors.Errorf(`"%s" is a partial index`, node.IndexName)
+	}
+	// PostgreSQL renames the index to the constraint name, so the new name must be valid
+	if node.ConstraintName != "" && node.ConstraintName != index.ID() {
+		if _, ok := tbl.UnderlyingTable().(sql.IndexAlterableTable); !ok {
+			return nil, transform.SameTree, errors.Errorf(`table "%s" does not support renaming indexes`, tbl.Name())
+		}
+		if validator, ok := tables.WrapSqlDatabase(schema).(sql.SchemaObjectNameValidator); ok {
+			if _, err := validator.ValidateNewIndexName(ctx, node.ConstraintName, false); err != nil {
+				return nil, transform.SameTree, err
+			}
+		}
+	}
+	return node.WithResolvedTable(tbl, index.ID()), transform.NewTree, nil
 }
 
 // resolveTableUsingSearchPath resolves the named table, searching the schemas on the search path (or only the
@@ -190,18 +238,25 @@ func schemasOnSearchPath(ctx *sql.Context, dbName, schemaName string) ([]sql.Dat
 
 // tableHasIndex returns whether the given table has an index with the given name (compared case-insensitively).
 func tableHasIndex(ctx *sql.Context, tbl sql.Table, indexName string) (bool, error) {
+	index, err := findTableIndex(ctx, tbl, indexName)
+	return index != nil, err
+}
+
+// findTableIndex returns the index on the given table with the given name (compared case-insensitively), or nil if
+// the table has no such index.
+func findTableIndex(ctx *sql.Context, tbl sql.Table, indexName string) (sql.Index, error) {
 	idxTbl, ok := tbl.(sql.IndexAddressableTable)
 	if !ok {
-		return false, nil
+		return nil, nil
 	}
 	indexes, err := idxTbl.GetIndexes(ctx)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	for _, index := range indexes {
 		if strings.EqualFold(index.ID(), indexName) {
-			return true, nil
+			return index, nil
 		}
 	}
-	return false, nil
+	return nil, nil
 }
