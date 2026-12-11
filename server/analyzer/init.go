@@ -23,6 +23,7 @@ import (
 
 	"github.com/dolthub/doltgresql/core"
 	pgexpression "github.com/dolthub/doltgresql/server/expression"
+	"github.com/dolthub/doltgresql/server/functions"
 )
 
 // IDs are basically arbitrary, we just need to ensure that they do not conflict with existing IDs
@@ -154,6 +155,8 @@ func initEngine() {
 	expression.DefaultExpressionFactory = pgexpression.PostgresExpressionFactory{}
 
 	expression.SplitConjunction = splitConjunction
+	// Literals are persisted in their string form and re-parsed by the Postgres parser
+	expression.QuoteStringLiteral = functions.QuoteStringLiteral
 }
 
 // postgresOnlyAggregateFuncNames holds Postgres aggregate functions with no MySQL equivalent. Every name
