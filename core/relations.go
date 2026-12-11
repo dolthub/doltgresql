@@ -15,6 +15,8 @@
 package core
 
 import (
+	"fmt"
+
 	"github.com/cockroachdb/errors"
 	"github.com/dolthub/dolt/go/libraries/doltcore/doltdb"
 	"github.com/dolthub/dolt/go/libraries/doltcore/sqle/dsess"
@@ -97,4 +99,30 @@ func GetRelationTypeFromRoot(ctx *sql.Context, schema string, relation string, r
 	}
 	// TODO: the rest of the relations
 	return RelationType_DoesNotExist, nil
+}
+
+// maxSequenceAutoNames is the maximum number of otherwise-identical sequence names that can be generated before
+// resulting in an error. Under normal operation, sequence names should be automatically cleaned up when their table
+// gets dropped, so except in extremely unusual circumstances this limit should never be reached. If it is, it's
+// probably an indicator of a bug in sequence cleanup (or an extremely large schema).
+const maxSequenceAutoNames = 10_000
+
+// GenerateSequenceName returns an unused name of the form `<table>_<column>_seq` for a sequence owned by the given
+// column, such as for a SERIAL or identity column, adding a number suffix when the name is already taken.
+func GenerateSequenceName(ctx *sql.Context, schema string, tableName string, columnName string) (string, error) {
+	baseName := fmt.Sprintf("%s_%s_seq", tableName, columnName)
+	for i := 0; i <= maxSequenceAutoNames; i++ {
+		name := baseName
+		if i > 0 {
+			name = fmt.Sprintf("%s%d", baseName, i)
+		}
+		relationType, err := GetRelationType(ctx, schema, name)
+		if err != nil {
+			return "", err
+		}
+		if relationType == RelationType_DoesNotExist {
+			return name, nil
+		}
+	}
+	return "", errors.Errorf("sequence name for column \"%s\" of relation \"%s\" reached max iterations", columnName, tableName)
 }
