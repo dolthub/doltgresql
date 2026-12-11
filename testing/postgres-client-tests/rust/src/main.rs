@@ -35,7 +35,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		.await?;
 	println!("exists={exists}");
 
-	sqlx::query("DROP TABLE IF EXISTS users, events;")
+	sqlx::query(r#"DROP TABLE IF EXISTS users, events, l, r, "a.b", a;"#)
 		.execute(&pool)
 		.await?;
 
@@ -97,6 +97,50 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		.await?;
 	assert_eq!(desc_insert.columns().len(), 1);
 	assert_eq!(desc_insert.columns()[0].name(), "id");
+
+	sqlx::query("CREATE TABLE l (id INT PRIMARY KEY, v INT NOT NULL);")
+		.execute(&pool)
+		.await?;
+	sqlx::query("CREATE TABLE r (id INT PRIMARY KEY, v INT NOT NULL);")
+		.execute(&pool)
+		.await?;
+	sqlx::query(r#"CREATE TABLE "a.b" (c INT NOT NULL);"#)
+		.execute(&pool)
+		.await?;
+	sqlx::query(r#"CREATE TABLE a ("b.c" INT NOT NULL);"#)
+		.execute(&pool)
+		.await?;
+
+	// Aliased columns in a LEFT JOIN must not confuse nullability inference.
+	let desc_aliased_join = pool
+		.describe(r#"SELECT l.id AS "r.v", r.v AS joined FROM l LEFT JOIN r ON l.id = r.id"#)
+		.await?;
+	assert_eq!(desc_aliased_join.columns().len(), 2);
+	assert_ne!(desc_aliased_join.nullable(0), Some(true));
+	assert_eq!(desc_aliased_join.nullable(1), Some(true));
+
+	// Derived table and CTE wrappers around a LEFT JOIN preserve outer-join nullability.
+	let desc_derived_join = pool
+		.describe("SELECT q.id, q.v FROM (SELECT l.id, r.v FROM l LEFT JOIN r ON l.id = r.id) q")
+		.await?;
+	assert_eq!(desc_derived_join.columns().len(), 2);
+	assert_ne!(desc_derived_join.nullable(0), Some(true));
+	assert_eq!(desc_derived_join.nullable(1), Some(true));
+
+	let desc_cte_join = pool
+		.describe("WITH q AS (SELECT l.id, r.v FROM l LEFT JOIN r ON l.id = r.id) SELECT q.id, q.v FROM q")
+		.await?;
+	assert_eq!(desc_cte_join.columns().len(), 2);
+	assert_ne!(desc_cte_join.nullable(0), Some(true));
+	assert_eq!(desc_cte_join.nullable(1), Some(true));
+
+	// Quoted dotted identifiers stay distinct ("a.b".c vs a."b.c").
+	let desc_dotted_join = pool
+		.describe(r#"SELECT "a.b".c, a."b.c" FROM "a.b" LEFT JOIN a ON "a.b".c = a."b.c""#)
+		.await?;
+	assert_eq!(desc_dotted_join.columns().len(), 2);
+	assert_ne!(desc_dotted_join.nullable(0), Some(true));
+	assert_eq!(desc_dotted_join.nullable(1), Some(true));
 
 	Ok(())
 }

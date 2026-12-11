@@ -45,6 +45,17 @@ func asExecute(query ConvertedQuery) (*node.Execute, bool) {
 	return exec, ok
 }
 
+// asExplain returns the EXPLAIN statement that the query holds, if it holds one.
+func asExplain(query ConvertedQuery) (*node.Explain, bool) {
+	injected, ok := query.AST.(sqlparser.InjectedStatement)
+	if !ok {
+		return nil, false
+	}
+
+	explain, ok := injected.Statement.(*node.Explain)
+	return explain, ok
+}
+
 // executePreparedStatement implements SQL EXECUTE for a prepared statement owned by this connection.
 func (h *ConnectionHandler) executePreparedStatement(exec *node.Execute, simpleQuery *simpleQueryExecution, formatCodes []int16) error {
 	preparedData, ok := h.state.extendedQueryObjects.preparedStatements[exec.Name]
@@ -119,7 +130,7 @@ func (h *ConnectionHandler) explainStatement(explain *node.Explain, query Conver
 		}
 	} else if explain.Statement != nil {
 		targetQueryStr = query.String
-		boundPlan, err := h.doltgresHandler.e.BoundQueryPlan(sqlCtx, query.String, explain.Statement, nil)
+		boundPlan, err := h.doltgresHandler.e.BoundQueryPlan(sqlCtx, query.String, explain.Statement, explain.Bindings)
 		if err != nil {
 			return castSQLError(err)
 		}

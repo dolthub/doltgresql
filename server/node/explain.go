@@ -18,16 +18,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 
 	"github.com/cockroachdb/errors"
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/transform"
 	vitess "github.com/dolthub/vitess/go/vt/sqlparser"
 
+	"github.com/dolthub/doltgresql/postgres/parser/lex"
 	"github.com/dolthub/doltgresql/postgres/parser/sem/tree"
+	pgexprs "github.com/dolthub/doltgresql/server/expression"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
 
@@ -37,6 +41,8 @@ type Explain struct {
 	Options   tree.ExplainOptions
 	Statement vitess.Statement
 	Execute   *Execute
+	// Bindings holds parameter values supplied via extended-protocol Bind when Statement has placeholders.
+	Bindings map[string]vitess.Expr
 }
 
 var _ sql.ExecSourceRel = (*Explain)(nil)
@@ -187,8 +193,9 @@ func formatPlanAsJSON(ctx *sql.Context, root sql.Node, verbose bool) (string, er
 
 // explainJSONBuilder translates a GMS sql.Node tree into PostgreSQL-style EXPLAIN JSON nodes.
 type explainJSONBuilder struct {
-	ctx     *sql.Context
-	verbose bool
+	ctx          *sql.Context
+	verbose      bool
+	subPlanCount int
 }
 
 // build recursively translates a GMS sql.Node into a PostgreSQL-style EXPLAIN JSON node.
@@ -223,15 +230,22 @@ func (b *explainJSONBuilder) build(n sql.Node, parentRel string) *explainJSONPla
 			res = b.build(child, parentRel)
 		}
 
-		if b.verbose {
-			res.Output = explainSchemaOutputs(b.ctx, proj.Schema(b.ctx))
-		}
-
 		// When GMS stacks Project(Project(child)), the inner Project may have already attached the
 		// same scalar subquery SubPlans to res. Only attach SubPlans from the outer Project if
 		// none were already attached by an unwrapped child Project.
-		if _, childIsProject := child.(*plan.Project); !childIsProject || !hasSubPlan(res) {
+		subPlanStart := b.subPlanCount
+		if _, childIsProject := child.(*plan.Project); childIsProject && hasSubPlan(res) {
+			subPlanStart = b.subPlanCount - countSubPlans(res)
+		} else {
 			b.appendExpressionSubPlans(res, proj.Projections)
+		}
+
+		if b.verbose {
+			if sa := findFlattenedSubqueryAlias(child, res); sa != nil {
+				res.Output = b.remapSubqueryOutputs(proj.Projections, sa.Schema(b.ctx), res.Output, subPlanStart)
+			} else {
+				res.Output = b.explainProjectionOutputs(proj.Projections, subPlanStart)
+			}
 		}
 
 		return res
@@ -305,6 +319,17 @@ func (b *explainJSONBuilder) build(n sql.Node, parentRel string) *explainJSONPla
 
 		return res
 	case *plan.SubqueryAlias:
+		// Flatten top-level derived table / CTE wrappers that simply wrap a join so the
+		// underlying join structure and output expressions remain visible (matching Postgres).
+		if parentRel == "" && typed.Child != nil {
+			if _, isRec := typed.Child.(*plan.RecursiveCte); !isRec {
+				innerPlan := b.build(typed.Child, "")
+				if innerPlan.JoinType != "" {
+					return innerPlan
+				}
+			}
+		}
+
 		res.NodeType = "Subquery Scan"
 		res.Alias = typed.Name()
 		if typed.Child != nil {
@@ -445,13 +470,19 @@ func appendExplainFilter(res *explainJSONPlan, expr sql.Expression) {
 
 // hasSubPlan reports whether res already has any SubPlan child attached.
 func hasSubPlan(res *explainJSONPlan) bool {
+	return countSubPlans(res) > 0
+}
+
+// countSubPlans returns the number of SubPlan children directly attached to res.
+func countSubPlans(res *explainJSONPlan) int {
+	count := 0
 	for _, p := range res.Plans {
 		if p.ParentRelationship == "SubPlan" {
-			return true
+			count++
 		}
 	}
 
-	return false
+	return count
 }
 
 // appendExpressionSubPlans inspects expressions for nested scalar subqueries and appends them to
@@ -464,12 +495,146 @@ func (b *explainJSONBuilder) appendExpressionSubPlans(res *explainJSONPlan, expr
 
 		transform.InspectExpr(b.ctx, expr, func(_ *sql.Context, e sql.Expression) bool {
 			if sq, ok := e.(*plan.Subquery); ok && sq.Query != nil {
+				b.subPlanCount++
 				res.Plans = append(res.Plans, b.build(sq.Query, "SubPlan"))
 			}
 
 			return false
 		})
 	}
+}
+
+// findFlattenedSubqueryAlias returns the *plan.SubqueryAlias directly underneath a Project (possibly
+// separated by transparent wrappers or Filter) when that SubqueryAlias was flattened into a join plan.
+func findFlattenedSubqueryAlias(n sql.Node, built *explainJSONPlan) *plan.SubqueryAlias {
+	if built == nil || built.NodeType == "Subquery Scan" || built.JoinType == "" {
+		return nil
+	}
+
+	for n != nil {
+		switch typed := n.(type) {
+		case *ContextRootFinalizer:
+			n = typed.Child()
+		case *plan.CachedResults:
+			n = typed.Child
+		case *plan.Filter:
+			n = typed.Child
+		case *plan.SubqueryAlias:
+			return typed
+		default:
+			return nil
+		}
+	}
+
+	return nil
+}
+
+// remapSubqueryOutputs maps outer Project expressions referencing a flattened SubqueryAlias back
+// to the underlying join's output expressions so outer-join nullability inference matches Postgres.
+func (b *explainJSONBuilder) remapSubqueryOutputs(
+	exprs []sql.Expression,
+	subquerySchema sql.Schema,
+	innerOutputs []string,
+	subPlanStart int,
+) []string {
+	if len(exprs) == 0 {
+		return nil
+	}
+
+	subPlanIdx := subPlanStart
+	outputs := make([]string, len(exprs))
+	for i, expr := range exprs {
+		unwrapped := unwrapExplainOutputExpr(b.ctx, expr)
+		if gf, ok := unwrapped.(*expression.GetField); ok {
+			if idx := findSubqueryColumnIndex(gf, subquerySchema); idx >= 0 && idx < len(innerOutputs) {
+				outputs[i] = innerOutputs[idx]
+				continue
+			}
+		}
+
+		outputs[i] = b.formatExplainExpr(expr, &subPlanIdx)
+	}
+
+	return outputs
+}
+
+// findSubqueryColumnIndex finds the position of a GetField within a SubqueryAlias's schema.
+func findSubqueryColumnIndex(gf *expression.GetField, schema sql.Schema) int {
+	if idx := gf.Index(); idx >= 0 && idx < len(schema) && strings.EqualFold(schema[idx].Name, gf.Name()) {
+		return idx
+	}
+
+	for i, col := range schema {
+		if strings.EqualFold(col.Name, gf.Name()) {
+			return i
+		}
+	}
+
+	return -1
+}
+
+// explainProjectionOutputs formats a Project node's expressions into PostgreSQL EXPLAIN VERBOSE
+// Output strings, unwrapping result aliases so underlying column expressions are preserved.
+func (b *explainJSONBuilder) explainProjectionOutputs(exprs []sql.Expression, subPlanStart int) []string {
+	if len(exprs) == 0 {
+		return nil
+	}
+
+	subPlanIdx := subPlanStart
+	outputs := make([]string, len(exprs))
+	for i, expr := range exprs {
+		outputs[i] = b.formatExplainExpr(expr, &subPlanIdx)
+	}
+
+	return outputs
+}
+
+// formatExplainExpr formats a single projection expression for EXPLAIN VERBOSE Output.
+func (b *explainJSONBuilder) formatExplainExpr(expr sql.Expression, subPlanIdx *int) string {
+	expr = unwrapExplainOutputExpr(b.ctx, expr)
+	switch e := expr.(type) {
+	case nil:
+		return ""
+	case *expression.GetField:
+		return formatExplainColumn(e.Table(), e.Name())
+	case *plan.Subquery:
+		*subPlanIdx++
+		return fmt.Sprintf("(SubPlan %d)", *subPlanIdx)
+	default:
+		return expr.String()
+	}
+}
+
+// unwrapExplainOutputExpr strips result aliases and redundant literal casts from a projection expression.
+func unwrapExplainOutputExpr(ctx *sql.Context, expr sql.Expression) sql.Expression {
+	for {
+		switch e := expr.(type) {
+		case *expression.Alias:
+			expr = e.Child
+			continue
+		case *pgexprs.ExplicitCast:
+			if lit, ok := e.Child().(*expression.Literal); ok && lit.Value() != nil {
+				if litType, ok := lit.Type(ctx).(*pgtypes.DoltgresType); ok {
+					if castType, ok := e.Type(ctx).(*pgtypes.DoltgresType); ok && litType.Equals(castType) {
+						expr = lit
+						continue
+					}
+				}
+			}
+		}
+
+		return expr
+	}
+}
+
+// formatExplainColumn formats a source-qualified column name using PostgreSQL identifier quoting,
+// or returns bare expression names unchanged.
+func formatExplainColumn(source, name string) string {
+	if source != "" {
+		return lex.QuoteIdentIfNeeded(source) + "." + lex.QuoteIdentIfNeeded(name)
+	}
+
+	return name
 }
 
 // explainTargetTableName finds the underlying table name for a DML destination or source tree.
@@ -578,11 +743,7 @@ func explainSchemaOutputs(ctx *sql.Context, schema sql.Schema) []string {
 
 	outputs := make([]string, len(schema))
 	for i, col := range schema {
-		if col.Source != "" {
-			outputs[i] = col.Source + "." + col.Name
-		} else {
-			outputs[i] = col.Name
-		}
+		outputs[i] = formatExplainColumn(col.Source, col.Name)
 	}
 
 	return outputs

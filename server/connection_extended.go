@@ -137,12 +137,21 @@ func (h *ConnectionHandler) handleParse(message *pgproto3.Parse) error {
 		return err
 	}
 	parsed := query.AST
+	explain, isExplainStmt := asExplain(query)
 	if declare, ok := asDeclareCursor(query); ok {
 		parsed = declare.Select
+	} else if isExplainStmt && explain.Statement != nil {
+		parsed = explain.Statement
 	}
 	parsedQuery, fields, err := h.doltgresHandler.ComPrepareParsed(ctx, h.mysqlConn, query.String, parsed)
 	if err != nil {
 		return err
+	}
+	if isExplainStmt && explain.Statement != nil {
+		fields, err = schemaToFieldDescriptions(ctx, explain.Schema(ctx), nil)
+		if err != nil {
+			return err
+		}
 	}
 	if parsedQuery == nil {
 		// Planning was deferred until Bind, so parameters without a client-specified type are treated as text.
@@ -156,8 +165,9 @@ func (h *ConnectionHandler) handleParse(message *pgproto3.Parse) error {
 		}
 		h.state.extendedQueryObjects.preparedStatements[message.Name] = preparedStatementData{
 			Query:            query,
+			ReturnFields:     fields,
 			BindVarTypes:     bindVarTypes,
-			DeferredPlanning: true,
+			DeferredPlanning: !isExplainStmt,
 		}
 		return h.send(&pgproto3.ParseComplete{})
 	}
@@ -297,7 +307,7 @@ func (h *ConnectionHandler) handleBind(message *pgproto3.Bind) error {
 	bvs, err := h.doltgresHandler.convertBindParameters(sqlCtx, preparedData.BindVarTypes, message.ParameterFormatCodes, message.Parameters)
 	if err != nil {
 		if printErrorStackTraces {
-			fmt.Printf("unable to convert bind params: %+v\n", err)
+			sqlCtx.GetLogger().Errorf("unable to convert bind params: %+v", err)
 		}
 
 		return err
@@ -332,6 +342,29 @@ func (h *ConnectionHandler) bindPreparedStatement(
 		return portalData{Query: query}, nil
 	}
 
+	if explain, ok := asExplain(preparedData.Query); ok && explain.Statement != nil {
+		boundExplain := *explain
+		boundExplain.Bindings = bvs
+		query := preparedData.Query
+		query.AST = sqlparser.InjectedStatement{Statement: &boundExplain}
+
+		fields, err := schemaToFieldDescriptions(sqlCtx, boundExplain.Schema(sqlCtx), resultFormatCodes)
+		if err != nil {
+			return portalData{}, err
+		}
+
+		extendedFormatCodes, err := extendFormatCodes(len(fields), resultFormatCodes)
+		if err != nil {
+			return portalData{}, err
+		}
+
+		return portalData{
+			Query:       query,
+			Fields:      fields,
+			FormatCodes: extendedFormatCodes,
+		}, nil
+	}
+
 	if exec, ok := asExecute(preparedData.Query); ok {
 		target, found := h.state.extendedQueryObjects.preparedStatements[exec.Name]
 		if !found {
@@ -344,9 +377,15 @@ func (h *ConnectionHandler) bindPreparedStatement(
 			return portalData{}, err
 		}
 
+		fields := make([]pgproto3.FieldDescription, len(target.ReturnFields))
+		copy(fields, target.ReturnFields)
+		for i := range fields {
+			fields[i].Format = extendedFormatCodes[i]
+		}
+
 		return portalData{
 			Query:       preparedData.Query,
-			Fields:      target.ReturnFields,
+			Fields:      fields,
 			FormatCodes: extendedFormatCodes,
 		}, nil
 	}
@@ -354,7 +393,7 @@ func (h *ConnectionHandler) bindPreparedStatement(
 	boundPlan, err := h.doltgresHandler.e.BoundQueryPlan(sqlCtx, preparedData.Query.String, preparedData.Query.AST, bvs)
 	if err != nil {
 		if printErrorStackTraces {
-			fmt.Printf("unable to bind query plan: %+v\n", err)
+			sqlCtx.GetLogger().Errorf("unable to bind query plan: %+v", err)
 		}
 
 		return portalData{}, err

@@ -145,7 +145,7 @@ func TestExplainJson(t *testing.T) {
     "Plan": {
       "Node Type": "Result",
       "Output": [
-        "value"
+        "1"
       ]
     }
   }
@@ -160,7 +160,22 @@ func TestExplainJson(t *testing.T) {
     "Plan": {
       "Node Type": "Result",
       "Output": [
-        "value"
+        "1"
+      ]
+    }
+  }
+]`},
+					},
+				},
+				{
+					Query: `EXPLAIN (VERBOSE, FORMAT JSON) SELECT 'hello';`,
+					Expected: []sql.Row{
+						{`[
+  {
+    "Plan": {
+      "Node Type": "Result",
+      "Output": [
+        "'hello'"
       ]
     }
   }
@@ -500,6 +515,212 @@ func TestExplainJson(t *testing.T) {
 ]`},
 					},
 				},
+				{
+					Query: `EXPLAIN (VERBOSE, FORMAT JSON) SELECT u.id AS "t.label", t.label AS joined FROM users u LEFT JOIN tasks t ON u.id = t.user_id;`,
+					Expected: []sql.Row{
+						{`[
+  {
+    "Plan": {
+      "Node Type": "Merge Join",
+      "Join Type": "Left",
+      "Output": [
+        "u.id",
+        "t.label"
+      ],
+      "Plans": [
+        {
+          "Node Type": "Index Scan",
+          "Parent Relationship": "Outer",
+          "Index Name": "PRIMARY",
+          "Relation Name": "users",
+          "Alias": "u",
+          "Output": [
+            "u.id"
+          ]
+        },
+        {
+          "Node Type": "Index Scan",
+          "Parent Relationship": "Inner",
+          "Index Name": "idx_tasks_user",
+          "Relation Name": "tasks",
+          "Alias": "t",
+          "Output": [
+            "t.user_id",
+            "t.label"
+          ]
+        }
+      ]
+    }
+  }
+]`},
+					},
+				},
+			},
+		},
+		{
+			Name: "quoted identifiers and flattened outer-join subqueries",
+			SetUpScript: append(append([]string{}, setup...),
+				`CREATE TABLE "a.b" (c INT NOT NULL);`,
+				`CREATE TABLE a ("b.c" INT NOT NULL);`,
+			),
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: `EXPLAIN (VERBOSE, FORMAT JSON) SELECT "a.b".c, a."b.c" FROM "a.b" LEFT JOIN a ON "a.b".c = a."b.c";`,
+					Expected: []sql.Row{
+						{`[
+  {
+    "Plan": {
+      "Node Type": "Nested Loop",
+      "Join Type": "Left",
+      "Output": [
+        "\"a.b\".c",
+        "a.\"b.c\""
+      ],
+      "Plans": [
+        {
+          "Node Type": "Seq Scan",
+          "Parent Relationship": "Outer",
+          "Relation Name": "a.b",
+          "Alias": "a.b",
+          "Output": [
+            "\"a.b\".c"
+          ]
+        },
+        {
+          "Node Type": "Seq Scan",
+          "Parent Relationship": "Inner",
+          "Relation Name": "a",
+          "Alias": "a",
+          "Output": [
+            "a.\"b.c\""
+          ]
+        }
+      ]
+    }
+  }
+]`},
+					},
+				},
+				{
+					Query: `EXPLAIN (VERBOSE, FORMAT JSON) SELECT q.id, q.label FROM (SELECT u.id, t.label FROM users u LEFT JOIN tasks t ON u.id = t.user_id) q;`,
+					Expected: []sql.Row{
+						{`[
+  {
+    "Plan": {
+      "Node Type": "Merge Join",
+      "Join Type": "Left",
+      "Output": [
+        "u.id",
+        "t.label"
+      ],
+      "Plans": [
+        {
+          "Node Type": "Index Scan",
+          "Parent Relationship": "Outer",
+          "Index Name": "PRIMARY",
+          "Relation Name": "users",
+          "Alias": "u",
+          "Output": [
+            "u.id"
+          ]
+        },
+        {
+          "Node Type": "Index Scan",
+          "Parent Relationship": "Inner",
+          "Index Name": "idx_tasks_user",
+          "Relation Name": "tasks",
+          "Alias": "t",
+          "Output": [
+            "t.user_id",
+            "t.label"
+          ]
+        }
+      ]
+    }
+  }
+]`},
+					},
+				},
+				{
+					Query: `EXPLAIN (VERBOSE, FORMAT JSON) WITH q AS (SELECT u.id, t.label FROM users u LEFT JOIN tasks t ON u.id = t.user_id) SELECT q.id, q.label FROM q;`,
+					Expected: []sql.Row{
+						{`[
+  {
+    "Plan": {
+      "Node Type": "Merge Join",
+      "Join Type": "Left",
+      "Output": [
+        "u.id",
+        "t.label"
+      ],
+      "Plans": [
+        {
+          "Node Type": "Index Scan",
+          "Parent Relationship": "Outer",
+          "Index Name": "PRIMARY",
+          "Relation Name": "users",
+          "Alias": "u",
+          "Output": [
+            "u.id"
+          ]
+        },
+        {
+          "Node Type": "Index Scan",
+          "Parent Relationship": "Inner",
+          "Index Name": "idx_tasks_user",
+          "Relation Name": "tasks",
+          "Alias": "t",
+          "Output": [
+            "t.user_id",
+            "t.label"
+          ]
+        }
+      ]
+    }
+  }
+]`},
+					},
+				},
+				{
+					Query: `EXPLAIN (VERBOSE, FORMAT JSON) SELECT q.joined, q.uid FROM (SELECT u.id AS uid, t.label AS joined FROM users u LEFT JOIN tasks t ON u.id = t.user_id) q;`,
+					Expected: []sql.Row{
+						{`[
+  {
+    "Plan": {
+      "Node Type": "Merge Join",
+      "Join Type": "Left",
+      "Output": [
+        "t.label",
+        "u.id"
+      ],
+      "Plans": [
+        {
+          "Node Type": "Index Scan",
+          "Parent Relationship": "Outer",
+          "Index Name": "PRIMARY",
+          "Relation Name": "users",
+          "Alias": "u",
+          "Output": [
+            "u.id"
+          ]
+        },
+        {
+          "Node Type": "Index Scan",
+          "Parent Relationship": "Inner",
+          "Index Name": "idx_tasks_user",
+          "Relation Name": "tasks",
+          "Alias": "t",
+          "Output": [
+            "t.user_id",
+            "t.label"
+          ]
+        }
+      ]
+    }
+  }
+]`},
+					},
+				},
 			},
 		},
 		{
@@ -639,14 +860,14 @@ func TestExplainJson(t *testing.T) {
       "Alias": "u",
       "Output": [
         "u.id",
-        "cnt"
+        "(SubPlan 1)"
       ],
       "Plans": [
         {
           "Node Type": "Aggregate",
           "Parent Relationship": "SubPlan",
           "Output": [
-            "count"
+            "count(1)"
           ],
           "Plans": [
             {
@@ -765,7 +986,7 @@ func TestExplainJson(t *testing.T) {
               "Parent Relationship": "Inner",
               "Alias": "nums",
               "Output": [
-                "n + 1"
+                "nums.n + 1"
               ],
               "Filter": "nums.n < 5"
             }
@@ -810,7 +1031,7 @@ func TestExplainJson(t *testing.T) {
               "Output": [
                 "count(1)",
                 "users.dept_id",
-                "cnt"
+                "count(1)"
               ],
               "Filter": "count(1) > 1",
               "Plans": [
@@ -903,7 +1124,7 @@ func TestExplainJson(t *testing.T) {
       "Node Type": "WindowAgg",
       "Output": [
         "users.id",
-        "row_number OVER (PARTITION BY dept_id ORDER BY id)"
+        "row_number() over ( partition by users.dept_id order by users.id asc)"
       ],
       "Plans": [
         {
@@ -1068,7 +1289,7 @@ func TestExplainAndExecutePreparedStatements(t *testing.T) {
     "Plan": {
       "Node Type": "Result",
       "Output": [
-        "value"
+        "1"
       ]
     }
   }
@@ -1257,7 +1478,7 @@ func TestExplainAndExecutePreparedStatements(t *testing.T) {
     "Plan": {
       "Node Type": "Result",
       "Output": [
-        "answer"
+        "42"
       ]
     }
   }
@@ -1460,4 +1681,112 @@ done:
 	require.Len(t, parsed[0].Plan.Plans, 2)
 	require.Equal(t, "Outer", parsed[0].Plan.Plans[0].ParentRelationship)
 	require.Equal(t, "Inner", parsed[0].Plan.Plans[1].ParentRelationship)
+}
+
+// TestExplainExtendedProtocolWireDetails verifies wire-level protocol behavior for:
+// 1) Binding EXECUTE with binary result formats and checking Describe(portal) format codes.
+// 2) Parsing, describing, binding, and executing parameterized EXPLAIN statements directly.
+func TestExplainExtendedProtocolWireDetails(t *testing.T) {
+	port, err := sql.GetEmptyPort()
+	require.NoError(t, err)
+	ctx, checkConn, controller := CreateServerWithPort(t, "postgres", port)
+	defer func() {
+		checkConn.Close(ctx)
+		controller.Stop()
+		require.NoError(t, controller.WaitForStop())
+	}()
+
+	wire := NewRawWireConnection(t, "localhost", port, "", "", 10*time.Second)
+	defer wire.Close()
+
+	// 1. Bind EXECUTE base with binary result format code and verify Describe(portal) advertises binary format.
+	require.NoError(t, wire.Send(t, &pgproto3.Parse{Name: "base", Query: "SELECT 42 AS answer"}))
+	require.NoError(t, wire.Send(t, &pgproto3.Parse{Name: "exec_base", Query: "EXECUTE base"}))
+	require.NoError(t, wire.Send(t, &pgproto3.Bind{
+		PreparedStatement: "exec_base",
+		ResultFormatCodes: []int16{1},
+	}))
+	require.NoError(t, wire.Send(t, &pgproto3.Describe{ObjectType: 'P', Name: ""}))
+	require.NoError(t, wire.Send(t, &pgproto3.Execute{}))
+	require.NoError(t, wire.Send(t, &pgproto3.Sync{}))
+
+	var portalFieldNames []string
+	var portalFieldFormats []int16
+	var execRows [][]byte
+	for {
+		msg, recvErr := wire.Receive(t)
+		require.NoError(t, recvErr)
+		switch m := msg.(type) {
+		case *pgproto3.ErrorResponse:
+			t.Fatalf("unexpected error executing binary EXECUTE: %s (%s)", m.Message, m.Code)
+		case *pgproto3.RowDescription:
+			for _, f := range m.Fields {
+				portalFieldNames = append(portalFieldNames, string(f.Name))
+				portalFieldFormats = append(portalFieldFormats, f.Format)
+			}
+		case *pgproto3.DataRow:
+			require.Len(t, m.Values, 1)
+			execRows = append(execRows, append([]byte(nil), m.Values[0]...))
+		case *pgproto3.ReadyForQuery:
+			goto afterExecBinary
+		}
+	}
+afterExecBinary:
+	require.Equal(t, []string{"answer"}, portalFieldNames)
+	require.Equal(t, []int16{1}, portalFieldFormats)
+	require.Equal(t, [][]byte{{0x00, 0x00, 0x00, 0x2a}}, execRows)
+
+	// 2. Parse + Describe + Bind + Execute parameterized EXPLAIN directly.
+	require.NoError(t, wire.Send(t, &pgproto3.Parse{
+		Name:  "explain_param",
+		Query: "EXPLAIN (VERBOSE, FORMAT JSON) SELECT $1::int",
+	}))
+	require.NoError(t, wire.Send(t, &pgproto3.Describe{ObjectType: 'S', Name: "explain_param"}))
+	require.NoError(t, wire.Send(t, &pgproto3.Bind{
+		PreparedStatement: "explain_param",
+		Parameters:        [][]byte{[]byte("42")},
+	}))
+	require.NoError(t, wire.Send(t, &pgproto3.Execute{}))
+	require.NoError(t, wire.Send(t, &pgproto3.Sync{}))
+
+	var paramOIDs []uint32
+	var explainFieldNames []string
+	var explainFieldOIDs []uint32
+	var explainRows [][]byte
+	for {
+		msg, recvErr := wire.Receive(t)
+		require.NoError(t, recvErr)
+		switch m := msg.(type) {
+		case *pgproto3.ErrorResponse:
+			t.Fatalf("unexpected error running parameterized EXPLAIN: %s (%s)", m.Message, m.Code)
+		case *pgproto3.ParameterDescription:
+			paramOIDs = append([]uint32(nil), m.ParameterOIDs...)
+		case *pgproto3.RowDescription:
+			for _, f := range m.Fields {
+				explainFieldNames = append(explainFieldNames, string(f.Name))
+				explainFieldOIDs = append(explainFieldOIDs, f.DataTypeOID)
+			}
+		case *pgproto3.DataRow:
+			require.Len(t, m.Values, 1)
+			explainRows = append(explainRows, append([]byte(nil), m.Values[0]...))
+		case *pgproto3.ReadyForQuery:
+			goto afterExplainParam
+		}
+	}
+afterExplainParam:
+	require.Equal(t, []uint32{23}, paramOIDs) // int4 OID
+	require.Equal(t, []string{"QUERY PLAN"}, explainFieldNames)
+	require.Equal(t, []uint32{114}, explainFieldOIDs) // json OID
+	require.Len(t, explainRows, 1)
+
+	var explainParsed []struct {
+		Plan struct {
+			NodeType string   `json:"Node Type"`
+			Output   []string `json:"Output"`
+		} `json:"Plan"`
+	}
+	require.NoError(t, json.Unmarshal(explainRows[0], &explainParsed))
+	require.Len(t, explainParsed, 1)
+	require.Equal(t, "Result", explainParsed[0].Plan.NodeType)
+	require.Equal(t, []string{"42"}, explainParsed[0].Plan.Output)
 }
