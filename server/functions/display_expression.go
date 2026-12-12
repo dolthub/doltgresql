@@ -239,7 +239,7 @@ func postgresConstantString(ctx *sql.Context, val any, typ *pgtypes.DoltgresType
 			(typ.ID == pgtypes.Numeric.ID && output[0] >= '0' && output[0] <= '9' && strings.ContainsAny(output, ".eE")) {
 			return output, nil
 		}
-		text = "'" + strings.ReplaceAll(output, "'", "''") + "'"
+		text = QuoteStringLiteral(output)
 	}
 	if !labeled || typ.ID == pgtypes.Unknown.ID {
 		return text, nil
@@ -249,4 +249,9 @@ func postgresConstantString(ctx *sql.Context, val any, typ *pgtypes.DoltgresType
 		return "", err
 	}
 	return text + "::" + typeName, nil
+}
+
+// QuoteStringLiteral returns |value| as a standard-conforming string literal, which keeps backslashes as written.
+func QuoteStringLiteral(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 }

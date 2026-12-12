@@ -2192,6 +2192,44 @@ ORDER BY schema_name, table_name;`,
 			},
 		},
 		{
+			// https://github.com/dolthub/doltgresql/issues/4116
+			Name: "string defaults with backslashes keep their value after table rewrites",
+			SetUpScript: []string{
+				`CREATE TABLE t (id INT PRIMARY KEY, a TEXT DEFAULT 'a\b', q TEXT DEFAULT E'\\''\\', g TEXT GENERATED ALWAYS AS (a || '\x') STORED, s TEXT, k TEXT, CONSTRAINT chk_k CHECK (k <> 'a\b'));`,
+				`ALTER TABLE t ADD COLUMN e TEXT DEFAULT E'a\\b';`,
+				`ALTER TABLE t ALTER COLUMN s SET DEFAULT 'a\b';`,
+				"ALTER TABLE t ADD COLUMN b INT DEFAULT 2;",
+				"ALTER TABLE t ADD COLUMN c INT DEFAULT 3;",
+				"CREATE INDEX t_a_idx ON t (a);",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "INSERT INTO t (id) VALUES (1) RETURNING a, q, g, s, e;",
+					Expected: []sql.Row{{`a\b`, `\'\`, `a\b\x`, `a\b`, `a\b`}},
+				},
+				{
+					Query:    "SELECT column_name, column_default FROM information_schema.columns WHERE table_name = 't' AND column_name IN ('a', 's', 'e') ORDER BY ordinal_position;",
+					Expected: []sql.Row{{"a", `'a\b'::text`}, {"s", `'a\b'::text`}, {"e", `'a\b'::text`}},
+				},
+				{
+					Query:    "SELECT generation_expression FROM information_schema.columns WHERE table_name = 't' AND column_name = 'g';",
+					Expected: []sql.Row{{`("a" || '\x')`}},
+				},
+				{
+					Query:    "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'chk_k';",
+					Expected: []sql.Row{{`chk_k CHECK "k" <> 'a\b' ENFORCED`}},
+				},
+				{
+					Query:       `INSERT INTO t (id, k) VALUES (2, 'a\b');`,
+					ExpectedErr: "Check constraint",
+				},
+				{
+					Query:    `INSERT INTO t (id, k) VALUES (3, 'a\\b') RETURNING k;`,
+					Expected: []sql.Row{{`a\\b`}},
+				},
+			},
+		},
+		{
 			Name: "ADD COLUMN NOT NULL without a default",
 			SetUpScript: []string{
 				"CREATE TABLE a (id INT PRIMARY KEY);",
