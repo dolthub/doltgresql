@@ -50,11 +50,42 @@ type Explain struct {
 	AsOf *AsOfClause
 }
 
+// ExplainFormat indicates the output format of an EXPLAIN statement.
+type ExplainFormat uint8
+
+const (
+	ExplainFormatText ExplainFormat = iota
+	ExplainFormatJSON
+	ExplainFormatXML
+	ExplainFormatYAML
+)
+
+var explainFormatStrings = [...]string{
+	ExplainFormatText: "TEXT",
+	ExplainFormatJSON: "JSON",
+	ExplainFormatXML:  "XML",
+	ExplainFormatYAML: "YAML",
+}
+
+func (f ExplainFormat) String() string {
+	if int(f) >= len(explainFormatStrings) {
+		panic(errors.AssertionFailedf("invalid ExplainFormat %d", f))
+	}
+	return explainFormatStrings[f]
+}
+
+// ExplainOption represents a single option name and optional value in an EXPLAIN statement.
+type ExplainOption struct {
+	Name  string
+	Value string
+}
+
 // ExplainOptions contains information about the options passed to an EXPLAIN
 // statement.
 type ExplainOptions struct {
-	Mode  ExplainMode
-	Flags [numExplainFlags + 1]bool
+	Mode         ExplainMode
+	Flags        [numExplainFlags + 1]bool
+	OutputFormat ExplainFormat
 }
 
 // ExplainMode indicates the mode of the explain. Currently there are two modes:
@@ -181,6 +212,10 @@ func (node *Explain) Format(ctx *FmtCtx) {
 				ctx.WriteString(", ")
 			}
 			ctx.WriteString(f.String())
+			if f == ExplainFlagFormat {
+				ctx.WriteByte(' ')
+				ctx.WriteString(node.OutputFormat.String())
+			}
 		}
 	}
 	if wroteFlag {
@@ -202,15 +237,12 @@ func (node *ExplainAnalyzeDebug) Format(ctx *FmtCtx) {
 	ctx.FormatNode(node.Statement)
 }
 
-// MakeExplain parses the EXPLAIN option strings and generates an explain
-// statement.
-func MakeExplain(options []string, stmt Statement) (Statement, error) {
-	for i := range options {
-		options[i] = strings.ToUpper(options[i])
-	}
+// MakeExplain parses the EXPLAIN options and generates an explain statement.
+func MakeExplain(options []ExplainOption, stmt Statement) (Statement, error) {
 	var opts ExplainOptions
-	for _, opt := range options {
-		opt = strings.ToUpper(opt)
+	for _, option := range options {
+		opt := strings.ToUpper(option.Name)
+		val := strings.ToUpper(option.Value)
 		if m, ok := explainModeStringMap[opt]; ok {
 			if opts.Mode != 0 {
 				return nil, pgerror.Newf(pgcode.Syntax, "cannot set EXPLAIN mode more than once: %s", opt)
@@ -220,9 +252,34 @@ func MakeExplain(options []string, stmt Statement) (Statement, error) {
 		}
 		flag, ok := explainFlagStringMap[opt]
 		if !ok {
-			return nil, pgerror.Newf(pgcode.Syntax, "unsupported EXPLAIN option: %s", opt)
+			return nil, pgerror.Newf(pgcode.Syntax, "unrecognized EXPLAIN option %q", option.Name)
 		}
-		opts.Flags[flag] = true
+		if flag == ExplainFlagFormat {
+			switch val {
+			case "TEXT":
+				opts.OutputFormat = ExplainFormatText
+			case "JSON":
+				opts.OutputFormat = ExplainFormatJSON
+			case "XML":
+				opts.OutputFormat = ExplainFormatXML
+			case "YAML":
+				opts.OutputFormat = ExplainFormatYAML
+			case "":
+				return nil, pgerror.Newf(pgcode.Syntax, "EXPLAIN option %q requires a value", option.Name)
+			default:
+				return nil, pgerror.Newf(pgcode.InvalidParameterValue, "unrecognized value for EXPLAIN option %q: %q", option.Name, option.Value)
+			}
+			opts.Flags[flag] = true
+			continue
+		}
+		switch val {
+		case "", "TRUE", "ON":
+			opts.Flags[flag] = true
+		case "FALSE", "OFF":
+			opts.Flags[flag] = false
+		default:
+			return nil, pgerror.Newf(pgcode.InvalidParameterValue, "EXPLAIN option %q requires a Boolean value", option.Name)
+		}
 	}
 	analyze := opts.Flags[ExplainFlagAnalyze]
 	if opts.Mode == 0 {

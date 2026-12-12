@@ -20,6 +20,7 @@ import (
 	vitess "github.com/dolthub/vitess/go/vt/sqlparser"
 
 	"github.com/dolthub/doltgresql/postgres/parser/sem/tree"
+	pgnodes "github.com/dolthub/doltgresql/server/node"
 )
 
 // nodeExplain handles *tree.Explain nodes.
@@ -56,17 +57,62 @@ func nodeExplain(ctx *Context, node *tree.Explain) (vitess.Statement, error) {
 		return show, nil
 	}
 
-	if stmt, ok := node.Statement.(*tree.Select); ok {
-		// TODO: read tree.ExplainOptions
+	if node.OutputFormat == tree.ExplainFormatXML || node.OutputFormat == tree.ExplainFormatYAML {
+		return NotYetSupportedError("EXPLAIN FORMAT " + node.OutputFormat.String() + " is not yet supported")
+	}
+
+	if execStmt, ok := node.Statement.(*tree.Execute); ok {
+		convertedExec, err := nodeExecute(ctx, execStmt)
+		if err != nil {
+			return nil, err
+		}
+
+		execNode := convertedExec.(vitess.InjectedStatement).Statement.(*pgnodes.Execute)
+		return vitess.InjectedStatement{
+			Statement: &pgnodes.Explain{
+				Options: node.ExplainOptions,
+				Execute: execNode,
+			},
+		}, nil
+	}
+
+	if node.OutputFormat == tree.ExplainFormatJSON {
+		innerStmt, err := convertStatement(ctx, node.Statement)
+		if err != nil {
+			return nil, err
+		}
+
+		return vitess.InjectedStatement{
+			Statement: &pgnodes.Explain{
+				Options:   node.ExplainOptions,
+				Statement: innerStmt,
+			},
+		}, nil
+	}
+
+	switch stmt := node.Statement.(type) {
+	case *tree.Select:
 		selectStmt, err := nodeSelect(ctx, stmt)
 		if err != nil {
 			return nil, err
 		}
-		explain := &vitess.Explain{
+
+		return &vitess.Explain{
 			ExplainFormat: vitess.TreeStr,
+			Analyze:       node.Flags[tree.ExplainFlagAnalyze],
 			Statement:     selectStmt,
+		}, nil
+	case *tree.Insert, *tree.Update, *tree.Delete:
+		innerStmt, err := convertStatement(ctx, stmt)
+		if err != nil {
+			return nil, err
 		}
-		return explain, nil
+
+		return &vitess.Explain{
+			ExplainFormat: vitess.TreeStr,
+			Analyze:       node.Flags[tree.ExplainFlagAnalyze],
+			Statement:     innerStmt,
+		}, nil
 	}
 
 	return nil, errors.Errorf("This EXPLAIN syntax is not yet supported")
