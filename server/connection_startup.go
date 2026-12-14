@@ -47,8 +47,9 @@ func (h *ConnectionHandler) handleStartup() (bool, error) {
 
 // processStartupMessage handles a single startup message, recursing after an encryption request to handle the message
 // that follows it. Matching Postgres, sslDone and gssDone record whether an SSLRequest or GSSEncRequest may no longer
-// be accepted: each request may be made once, and a GSSEncRequest may not follow an SSLRequest that established TLS.
-// A rejected GSSEncRequest permits a following SSLRequest, since clients may negotiate in either order.
+// be accepted. Each request may be made at most once, and once either one establishes encryption, neither may follow.
+// A rejected request marks only its own kind as done, since clients may negotiate in either order. Once set, neither
+// flag is cleared, so a client cannot keep negotiating indefinitely before authenticating.
 func (h *ConnectionHandler) processStartupMessage(sslDone bool, gssDone bool) (bool, error) {
 	startupMessage, err := h.backend.ReceiveStartupMessage()
 	if err == io.EOF {
@@ -108,7 +109,8 @@ func (h *ConnectionHandler) processStartupMessage(sslDone bool, gssDone bool) (b
 			h.setConn(tls.Server(h.Conn(), &tls.Config{Certificates: []tls.Certificate{certificate}}))
 			h.tlsActive = true
 		}
-		return h.processStartupMessage(true, hasCertificate)
+		// An SSLRequest may not follow, and once TLS is established neither may a GSSEncRequest.
+		return h.processStartupMessage(true, gssDone || hasCertificate)
 	case *pgproto3.GSSEncRequest:
 		if gssDone {
 			return false, h.rejectEncryptionRequest(gssEncRequestCode)
@@ -116,8 +118,8 @@ func (h *ConnectionHandler) processStartupMessage(sslDone bool, gssDone bool) (b
 		if _, err = h.Conn().Write([]byte("N")); err != nil {
 			return false, errors.Errorf("error sending response to GSS Enc Request: %w", err)
 		}
-		// GSS encryption is never accepted, so an SSLRequest may follow even if one was rejected earlier, as in Postgres.
-		return h.processStartupMessage(false, true)
+		// GSS encryption is never accepted, so an SSLRequest may follow unless one was already made.
+		return h.processStartupMessage(sslDone, true)
 	default:
 		return false, errors.Errorf("terminating connection: unexpected start message: %#v", startupMessage)
 	}

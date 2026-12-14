@@ -278,8 +278,9 @@ func TestRequireSecureTransport(t *testing.T) {
 }
 
 // TestEncryptionRequestNegotiation verifies that SSLRequest and GSSEncRequest are accepted or rejected in the same
-// sequences as Postgres. Each request may be made once, a GSSEncRequest may not follow an established TLS connection,
-// and a rejected GSSEncRequest permits a following SSLRequest. Rejected requests return the error that Postgres returns.
+// sequences as Postgres. Each request may be made at most once, a GSSEncRequest may not follow an established TLS
+// connection, and a rejected GSSEncRequest permits a following SSLRequest. Rejected requests return the error that
+// Postgres returns.
 func TestEncryptionRequestNegotiation(t *testing.T) {
 	const sslRejected = "unsupported frontend protocol 1234.5679: server supports 3.0 to 3.0"
 	const gssRejected = "unsupported frontend protocol 1234.5680: server supports 3.0 to 3.0"
@@ -332,8 +333,26 @@ func TestEncryptionRequestNegotiation(t *testing.T) {
 		{
 			name:            "SSLRequest after SSLRequest and GSSEncRequest are rejected",
 			withCertificate: false,
-			requests:        []pgproto3.FrontendMessage{ssl, gss, ssl},
-			responses:       "NNN",
+			requests:        []pgproto3.FrontendMessage{ssl, gss},
+			responses:       "NN",
+			rejected:        ssl,
+			expectedMessage: sslRejected,
+		},
+		{
+			name:            "GSSEncRequest after GSSEncRequest and SSLRequest are rejected",
+			withCertificate: false,
+			requests:        []pgproto3.FrontendMessage{gss, ssl},
+			responses:       "NN",
+			rejected:        gss,
+			expectedMessage: gssRejected,
+		},
+		{
+			name:            "GSSEncRequest after GSSEncRequest is rejected and TLS is established",
+			withCertificate: true,
+			requests:        []pgproto3.FrontendMessage{gss, ssl},
+			responses:       "NS",
+			rejected:        gss,
+			expectedMessage: gssRejected,
 		},
 		{
 			name:            "GSSEncRequest after SSLRequest is rejected",
