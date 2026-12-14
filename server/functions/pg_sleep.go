@@ -39,8 +39,7 @@ var pg_sleep_float64 = framework.Function1{
 	Strict:             true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val any) (any, error) {
 		f := val.(float64)
-		time.Sleep(time.Duration(f * float64(time.Second)))
-		return nil, nil
+		return nil, sleep(ctx, time.Duration(f*float64(time.Second)))
 	},
 }
 
@@ -53,7 +52,21 @@ var pg_sleep_for_interval = framework.Function1{
 	Strict:             true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val any) (any, error) {
 		d := val.(duration.Duration)
-		time.Sleep(time.Duration(d.Nanos()))
-		return nil, nil
+		return nil, sleep(ctx, time.Duration(d.Nanos()))
 	},
+}
+
+// sleep waits for |d|, or until the query is canceled.
+func sleep(ctx *sql.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }

@@ -35,6 +35,7 @@ import (
 
 	psql "github.com/dolthub/doltgresql/postgres/parser/parser/sql"
 	"github.com/dolthub/doltgresql/server/ast"
+	"github.com/dolthub/doltgresql/server/backends"
 )
 
 // ConnectionHandler is responsible for the entire lifecycle of a user connection: receiving messages they send,
@@ -51,6 +52,8 @@ type ConnectionHandler struct {
 	requireSecureTransport bool
 	// tlsActive is set once the connection has been upgraded to TLS through an SSLRequest.
 	tlsActive bool
+	// registeredBackend identifies this connection to CancelRequest once it has authenticated, and is nil before.
+	registeredBackend *backends.Backend
 }
 
 // messageAction describes the connection-loop action after handling one frontend message.
@@ -182,12 +185,29 @@ func (h *ConnectionHandler) HandleConnection() {
 			fmt.Printf("Failed to properly close connection:\n%v\n", err)
 		}
 	}()
+	startupMessage, err := h.receiveStartupMessage()
+	if err != nil || startupMessage == nil {
+		returnErr = err
+		return
+	}
+	if cancelRequest, ok := startupMessage.(*pgproto3.CancelRequest); ok {
+		// A CancelRequest arrives on a connection of its own, which is closed without a reply. It is not a client
+		// connection, so it is never added to the session manager.
+		backends.HandleCancelRequest(cancelRequest.ProcessID, cancelRequest.SecretKey)
+		return
+	}
+
 	h.doltgresHandler.NewConnection(h.mysqlConn)
 	defer func() {
 		h.doltgresHandler.ConnectionClosed(h.mysqlConn)
 	}()
+	defer func() {
+		if h.registeredBackend != nil {
+			h.registeredBackend.Unregister()
+		}
+	}()
 
-	if proceed, err := h.handleStartup(); err != nil || !proceed {
+	if proceed, err := h.handleStartup(startupMessage); err != nil || !proceed {
 		returnErr = err
 		return
 	}

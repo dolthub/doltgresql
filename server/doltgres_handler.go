@@ -38,6 +38,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/types"
 	"github.com/dolthub/vitess/go/mysql"
 	"github.com/dolthub/vitess/go/vt/sqlparser"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/sirupsen/logrus"
@@ -45,6 +46,7 @@ import (
 	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/core/id"
 	"github.com/dolthub/doltgresql/core/typecollection"
+	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
 	"github.com/dolthub/doltgresql/server/ast"
 	"github.com/dolthub/doltgresql/server/auth"
 	pgexprs "github.com/dolthub/doltgresql/server/expression"
@@ -413,7 +415,7 @@ func (h *DoltgresHandler) convertBindParameters(ctx *sql.Context, types []uint32
 
 var queryLoggingRegex = regexp.MustCompile(`[\r\n\t ]+`)
 
-func (h *DoltgresHandler) doQuery(ctx context.Context, c *mysql.Conn, query string, parsed sqlparser.Statement, analyzedPlan sql.Node, queryExec QueryExecutor, callback func(*sql.Context, *Result) error, formatCodes []int16) error {
+func (h *DoltgresHandler) doQuery(ctx context.Context, c *mysql.Conn, query string, parsed sqlparser.Statement, analyzedPlan sql.Node, queryExec QueryExecutor, callback func(*sql.Context, *Result) error, formatCodes []int16) (err error) {
 	sqlCtx, err := h.NewContext(ctx, c, query)
 	if err != nil {
 		return err
@@ -446,6 +448,19 @@ func (h *DoltgresHandler) doQuery(ctx context.Context, c *mysql.Conn, query stri
 		return err
 	}
 	defer sqlCtx.ProcessList.EndQuery(sqlCtx)
+	timeout, err := statementTimeout(sqlCtx)
+	if err != nil {
+		return err
+	}
+	if timeout > 0 {
+		timeoutCtx, cancel := context.WithTimeoutCause(sqlCtx, timeout, errStatementTimeout)
+		defer cancel()
+		sqlCtx = sqlCtx.WithContext(timeoutCtx)
+	}
+	queryCtx := sqlCtx
+	defer func() {
+		err = canceledQueryError(queryCtx, err)
+	}()
 
 	schema, rowIter, qFlags, err := queryExec(sqlCtx, query, parsed, analyzedPlan)
 	if err != nil {
@@ -502,6 +517,40 @@ func (h *DoltgresHandler) doQuery(ctx context.Context, c *mysql.Conn, query stri
 	}
 
 	return callback(sqlCtx, r)
+}
+
+// errStatementTimeout is the cause of a query context that statement_timeout canceled.
+var errStatementTimeout = errors.New("statement timeout")
+
+// statementTimeout returns the session's statement_timeout, or zero if it is disabled.
+func statementTimeout(ctx *sql.Context) (time.Duration, error) {
+	val, err := ctx.GetSessionVariable(ctx, "statement_timeout")
+	if err != nil {
+		return 0, err
+	}
+	ms, ok := val.(int64)
+	if !ok {
+		return 0, errors.Errorf("unexpected type %T for statement_timeout", val)
+	}
+	return time.Duration(ms) * time.Millisecond, nil
+}
+
+// canceledQueryError returns the error to report for a query that ran in |ctx| and returned |err|. A query whose context
+// was canceled fails with whatever error the cancellation caused where it was noticed, so Postgres's query_canceled
+// error is reported instead.
+func canceledQueryError(ctx *sql.Context, err error) error {
+	if err == nil || ctx.Err() == nil {
+		return err
+	}
+	message := "canceling statement due to user request"
+	if errors.Is(context.Cause(ctx), errStatementTimeout) {
+		message = "canceling statement due to statement timeout"
+	}
+	return &pgconn.PgError{
+		Severity: string(ErrorResponseSeverity_Error),
+		Code:     pgcode.QueryCanceled.String(),
+		Message:  message,
+	}
 }
 
 // QueryExecutor is a function that executes a query and returns the result as a schema and iterator. Either of
