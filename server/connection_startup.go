@@ -97,20 +97,19 @@ func (h *ConnectionHandler) processStartupMessage(sslDone bool, gssDone bool) (b
 		if sslDone {
 			return false, h.rejectEncryptionRequest(sslRequestCode)
 		}
-		hasCertificate := len(certificate.Certificate) > 0
 		performSSL := []byte("N")
-		if hasCertificate {
+		if h.tlsConfig != nil {
 			performSSL = []byte("S")
 		}
 		if _, err = h.Conn().Write(performSSL); err != nil {
 			return false, errors.Errorf("error sending SSL request: %w", err)
 		}
-		if hasCertificate {
-			h.setConn(tls.Server(h.Conn(), &tls.Config{Certificates: []tls.Certificate{certificate}}))
+		if h.tlsConfig != nil {
+			h.setConn(tls.Server(h.Conn(), h.tlsConfig))
 			h.tlsActive = true
 		}
 		// An SSLRequest may not follow, and once TLS is established neither may a GSSEncRequest.
-		return h.processStartupMessage(true, gssDone || hasCertificate)
+		return h.processStartupMessage(true, gssDone || h.tlsConfig != nil)
 	case *pgproto3.GSSEncRequest:
 		if gssDone {
 			return false, h.rejectEncryptionRequest(gssEncRequestCode)

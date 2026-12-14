@@ -46,7 +46,7 @@ type SSLListener struct {
 	*dserver.Listener
 }
 
-func NewSslListener(_ server.Config, listenerCfg mysql.ListenerConfig, sel server.ServerEventListener) (server.ProtocolListener, error) {
+func NewSslListener(cfg server.Config, listenerCfg mysql.ListenerConfig, sel server.ServerEventListener) (server.ProtocolListener, error) {
 	// Since this is intended for testing, we'll configure a test certificate so that we can test for SSL support
 	cert, key, err := testcerts.GenerateCerts()
 	if err != nil {
@@ -58,7 +58,8 @@ func NewSslListener(_ server.Config, listenerCfg mysql.ListenerConfig, sel serve
 		panic(err)
 	}
 
-	listener, err := dserver.NewListenerWithOpts(listenerCfg, sel, dserver.WithCertificate(certificate))
+	cfg.TLSConfig = &tls.Config{Certificates: []tls.Certificate{certificate}}
+	listener, err := dserver.NewListener(cfg, listenerCfg, sel)
 	if err != nil {
 		return nil, err
 	}
@@ -68,10 +69,10 @@ func NewSslListener(_ server.Config, listenerCfg mysql.ListenerConfig, sel serve
 	}, nil
 }
 
-// NewNoSslListener returns a listener without a certificate, so that SSL requests are rejected. The certificate is
-// global to the server package, so this clears any certificate set by NewSslListener.
-func NewNoSslListener(_ server.Config, listenerCfg mysql.ListenerConfig, sel server.ServerEventListener) (server.ProtocolListener, error) {
-	return dserver.NewListenerWithOpts(listenerCfg, sel, dserver.WithCertificate(tls.Certificate{}))
+// NewNoSslListener returns a listener without a TLS config, so that SSL requests are rejected.
+func NewNoSslListener(cfg server.Config, listenerCfg mysql.ListenerConfig, sel server.ServerEventListener) (server.ProtocolListener, error) {
+	cfg.TLSConfig = nil
+	return dserver.NewListener(cfg, listenerCfg, sel)
 }
 
 // runSSLServer starts an in-memory server that supports SSL, returning its port. The server is stopped when the test
@@ -430,4 +431,46 @@ func TestEncryptionRequestNegotiation(t *testing.T) {
 			assert.Equal(t, test.expectedMessage, errResponse.Message)
 		})
 	}
+}
+
+// TestSSLFromConfig checks that the listener uses the TLS config built from the listener's tls_key and tls_cert.
+func TestSSLFromConfig(t *testing.T) {
+	certFile, keyFile, err := testcerts.GenerateCertsToTempFile(t.TempDir())
+	require.NoError(t, err)
+
+	port, err := sql.GetEmptyPort()
+	require.NoError(t, err)
+	controller, err := dserver.RunInMemory(&servercfg.DoltgresConfig{
+		DoltgresConfig: cfgdetails.DoltgresConfig{
+			LogLevelStr: &testServerLogLevel,
+			ListenerConfig: &cfgdetails.DoltgresListenerConfig{
+				PortNumber: &port,
+				HostStr:    ptr("127.0.0.1"),
+				TLSCert:    &certFile,
+				TLSKey:     &keyFile,
+			},
+		},
+	}, dserver.NewListener)
+	require.NoError(t, err)
+	defer func() {
+		controller.Stop()
+		require.NoError(t, controller.WaitForStop())
+	}()
+
+	ctx := context.Background()
+	var conn *pgx.Conn
+	for i := 0; i < 3; i++ {
+		conn, err = pgx.Connect(ctx, fmt.Sprintf("postgres://postgres:password@127.0.0.1:%d/postgres?sslmode=require", port))
+		if err == nil {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	require.NoError(t, err)
+	defer conn.Close(ctx)
+
+	_, isTLS := conn.PgConn().Conn().(*tls.Conn)
+	assert.True(t, isTLS)
+	_, err = conn.Exec(ctx, "SELECT 1;")
+	require.NoError(t, err)
 }
