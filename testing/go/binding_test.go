@@ -748,6 +748,12 @@ func TestBindingExplain(t *testing.T) {
 			args:         [][]byte{[]byte("a")},
 		},
 		{
+			name:         "explain_subquery_in_cte",
+			query:        "EXPLAIN WITH cte AS (SELECT (SELECT v FROM t WHERE id = $1) AS v) SELECT * FROM cte",
+			expectedOIDs: []uint32{pgtype.Int4OID},
+			args:         [][]byte{[]byte("1")},
+		},
+		{
 			name:         "explain_insert_values",
 			query:        "EXPLAIN INSERT INTO t VALUES ($1, $2)",
 			expectedOIDs: []uint32{pgtype.Int4OID, pgtype.TextOID},
@@ -881,17 +887,50 @@ func TestBindingWindowFramesAndInsertSelectWrappers(t *testing.T) {
 	})
 
 	t.Run("named window frame bounds", func(t *testing.T) {
-		query := "SELECT id, sum(id) OVER w FROM t WINDOW w AS (ORDER BY id ROWS BETWEEN $1 PRECEDING AND $2 FOLLOWING) ORDER BY id"
+		query := "SELECT id, sum(id) OVER w FROM t WINDOW w AS (PARTITION BY (id > $1) ORDER BY id ROWS BETWEEN $2 PRECEDING AND $3 FOLLOWING) ORDER BY id"
 		desc, err := conn.PgConn().Prepare(ctx, "named_win_rows", query, nil)
 		require.NoError(t, err)
-		assert.Equal(t, []uint32{pgtype.Int8OID, pgtype.Int8OID}, desc.ParamOIDs)
+		assert.Equal(t, []uint32{pgtype.Int4OID, pgtype.Int8OID, pgtype.Int8OID}, desc.ParamOIDs)
 
-		res := conn.PgConn().ExecParams(ctx, query, [][]byte{[]byte("1"), []byte("1")}, []uint32{0, 0}, []int16{0, 0}, nil).Read()
+		res := conn.PgConn().ExecParams(ctx, query, [][]byte{[]byte("1"), []byte("1"), []byte("1")}, []uint32{0, 0, 0}, []int16{0, 0, 0}, nil).Read()
 		require.NoError(t, res.Err)
 		require.Len(t, res.Rows, 3)
-		assert.Equal(t, "3", string(res.Rows[0][1]))
-		assert.Equal(t, "6", string(res.Rows[1][1]))
+		assert.Equal(t, "1", string(res.Rows[0][1]))
+		assert.Equal(t, "5", string(res.Rows[1][1]))
 		assert.Equal(t, "5", string(res.Rows[2][1]))
+	})
+
+	t.Run("named window timestamp RANGE frame bounds", func(t *testing.T) {
+		_, err := connection.Exec(ctx, "CREATE TABLE events (id INT PRIMARY KEY, ts TIMESTAMP);")
+		require.NoError(t, err)
+		_, err = connection.Exec(ctx, "INSERT INTO events VALUES (1, '2026-01-01 00:00:00'), (2, '2026-01-01 01:00:00'), (3, '2026-01-01 04:00:00');")
+		require.NoError(t, err)
+
+		query := "SELECT id, sum(id) OVER w FROM events WINDOW w AS (ORDER BY ts RANGE BETWEEN $1 PRECEDING AND $2 FOLLOWING) ORDER BY id"
+		desc, err := conn.PgConn().Prepare(ctx, "named_win_ts_range", query, nil)
+		require.NoError(t, err)
+		assert.Equal(t, []uint32{pgtype.IntervalOID, pgtype.IntervalOID}, desc.ParamOIDs)
+
+		explainQuery := "EXPLAIN " + query
+		explainDesc, err := conn.PgConn().Prepare(ctx, "explain_named_win_ts_range", explainQuery, nil)
+		require.NoError(t, err)
+		assert.Equal(t, []uint32{pgtype.IntervalOID, pgtype.IntervalOID}, explainDesc.ParamOIDs)
+
+		res := conn.PgConn().ExecParams(ctx, explainQuery, [][]byte{[]byte("1 hour"), []byte("1 hour")}, []uint32{0, 0}, []int16{0, 0}, nil).Read()
+		require.NoError(t, res.Err)
+		assert.NotEmpty(t, res.Rows)
+	})
+
+	t.Run("subquery inside opaque derived table", func(t *testing.T) {
+		query := "SELECT * FROM (SELECT (SELECT v FROM t WHERE id = $1) AS v) AS s"
+		desc, err := conn.PgConn().Prepare(ctx, "subquery_in_derived", query, nil)
+		require.NoError(t, err)
+		assert.Equal(t, []uint32{pgtype.Int4OID}, desc.ParamOIDs)
+
+		res := conn.PgConn().ExecParams(ctx, query, [][]byte{[]byte("2")}, []uint32{0}, []int16{0}, nil).Read()
+		require.NoError(t, res.Err)
+		require.Len(t, res.Rows, 1)
+		assert.Equal(t, "b", string(res.Rows[0][0]))
 	})
 
 	t.Run("INSERT SELECT with LIMIT and untyped parameters", func(t *testing.T) {
