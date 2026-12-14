@@ -14,7 +14,7 @@ require (
 	github.com/dolthub/go-mysql-server v0.20.1-0.20261211213822-c9878141ff36
 	github.com/dolthub/pg_query_go/v6 v6.0.0-20260922094746-ae7577e21dfe
 	github.com/dolthub/sqllogictest/go v0.0.0-20260624223518-788480b24166
-	github.com/dolthub/vitess v0.0.0-20261211202940-f829b3e221cc
+	github.com/dolthub/vitess v0.0.0-20261214185803-11b62ee5f459
 	github.com/fatih/color v1.13.0
 	github.com/go-sql-driver/mysql v1.9.3
 	github.com/goccy/go-json v0.10.2
@@ -222,4 +222,10 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/go-jose/go-jose.v2 v2.6.3 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
+)
+
+replace (
+	github.com/dolthub/dolt/go => ../../../dolt/zachmu/user-defined-functions/go
+	github.com/dolthub/go-mysql-server => ../../../go-mysql-server/zachmu/user-defined-functions
+	github.com/dolthub/vitess => ../../../vitess/zachmu/user-defined-functions
 )
