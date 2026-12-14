@@ -42,10 +42,12 @@ type ConvertedQuery struct {
 	StatementTag string
 	// NoTransactionBlock names the statement when Postgres refuses to run it inside a transaction block.
 	NoTransactionBlock string
+	// NumPlaceholders is the highest parameter position (the x in "$x") referenced by the statement.
+	NumPlaceholders int
 }
 
 // handleQueryOutsideEngine handles statements owned by the connection layer instead of the query engine.
-func (h *ConnectionHandler) handleQueryOutsideEngine(query ConvertedQuery, simpleQuery *simpleQueryExecution) (handled bool, endOfMessages bool, err error) {
+func (h *ConnectionHandler) handleQueryOutsideEngine(query ConvertedQuery, simpleQuery *simpleQueryExecution, formatCodes []int16) (handled bool, endOfMessages bool, err error) {
 	if handled, err := h.handleTransactionStatement(query); handled || err != nil {
 		return handled, true, err
 	}
@@ -73,6 +75,10 @@ func (h *ConnectionHandler) handleQueryOutsideEngine(query ConvertedQuery, simpl
 			return true, true, h.handleCopyFromFileQuery(injectedStmt)
 		case *node.CopyTo:
 			return true, true, h.handleCopyTo(injectedStmt)
+		case *node.Execute:
+			return true, true, h.executePreparedStatement(injectedStmt, simpleQuery, formatCodes)
+		case *node.Explain:
+			return true, true, h.explainStatement(injectedStmt, query, formatCodes, simpleQuery == nil)
 		}
 	}
 	return false, true, nil
@@ -215,7 +221,7 @@ func (h *ConnectionHandler) convertQuery(query string) ([]ConvertedQuery, error)
 		if vitessAST == nil {
 			converted[i] = ConvertedQuery{String: s[i].AST.String(), StatementTag: stmtTag}
 		} else {
-			converted[i] = ConvertedQuery{String: query, AST: vitessAST, StatementTag: stmtTag, NoTransactionBlock: noTransactionBlock(s[i].AST)}
+			converted[i] = ConvertedQuery{String: query, AST: vitessAST, StatementTag: stmtTag, NoTransactionBlock: noTransactionBlock(s[i].AST), NumPlaceholders: s[i].NumPlaceholders}
 		}
 	}
 	return converted, nil

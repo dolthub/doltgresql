@@ -409,6 +409,36 @@ func TestSubqueries(t *testing.T) {
 				},
 			},
 		},
+		{
+			// https://github.com/dolthub/doltgresql/issues/3982
+			Name: "outer filter pushed into derived table is evaluated after the derived table's filter",
+			SetUpScript: []string{
+				`CREATE TABLE t0 (a INT, b INT);`,
+				`INSERT INTO t0 VALUES (1, NULL), (0, 0);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT sub.a FROM (SELECT a, b FROM t0 WHERE b <> 0) sub WHERE (sub.a / sub.b) > 0;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT sub.a FROM (SELECT a, b FROM (SELECT a, b FROM t0 WHERE b IS NOT NULL) s1 WHERE b <> 0) sub WHERE (sub.a / sub.b) > 0;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `INSERT INTO t0 VALUES (4, 2), (-4, 2);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT sub.a FROM (SELECT a, b FROM t0 WHERE b <> 0) sub WHERE (sub.a / sub.b) > 0;`,
+					Expected: []sql.Row{{4}},
+				},
+				{
+					Query:       `SELECT sub.a FROM (SELECT a, b FROM t0) sub WHERE (sub.a / sub.b) > 0;`,
+					ExpectedErr: "division by zero",
+				},
+			},
+		},
 	})
 }
 

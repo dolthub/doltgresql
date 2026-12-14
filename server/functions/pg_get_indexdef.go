@@ -19,10 +19,12 @@ import (
 	"strings"
 
 	"github.com/dolthub/dolt/go/libraries/doltcore/schema"
+	"github.com/dolthub/dolt/go/libraries/doltcore/sqle/dtables"
+	doltindex "github.com/dolthub/dolt/go/libraries/doltcore/sqle/index"
 	"github.com/dolthub/go-mysql-server/sql"
-	"github.com/dolthub/go-mysql-server/sql/plan"
 
 	"github.com/dolthub/doltgresql/core/id"
+	"github.com/dolthub/doltgresql/postgres/parser/lex"
 	"github.com/dolthub/doltgresql/server/extensions"
 	"github.com/dolthub/doltgresql/server/functions/framework"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
@@ -46,7 +48,7 @@ var pg_get_indexdef_oid = framework.Function1{
 		result := ""
 		err := RunCallback(ctx, oidVal, Callbacks{
 			Index: func(ctx *sql.Context, schema ItemSchema, table ItemTable, index ItemIndex) (cont bool, err error) {
-				result = buildIndexDef(ctx, index.Item, table.Item, schema.Item.SchemaName())
+				result = IndexDef(ctx, index.Item, schema.Item.SchemaName(), table.Item.Schema(ctx))
 				return false, nil
 			},
 		})
@@ -57,33 +59,46 @@ var pg_get_indexdef_oid = framework.Function1{
 	},
 }
 
-// buildIndexDef generates a CREATE INDEX DDL statement for the given index.
-func buildIndexDef(ctx *sql.Context, index sql.Index, table sql.Table, schemaName string) string {
-	name := index.ID()
-	if name == "PRIMARY" {
-		// Primary key indexes are displayed with their postgres-convention name, matching pg_class
-		name = fmt.Sprintf("%s_pkey", index.Table())
+// IndexName returns the name under which the given index is displayed, matching pg_class.
+func IndexName(idx sql.Index) string {
+	if idx.ID() == "PRIMARY" {
+		return fmt.Sprintf("%s_pkey", idx.Table())
 	}
+	switch idx.(type) {
+	case *dtables.BranchNameIndex, *dtables.TagNameIndex, *doltindex.CommitIndex:
+		return fmt.Sprintf("%s_%s_key", idx.Table(), idx.ID())
+	}
+	// TODO: Unnamed indexes should have the format `<table>_<columns>_key`
+	return idx.ID()
+}
+
+// IndexDef generates the CREATE INDEX statement for the given index, as returned by pg_get_indexdef and
+// pg_indexes.indexdef. |tableSchema| is the schema of the indexed table.
+func IndexDef(ctx *sql.Context, index sql.Index, schemaName string, tableSchema sql.Schema) string {
 	using := strings.ToLower(index.IndexType())
 	unique := ""
 	if index.IsUnique() {
 		unique = " UNIQUE"
 	}
 
-	cols := indexColumnExprs(ctx, index, table)
-	if len(cols) == 1 {
-		col := plan.GetColumnFromIndexExpr(ctx, index.Expressions()[0], table)
-		if method, opclass, ok := VectorIndexRendering(index, col); ok {
-			using = method
-			cols[0] += " " + opclass
+	cols := make([]string, len(index.Expressions()))
+	for i, expr := range index.Expressions() {
+		col := indexExprColumn(expr, tableSchema)
+		if exprText, ok := RenderHiddenIndexColumnExpr(col); ok {
+			cols[i] = exprText
+		} else {
+			cols[i] = lex.QuoteIdentIfNeeded(indexExprColumnName(expr))
+			if method, opclass, ok := VectorIndexRendering(index, col); ok {
+				using = method
+				cols[i] += " " + opclass
+			}
 		}
-	}
-	for i := range cols {
 		cols[i] += IndexColumnSuffix(ctx, index, i)
 	}
-	colsStr := strings.Join(cols, ", ")
 
-	def := fmt.Sprintf("CREATE%s INDEX %s ON %s.%s USING %s (%s)", unique, name, schemaName, index.Table(), using, colsStr)
+	def := fmt.Sprintf("CREATE%s INDEX %s ON %s.%s USING %s (%s)", unique,
+		lex.QuoteIdentIfNeeded(IndexName(index)), lex.QuoteIdentIfNeeded(schemaName),
+		lex.QuoteIdentIfNeeded(index.Table()), using, strings.Join(cols, ", "))
 	if sql.IndexNullsNotDistinct(index) {
 		def += " NULLS NOT DISTINCT"
 	}
@@ -93,25 +108,39 @@ func buildIndexDef(ctx *sql.Context, index sql.Index, table sql.Table, schemaNam
 	return def
 }
 
-// indexColumnExprs returns the rendered text of each column of the given index, in index column
-// order. Plain columns render as the bare column name, functional expressions as their original
-// SQL text.
-func indexColumnExprs(ctx *sql.Context, index sql.Index, table sql.Table) []string {
+// indexColumnExprs returns the rendered text of each column of the given index, in index column order. Plain columns
+// render as the column name, functional expressions as their original SQL text.
+func indexColumnExprs(index sql.Index, tableSchema sql.Schema) []string {
 	cols := make([]string, len(index.Expressions()))
 	for i, expr := range index.Expressions() {
-		if exprText, ok := RenderHiddenIndexColumnExpr(plan.GetColumnFromIndexExpr(ctx, expr, table)); ok {
+		if exprText, ok := RenderHiddenIndexColumnExpr(indexExprColumn(expr, tableSchema)); ok {
 			cols[i] = exprText
-			continue
-		}
-
-		split := strings.Split(expr, ".")
-		if len(split) > 1 {
-			cols[i] = split[1]
 		} else {
-			cols[i] = expr
+			cols[i] = lex.QuoteIdentIfNeeded(indexExprColumnName(expr))
 		}
 	}
 	return cols
+}
+
+// indexExprColumnName returns the column name from an index expression, which has the form `<table>.<column>`. The
+// table name may itself contain dots, so the column is taken as the text after the last dot.
+// TODO: this breaks for column names that contain a `.`, but this is a problem that happens throughout index analysis
+// in the engine.
+func indexExprColumnName(expr string) string {
+	return expr[strings.LastIndex(expr, ".")+1:]
+}
+
+// indexExprColumn returns the column of |tableSchema| referenced by the given index expression, or nil if none.
+func indexExprColumn(expr string, tableSchema sql.Schema) *sql.Column {
+	for _, col := range tableSchema {
+		if col.Source+"."+col.Name == expr {
+			return col
+		}
+	}
+	if idx := tableSchema.IndexOfColName(indexExprColumnName(expr)); idx >= 0 {
+		return tableSchema[idx]
+	}
+	return nil
 }
 
 // IndexOpClasses returns the operator class stored for each column in the index, or nil when no column has one.
@@ -203,12 +232,12 @@ var pg_get_indexdef_oid_integer_bool = framework.Function3{
 		err := RunCallback(ctx, oidVal, Callbacks{
 			Index: func(ctx *sql.Context, schema ItemSchema, table ItemTable, index ItemIndex) (cont bool, err error) {
 				if colNo == 0 {
-					result = buildIndexDef(ctx, index.Item, table.Item, schema.Item.SchemaName())
+					result = IndexDef(ctx, index.Item, schema.Item.SchemaName(), table.Item.Schema(ctx))
 					return false, nil
 				}
 				// A non-zero column number selects just that column's definition, or an empty
 				// string if the index has no such column.
-				cols := indexColumnExprs(ctx, index.Item, table.Item)
+				cols := indexColumnExprs(index.Item, table.Item.Schema(ctx))
 				if colNo >= 1 && int(colNo) <= len(cols) {
 					result = cols[colNo-1]
 				}

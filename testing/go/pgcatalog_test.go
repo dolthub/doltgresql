@@ -1139,7 +1139,7 @@ func TestPgConstraintIndexes(t *testing.T) {
 						{" ├─ columns: [pg_constraint.conname]"},
 						{" └─ Sort(pg_constraint.conname ASC)"},
 						{"     └─ Filter"},
-						{"         ├─ ((pg_constraint.conrelid >= Subquery"},
+						{"         ├─ ((pg_constraint.contypid = 0 AND pg_constraint.conrelid >= Subquery"},
 						{"         │   ├─ cacheable: true"},
 						{"         │   └─ Project"},
 						{"         │       ├─ columns: [min(pg_class.oid) as `min`]"},
@@ -1150,7 +1150,7 @@ func TestPgConstraintIndexes(t *testing.T) {
 						{"         │               ├─ pg_class.relname LIKE 'test_%'"},
 						{"         │               └─ Table"},
 						{"         │                   └─ name: pg_class"},
-						{"         │   AND pg_constraint.conrelid <= Subquery"},
+						{"         │  ) AND pg_constraint.conrelid <= Subquery"},
 						{"         │   ├─ cacheable: true"},
 						{"         │   └─ Project"},
 						{"         │       ├─ columns: [max(pg_class.oid) as `max`]"},
@@ -1161,7 +1161,7 @@ func TestPgConstraintIndexes(t *testing.T) {
 						{"         │               ├─ pg_class.relname LIKE 'test_%'"},
 						{"         │               └─ Table"},
 						{"         │                   └─ name: pg_class"},
-						{"         │  ) AND pg_constraint.contypid = 0)"},
+						{"         │  )"},
 						{"         └─ IndexedTableAccess(pg_constraint)"},
 						{"             ├─ index: [pg_constraint.contypid]"},
 						{"             └─ filters: [{[{OID:[\"0\"]}, {OID:[\"0\"]}]}]"},
@@ -2038,6 +2038,69 @@ func TestPgIndexes(t *testing.T) {
 				{ // Different cases but non-quoted, so it works
 					Query:    "SELECT indexname FROM PG_catalog.pg_INDEXES where schemaname='testschema' ORDER BY indexname;",
 					Expected: []sql.Row{{"my_index"}, {"testing2_pkey"}, {"testing_pkey"}, {"testing_v1_key"}},
+				},
+			},
+		},
+		{
+			// https://github.com/dolthub/doltgresql/issues/4074
+			Name: "index definitions quote identifiers and handle table names containing a dot",
+			SetUpScript: []string{
+				`CREATE TABLE public."w934.dot" (id integer PRIMARY KEY, a integer, n integer);`,
+				`CREATE UNIQUE INDEX u_idx ON public."w934.dot" (n);`,
+				`CREATE INDEX a_n_idx ON public."w934.dot" (a, n DESC);`,
+				`CREATE TABLE "W934Mixed" ("Id" integer PRIMARY KEY, "select" integer, "q""uote" integer);`,
+				`CREATE INDEX "Mixed_Idx" ON "W934Mixed" ("select", "q""uote");`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: `SELECT idx.relname, pg_catalog.pg_get_indexdef(i.indexrelid)
+  FROM pg_catalog.pg_index i
+  JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
+  JOIN pg_catalog.pg_class idx ON idx.oid = i.indexrelid
+  WHERE c.relname = 'w934.dot' ORDER BY 1;`,
+					Expected: []sql.Row{
+						{"a_n_idx", `CREATE INDEX a_n_idx ON public."w934.dot" USING btree (a, n DESC)`},
+						{"u_idx", `CREATE UNIQUE INDEX u_idx ON public."w934.dot" USING btree (n)`},
+						{"w934.dot_pkey", `CREATE UNIQUE INDEX "w934.dot_pkey" ON public."w934.dot" USING btree (id)`},
+					},
+				},
+				{
+					Query: `SELECT indexname, indexdef FROM pg_catalog.pg_indexes WHERE tablename = 'w934.dot' ORDER BY 1;`,
+					Expected: []sql.Row{
+						{"a_n_idx", `CREATE INDEX a_n_idx ON public."w934.dot" USING btree (a, n DESC)`},
+						{"u_idx", `CREATE UNIQUE INDEX u_idx ON public."w934.dot" USING btree (n)`},
+						{"w934.dot_pkey", `CREATE UNIQUE INDEX "w934.dot_pkey" ON public."w934.dot" USING btree (id)`},
+					},
+				},
+				{
+					Query:    `SELECT pg_get_indexdef('a_n_idx'::regclass::oid, 2, false);`,
+					Expected: []sql.Row{{"n"}},
+				},
+				{
+					Query: `SELECT indexname, indexdef FROM pg_catalog.pg_indexes WHERE tablename = 'W934Mixed' ORDER BY 1;`,
+					Expected: []sql.Row{
+						{"Mixed_Idx", `CREATE INDEX "Mixed_Idx" ON public."W934Mixed" USING btree ("select", "q""uote")`},
+						{"W934Mixed_pkey", `CREATE UNIQUE INDEX "W934Mixed_pkey" ON public."W934Mixed" USING btree ("Id")`},
+					},
+				},
+				{
+					Query: `SELECT pg_get_indexdef('"Mixed_Idx"'::regclass::oid);`,
+					Expected: []sql.Row{
+						{`CREATE INDEX "Mixed_Idx" ON public."W934Mixed" USING btree ("select", "q""uote")`},
+					},
+				},
+				{
+					// The rendered definition can be run again
+					Query:    `DROP INDEX "Mixed_Idx";`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CREATE INDEX "Mixed_Idx" ON public."W934Mixed" USING btree ("select", "q""uote");`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CREATE UNIQUE INDEX "w934.dot_n2" ON public."w934.dot" USING btree (n);`,
+					Expected: []sql.Row{},
 				},
 			},
 		},

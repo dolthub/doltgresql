@@ -15,9 +15,7 @@
 package pgcatalog
 
 import (
-	"fmt"
 	"io"
-	"strings"
 
 	"github.com/dolthub/go-mysql-server/sql"
 
@@ -104,47 +102,8 @@ func (iter *pgIndexesRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 		iter.indexes.tableNames[index.tableOid], // tablename
 		FormatIndexName(index.index),            // indexname
 		"",                                      // tablespace
-		getIndexDef(ctx, index.index, index.schemaName, iter.indexes.tableSchemas[index.tableOid]), // indexdef
+		functions.IndexDef(ctx, index.index, index.schemaName, iter.indexes.tableSchemas[index.tableOid]), // indexdef
 	}, nil
-}
-
-// FormatIndexName returns the definition of the index.
-func getIndexDef(ctx *sql.Context, index sql.Index, schema string, tableSchema sql.Schema) string {
-	name := FormatIndexName(index)
-	using := strings.ToLower(index.IndexType())
-	unique := ""
-	if index.IsUnique() {
-		unique = " UNIQUE"
-	}
-
-	cols := make([]string, len(index.Expressions()))
-	for i, expr := range index.Expressions() {
-		colName := extractColName(expr)
-		var col *sql.Column
-		if colIdx := tableSchema.IndexOfColName(colName); colIdx >= 0 {
-			col = tableSchema[colIdx]
-		}
-		if exprText, ok := functions.RenderHiddenIndexColumnExpr(col); ok {
-			cols[i] = exprText
-		} else {
-			cols[i] = colName
-			if method, opclass, ok := functions.VectorIndexRendering(index, col); ok {
-				using = method
-				cols[i] += " " + opclass
-			}
-		}
-		cols[i] += functions.IndexColumnSuffix(ctx, index, i)
-	}
-	colsStr := strings.Join(cols, ", ")
-
-	def := fmt.Sprintf("CREATE%s INDEX %s ON %s.%s USING %s (%s)", unique, name, schema, index.Table(), using, colsStr)
-	if sql.IndexNullsNotDistinct(index) {
-		def += " NULLS NOT DISTINCT"
-	}
-	if pi, ok := index.(sql.PartialIndex); ok && pi.Predicate() != "" {
-		def += " WHERE (" + pi.Predicate() + ")"
-	}
-	return def
 }
 
 // Close implements the interface sql.RowIter.

@@ -20,6 +20,7 @@ import (
 	vitess "github.com/dolthub/vitess/go/vt/sqlparser"
 
 	"github.com/dolthub/doltgresql/postgres/parser/sem/tree"
+	pgnodes "github.com/dolthub/doltgresql/server/node"
 )
 
 // nodeExplain handles *tree.Explain nodes.
@@ -56,18 +57,46 @@ func nodeExplain(ctx *Context, node *tree.Explain) (vitess.Statement, error) {
 		return show, nil
 	}
 
+	if node.OutputFormat == tree.ExplainFormatXML || node.OutputFormat == tree.ExplainFormatYAML {
+		return NotYetSupportedError("EXPLAIN FORMAT " + node.OutputFormat.String() + " is not yet supported")
+	}
+
+	if execStmt, ok := node.Statement.(*tree.Execute); ok {
+		convertedExec, err := nodeExecute(ctx, execStmt)
+		if err != nil {
+			return nil, err
+		}
+
+		execNode := convertedExec.(vitess.InjectedStatement).Statement.(*pgnodes.Execute)
+		return vitess.InjectedStatement{
+			Statement: &pgnodes.Explain{
+				Options: node.ExplainOptions,
+				Execute: execNode,
+			},
+		}, nil
+	}
+
+	if node.OutputFormat == tree.ExplainFormatJSON {
+		innerStmt, err := convertStatement(ctx, node.Statement)
+		if err != nil {
+			return nil, err
+		}
+
+		return vitess.InjectedStatement{
+			Statement: &pgnodes.Explain{
+				Options:   node.ExplainOptions,
+				Statement: innerStmt,
+			},
+		}, nil
+	}
+
 	var explainedStmt vitess.Statement
 	var err error
 	switch stmt := node.Statement.(type) {
 	case *tree.Select:
-		// TODO: read tree.ExplainOptions
 		explainedStmt, err = nodeSelect(ctx, stmt)
-	case *tree.Insert:
-		explainedStmt, err = nodeInsert(ctx, stmt)
-	case *tree.Update:
-		explainedStmt, err = nodeUpdate(ctx, stmt)
-	case *tree.Delete:
-		explainedStmt, err = nodeDelete(ctx, stmt)
+	case *tree.Insert, *tree.Update, *tree.Delete:
+		explainedStmt, err = convertStatement(ctx, stmt)
 	case *tree.CreateTable:
 		if stmt.AsSource == nil {
 			return nil, errors.Errorf("This EXPLAIN syntax is not yet supported")
@@ -84,6 +113,7 @@ func nodeExplain(ctx *Context, node *tree.Explain) (vitess.Statement, error) {
 
 	return &vitess.Explain{
 		ExplainFormat: vitess.TreeStr,
+		Analyze:       node.Flags[tree.ExplainFlagAnalyze],
 		Statement:     explainedStmt,
 	}, nil
 }

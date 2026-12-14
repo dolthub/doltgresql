@@ -26,6 +26,7 @@ import (
 	"github.com/dolthub/doltgresql/core/functions"
 	"github.com/dolthub/doltgresql/core/id"
 	"github.com/dolthub/doltgresql/core/procedures"
+	"github.com/dolthub/doltgresql/postgres/parser/lex"
 	"github.com/dolthub/doltgresql/postgres/parser/parser"
 	"github.com/dolthub/doltgresql/postgres/parser/sem/tree"
 	"github.com/dolthub/doltgresql/server/settings"
@@ -119,7 +120,7 @@ func cascadeDropViews(ctx *sql.Context, runner sql.StatementRunner, allDeletedTa
 			continue
 		}
 		// TODO: issue a notice that the view is being dropped ("drop cascades to view ...")
-		dropStmt := fmt.Sprintf(`DROP VIEW %s.%s;`, quoteIdentifier(view.schema), quoteIdentifier(view.name))
+		dropStmt := fmt.Sprintf(`DROP VIEW %s.%s;`, lex.QuoteIdent(view.schema), lex.QuoteIdent(view.name))
 		if err = runStatement(ctx, runner, dropStmt); err != nil {
 			return err
 		}
@@ -354,7 +355,7 @@ func cascadeDropDependentColumns(ctx *sql.Context, runner sql.StatementRunner, a
 	for _, depCol := range dependentColumns {
 		// TODO: issue a notice that the column is being dropped ("drop cascades to column ... of table ...")
 		alterStmt := fmt.Sprintf(`ALTER TABLE %s DROP COLUMN %s;`,
-			quotedQualifiedName(depCol.table), quoteIdentifier(depCol.column))
+			quotedQualifiedName(depCol.table), lex.QuoteIdent(depCol.column))
 		if err = runStatement(ctx, runner, alterStmt); err != nil {
 			return err
 		}
@@ -395,18 +396,13 @@ func runStatement(ctx *sql.Context, runner sql.StatementRunner, statement string
 	return err
 }
 
-// quoteIdentifier returns the given identifier in its quoted form.
-func quoteIdentifier(name string) string {
-	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
-}
-
 // quotedQualifiedName returns the given table name in its quoted, schema-qualified form. Names without a schema are
 // returned unqualified.
 func quotedQualifiedName(name doltdb.TableName) string {
 	if len(name.Schema) == 0 {
-		return quoteIdentifier(name.Name)
+		return lex.QuoteIdent(name.Name)
 	}
-	return quoteIdentifier(name.Schema) + "." + quoteIdentifier(name.Name)
+	return lex.QuoteIdent(name.Schema) + "." + lex.QuoteIdent(name.Name)
 }
 
 // tableRefCollector collects the table names referenced by a view definition. Common table expression names are

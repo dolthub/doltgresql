@@ -1264,6 +1264,273 @@ var SchemaTests = []ScriptTest{
 		},
 	},
 	{
+		Name: "DROP TABLE IF EXISTS outside search_path with shadowing public table",
+		SetUpScript: []string{
+			"CREATE SCHEMA s;",
+			"CREATE TABLE public.t (id int PRIMARY KEY, v text);",
+			"INSERT INTO public.t VALUES (1, 'pub');",
+			"CREATE TABLE s.t (id int PRIMARY KEY, v text);",
+			"INSERT INTO s.t VALUES (1, 's');",
+			"CREATE TABLE s.only_in_s (id int PRIMARY KEY);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "DROP TABLE IF EXISTS s.only_in_s;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:       "SELECT * FROM s.only_in_s;",
+				ExpectedErr: "table not found",
+			},
+			{
+				Query:    "DROP TABLE IF EXISTS s.t;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:       "SELECT * FROM s.t;",
+				ExpectedErr: "table not found",
+			},
+			{
+				// Dropping again with IF EXISTS must succeed even though public.t still exists.
+				Query:    "DROP TABLE IF EXISTS s.t;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "DROP TABLE IF EXISTS nonexistent_schema.t;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT id, v FROM public.t;",
+				Expected: []sql.Row{{1, "pub"}},
+			},
+		},
+	},
+	{
+		Name: "ALTER TABLE RENAME TO and RENAME COLUMN outside search_path with shadowing and cross-schema FKs",
+		SetUpScript: []string{
+			"CREATE SCHEMA s;",
+			"CREATE SCHEMA s2;",
+			"CREATE TABLE public.t1 (id int PRIMARY KEY, v text);",
+			"INSERT INTO public.t1 VALUES (1, 'pub');",
+			"CREATE TABLE s.t1 (id int PRIMARY KEY, v text);",
+			"INSERT INTO s.t1 VALUES (1, 's');",
+			"CREATE TABLE s2.child (id int PRIMARY KEY, p_id int REFERENCES s.t1(id));",
+			"INSERT INTO s2.child VALUES (10, 1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "ALTER TABLE s.t1 RENAME TO t2;",
+				Expected: []sql.Row{},
+			},
+			{
+				// public.t1 must be untouched.
+				Query:    "SELECT id, v FROM public.t1;",
+				Expected: []sql.Row{{1, "pub"}},
+			},
+			{
+				Query:       "SELECT * FROM s.t1;",
+				ExpectedErr: "table not found",
+			},
+			{
+				Query:    "SELECT id, v FROM s.t2;",
+				Expected: []sql.Row{{1, "s"}},
+			},
+			{
+				// Cross-schema FK from s2.child must now reference s.t2.
+				Query:    "INSERT INTO s.t2 VALUES (2, 's2');",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "INSERT INTO s2.child VALUES (20, 2);",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:           "INSERT INTO s2.child VALUES (21, 999);",
+				ExpectedErr:     "Foreign key violation",
+				ExpectedErrCode: "23503",
+			},
+			{
+				// Renaming the referenced column on s.t2 must update s2.child's FK without failing or touching schema s.
+				Query:    "ALTER TABLE s.t2 RENAME COLUMN id TO pid;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "INSERT INTO s.t2 VALUES (3, 's3');",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "INSERT INTO s2.child VALUES (30, 3);",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:           "INSERT INTO s2.child VALUES (31, 999);",
+				ExpectedErr:     "Foreign key violation",
+				ExpectedErrCode: "23503",
+			},
+		},
+	},
+	{
+		Name: "DROP CONSTRAINT unique index and DROP INDEX outside search_path with shadowing public objects",
+		SetUpScript: []string{
+			"CREATE SCHEMA s;",
+			"CREATE SCHEMA s2;",
+			"CREATE TABLE public.u (id int PRIMARY KEY, k int, CONSTRAINT uq_k UNIQUE (k));",
+			"CREATE INDEX idx_v ON public.u (k);",
+			"INSERT INTO public.u VALUES (1, 100);",
+			"CREATE TABLE s.u (id int PRIMARY KEY, k int, CONSTRAINT uq_k UNIQUE (k));",
+			"CREATE INDEX idx_v ON s.u (k);",
+			"INSERT INTO s.u VALUES (1, 100);",
+			"CREATE TABLE s2.p_idx (id int PRIMARY KEY, code int);",
+			"CREATE UNIQUE INDEX same_idx ON s2.p_idx (code);",
+			"CREATE TABLE s2.c_idx (id int PRIMARY KEY, code int REFERENCES s2.p_idx (code));",
+			"INSERT INTO s2.p_idx VALUES (1, 42);",
+			"INSERT INTO s2.c_idx VALUES (1, 42);",
+			"CREATE TABLE s.other_idx (id int PRIMARY KEY, code int);",
+			"CREATE UNIQUE INDEX same_idx ON s.other_idx (code);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				// Dropping unique constraint on s.u must drop s.u's constraint, leaving public.u's intact.
+				Query:    "ALTER TABLE s.u DROP CONSTRAINT uq_k;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "INSERT INTO s.u VALUES (2, 100);",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:       "INSERT INTO public.u VALUES (2, 100);",
+				ExpectedErr: "duplicate unique key",
+			},
+			{
+				// DROP INDEX s.idx_v must drop s.idx_v, leaving public.idx_v intact.
+				Query:    "DROP INDEX s.idx_v;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:       "DROP INDEX s.idx_v;",
+				ExpectedErr: "unable to find index",
+			},
+			{
+				Query:    "DROP INDEX IF EXISTS s.idx_v;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "DROP INDEX IF EXISTS nonexistent_schema.idx_v;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "DROP INDEX public.idx_v;",
+				Expected: []sql.Row{},
+			},
+			{
+				// Dropping s.same_idx must not corrupt s2.c_idx's FK referencing s2.p_idx(same_idx).
+				Query:    "DROP INDEX s.same_idx;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "INSERT INTO s2.p_idx VALUES (2, 99);",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "INSERT INTO s2.c_idx VALUES (2, 99);",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:           "INSERT INTO s2.c_idx VALUES (3, 777);",
+				ExpectedErr:     "Foreign key violation",
+				ExpectedErrCode: "23503",
+			},
+		},
+	},
+	{
+		Name: "TRUNCATE and unfiltered DELETE outside search_path with shadowing public FKs",
+		SetUpScript: []string{
+			"CREATE SCHEMA s;",
+			"CREATE TABLE public.tp (id int PRIMARY KEY);",
+			"CREATE TABLE public.tc (id int PRIMARY KEY, p_id int REFERENCES public.tp(id));",
+			"INSERT INTO public.tp VALUES (1);",
+			"INSERT INTO public.tc VALUES (1, 1);",
+			"CREATE TABLE s.tp (id int PRIMARY KEY);",
+			"INSERT INTO s.tp VALUES (1);",
+			"CREATE TABLE s.rp (id int PRIMARY KEY);",
+			"CREATE TABLE s.rc (id int PRIMARY KEY, p_id int REFERENCES s.rp(id));",
+			"INSERT INTO s.rp VALUES (1);",
+			"INSERT INTO s.rc VALUES (1, 1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				// s.tp has no referencing FK even though public.tp does: TRUNCATE s.tp must succeed.
+				Query:    "TRUNCATE TABLE s.tp;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT count(*) FROM s.tp;",
+				Expected: []sql.Row{{0}},
+			},
+			{
+				Query:    "SELECT count(*) FROM public.tp;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				// s.rp IS referenced by s.rc (outside search_path): TRUNCATE s.rp must be rejected.
+				Query:       "TRUNCATE TABLE s.rp;",
+				ExpectedErr: "cannot truncate table rp as it is referenced in foreign key",
+			},
+			{
+				// Unfiltered DELETE FROM s.rp must also fail FK check (must not be rewritten to bypass FK).
+				Query:           "DELETE FROM s.rp;",
+				ExpectedErr:     "Foreign key violation",
+				ExpectedErrCode: "23503",
+			},
+			{
+				Query:    "SELECT count(*) FROM s.rp;",
+				Expected: []sql.Row{{1}},
+			},
+		},
+	},
+	{
+		Name: "DROP PRIMARY KEY outside search_path adjusts FKs in target schema",
+		SetUpScript: []string{
+			"CREATE SCHEMA s;",
+			"CREATE TABLE public.pk_p (id int PRIMARY KEY);",
+			"CREATE TABLE public.pk_c (id int PRIMARY KEY, p_id int REFERENCES public.pk_p(id));",
+			"CREATE TABLE s.pk_p (id int PRIMARY KEY);",
+			"CREATE TABLE s.pk_c (id int PRIMARY KEY, p_id int REFERENCES s.pk_p(id));",
+			"INSERT INTO s.pk_p VALUES (1);",
+			"INSERT INTO s.pk_c VALUES (1, 1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				// Dropping PK on s.pk_p without a backup index must fail because s.pk_c references it.
+				Query:       "ALTER TABLE s.pk_p DROP CONSTRAINT pk_p_pkey;",
+				ExpectedErr: "needed in foreign key constraint",
+			},
+			{
+				// Adding a unique index on s.pk_p allows dropping the PK by rebinding s.pk_c's FK to the backup index.
+				Query:    "CREATE UNIQUE INDEX idx_pk_backup ON s.pk_p (id);",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "ALTER TABLE s.pk_p DROP CONSTRAINT pk_p_pkey;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "INSERT INTO s.pk_p VALUES (2);",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "INSERT INTO s.pk_c VALUES (2, 2);",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:           "INSERT INTO s.pk_c VALUES (3, 999);",
+				ExpectedErr:     "Foreign key violation",
+				ExpectedErrCode: "23503",
+			},
+		},
+	},
+	{
 		Name: "multi-schema delta commit validation with pre-existing conflicts",
 		SetUpScript: []string{
 			"CREATE SCHEMA s1;",

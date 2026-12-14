@@ -25,6 +25,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/plan"
+	"github.com/dolthub/vitess/go/vt/sqlparser"
 	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/lib/pq/oid"
 	"github.com/sirupsen/logrus"
@@ -34,6 +35,7 @@ import (
 	"github.com/dolthub/doltgresql/postgres/parser/pgerror"
 	pgexprs "github.com/dolthub/doltgresql/server/expression"
 	"github.com/dolthub/doltgresql/server/functions/framework"
+	"github.com/dolthub/doltgresql/server/node"
 	pgtransform "github.com/dolthub/doltgresql/server/transform"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
@@ -52,6 +54,8 @@ type preparedStatementData struct {
 	Query        ConvertedQuery
 	ReturnFields []pgproto3.FieldDescription
 	BindVarTypes []uint32
+	// DeferredPlanning is set when planning was deferred until Bind, so ReturnFields are not known yet.
+	DeferredPlanning bool
 }
 
 // extendedQueryObjects owns the prepared statements and portals belonging to one connection.
@@ -125,17 +129,48 @@ func (h *ConnectionHandler) handleParse(message *pgproto3.Parse) error {
 		return nil
 	}
 
+	if exec, ok := asExecute(query); ok {
+		return h.parseExecute(message.Name, query, exec)
+	}
+
 	ctx, err := h.doltgresHandler.NewContext(context.Background(), h.mysqlConn, query.String)
 	if err != nil {
 		return err
 	}
 	parsed := query.AST
+	explain, isExplainStmt := asExplain(query)
 	if declare, ok := asDeclareCursor(query); ok {
 		parsed = declare.Select
+	} else if isExplainStmt && explain.Statement != nil {
+		parsed = explain.Statement
 	}
 	parsedQuery, fields, err := h.doltgresHandler.ComPrepareParsed(ctx, h.mysqlConn, query.String, parsed)
 	if err != nil {
 		return err
+	}
+	if isExplainStmt && explain.Statement != nil {
+		fields, err = schemaToFieldDescriptions(ctx, explain.Schema(ctx), nil)
+		if err != nil {
+			return err
+		}
+	}
+	if parsedQuery == nil {
+		// Planning was deferred until Bind, so parameters without a client-specified type are treated as text.
+		bindVarTypes := make([]uint32, max(query.NumPlaceholders, len(message.ParameterOIDs)))
+		for i := range bindVarTypes {
+			if i < len(message.ParameterOIDs) && message.ParameterOIDs[i] != 0 {
+				bindVarTypes[i] = message.ParameterOIDs[i]
+			} else {
+				bindVarTypes[i] = id.Cache().ToOID(pgtypes.Text.ID.AsId())
+			}
+		}
+		h.state.extendedQueryObjects.preparedStatements[message.Name] = preparedStatementData{
+			Query:            query,
+			ReturnFields:     fields,
+			BindVarTypes:     bindVarTypes,
+			DeferredPlanning: !isExplainStmt,
+		}
+		return h.send(&pgproto3.ParseComplete{})
 	}
 
 	analyzedPlan, ok := parsedQuery.(sql.Node)
@@ -179,6 +214,13 @@ func (h *ConnectionHandler) handleDescribe(message *pgproto3.Describe) error {
 			return pgerror.Newf(pgcode.InvalidSQLStatementName,
 				"prepared statement %q does not exist", message.Name)
 		}
+		if preparedStatement.DeferredPlanning {
+			// The result columns depend on the parameter values, so they cannot be described before Bind. Reporting
+			// an empty RowDescription would cause clients to silently read rows with zero columns.
+			return pgerror.Newf(pgcode.FeatureNotSupported,
+				"cannot describe prepared statement %q: its result columns depend on table function parameters and are not known until Bind; describe the portal instead",
+				message.Name)
+		}
 		fields = preparedStatement.ReturnFields
 		bindVarTypes = preparedStatement.BindVarTypes
 		query = preparedStatement.Query
@@ -191,7 +233,52 @@ func (h *ConnectionHandler) handleDescribe(message *pgproto3.Describe) error {
 		query = portal.Query
 	}
 
+	if exec, ok := asExecute(query); ok {
+		var err error
+		query, fields, err = h.describeExecute(message.ObjectType, exec, fields)
+		if err != nil {
+			return err
+		}
+	}
+
 	return h.sendDescribeResponse(fields, bindVarTypes, query)
+}
+
+// parseExecute records a Parse message whose statement is a SQL EXECUTE.
+func (h *ConnectionHandler) parseExecute(stmtName string, query ConvertedQuery, exec *node.Execute) error {
+	var fields []pgproto3.FieldDescription
+	var deferred bool
+	if target, found := h.state.extendedQueryObjects.preparedStatements[exec.Name]; found {
+		fields = target.ReturnFields
+		deferred = target.DeferredPlanning
+	}
+
+	h.state.extendedQueryObjects.preparedStatements[stmtName] = preparedStatementData{
+		Query:            query,
+		ReturnFields:     fields,
+		BindVarTypes:     []uint32{},
+		DeferredPlanning: deferred,
+	}
+	return h.send(&pgproto3.ParseComplete{})
+}
+
+// describeExecute resolves the target prepared statement and fields for a Describe message on a SQL EXECUTE.
+func (h *ConnectionHandler) describeExecute(
+	objectType byte,
+	exec *node.Execute,
+	fields []pgproto3.FieldDescription,
+) (ConvertedQuery, []pgproto3.FieldDescription, error) {
+	target, found := h.state.extendedQueryObjects.preparedStatements[exec.Name]
+	if !found {
+		return ConvertedQuery{}, nil, pgerror.Newf(pgcode.InvalidSQLStatementName,
+			"prepared statement %q does not exist", exec.Name)
+	}
+
+	if objectType == 'S' {
+		fields = target.ReturnFields
+	}
+
+	return target.Query, fields, nil
 }
 
 // handleBind handles a Bind message.
@@ -213,45 +300,122 @@ func (h *ConnectionHandler) handleBind(message *pgproto3.Bind) error {
 		return err
 	}
 
+	sqlCtx, err := h.doltgresHandler.NewContext(context.Background(), h.mysqlConn, preparedData.Query.String)
+	if err != nil {
+		return err
+	}
+
+	bvs, err := h.doltgresHandler.convertBindParameters(sqlCtx, preparedData.BindVarTypes, message.ParameterFormatCodes, message.Parameters)
+	if err != nil {
+		if printErrorStackTraces {
+			sqlCtx.GetLogger().Errorf("unable to convert bind params: %+v", err)
+		}
+
+		return err
+	}
+
+	portal, err := h.bindPreparedStatement(sqlCtx, preparedData, bvs, message.ResultFormatCodes)
+	if err != nil {
+		return err
+	}
+
+	h.state.extendedQueryObjects.portals[message.DestinationPortal] = portal
+	return h.send(&pgproto3.BindComplete{})
+}
+
+// bindPreparedStatement binds a prepared statement and its converted bind variables into a portalData.
+// Used by both extended-protocol Bind messages and SQL EXECUTE statements.
+func (h *ConnectionHandler) bindPreparedStatement(
+	sqlCtx *sql.Context,
+	preparedData preparedStatementData,
+	bvs map[string]sqlparser.Expr,
+	resultFormatCodes []int16,
+) (portalData, error) {
 	if preparedData.Query.AST == nil {
-		h.state.extendedQueryObjects.portals[message.DestinationPortal] = portalData{Query: preparedData.Query, IsEmptyQuery: true}
-		return h.send(&pgproto3.BindComplete{})
+		return portalData{Query: preparedData.Query, IsEmptyQuery: true}, nil
 	}
+
 	if declare, ok := asDeclareCursor(preparedData.Query); ok {
-		return h.bindDeclareCursor(message, preparedData, declare)
+		boundDeclare := *declare
+		boundDeclare.Bindings = bvs
+		query := preparedData.Query
+		query.AST = sqlparser.InjectedStatement{Statement: &boundDeclare}
+		return portalData{Query: query}, nil
 	}
 
-	analyzedPlan, fields, err := h.doltgresHandler.ComBind(
-		context.Background(),
-		h.mysqlConn,
-		preparedData.Query.String,
-		preparedData.Query.AST,
-		BindVariables{
-			varTypes:    preparedData.BindVarTypes,
-			formatCodes: message.ParameterFormatCodes,
-			parameters:  message.Parameters,
-		},
-		message.ResultFormatCodes)
+	if explain, ok := asExplain(preparedData.Query); ok && explain.Statement != nil {
+		boundExplain := *explain
+		boundExplain.Bindings = bvs
+		query := preparedData.Query
+		query.AST = sqlparser.InjectedStatement{Statement: &boundExplain}
+
+		fields, err := schemaToFieldDescriptions(sqlCtx, boundExplain.Schema(sqlCtx), resultFormatCodes)
+		if err != nil {
+			return portalData{}, err
+		}
+
+		extendedFormatCodes, err := extendFormatCodes(len(fields), resultFormatCodes)
+		if err != nil {
+			return portalData{}, err
+		}
+
+		return portalData{
+			Query:       query,
+			Fields:      fields,
+			FormatCodes: extendedFormatCodes,
+		}, nil
+	}
+
+	if exec, ok := asExecute(preparedData.Query); ok {
+		target, found := h.state.extendedQueryObjects.preparedStatements[exec.Name]
+		if !found {
+			return portalData{}, pgerror.Newf(pgcode.InvalidSQLStatementName,
+				"prepared statement %q does not exist", exec.Name)
+		}
+
+		extendedFormatCodes, err := extendFormatCodes(len(target.ReturnFields), resultFormatCodes)
+		if err != nil {
+			return portalData{}, err
+		}
+
+		fields := make([]pgproto3.FieldDescription, len(target.ReturnFields))
+		copy(fields, target.ReturnFields)
+		for i := range fields {
+			fields[i].Format = extendedFormatCodes[i]
+		}
+
+		return portalData{
+			Query:       preparedData.Query,
+			Fields:      fields,
+			FormatCodes: extendedFormatCodes,
+		}, nil
+	}
+
+	boundPlan, err := h.doltgresHandler.e.BoundQueryPlan(sqlCtx, preparedData.Query.String, preparedData.Query.AST, bvs)
 	if err != nil {
-		return err
+		if printErrorStackTraces {
+			sqlCtx.GetLogger().Errorf("unable to bind query plan: %+v", err)
+		}
+
+		return portalData{}, err
 	}
 
-	boundPlan, ok := analyzedPlan.(sql.Node)
-	if !ok {
-		return errors.Errorf("expected a sql.Node, got %T", analyzedPlan)
-	}
-
-	resultFormatCodes, err := extendFormatCodes(len(fields), message.ResultFormatCodes)
+	fields, err := schemaToFieldDescriptions(sqlCtx, boundPlan.Schema(sqlCtx), resultFormatCodes)
 	if err != nil {
-		return err
+		return portalData{}, err
 	}
-	h.state.extendedQueryObjects.portals[message.DestinationPortal] = portalData{
+
+	extendedFormatCodes, err := extendFormatCodes(len(fields), resultFormatCodes)
+	if err != nil {
+		return portalData{}, err
+	}
+
+	return portalData{
 		Query:       preparedData.Query,
 		Fields:      fields,
 		BoundPlan:   boundPlan,
-		FormatCodes: resultFormatCodes,
-	}
-	return h.send(&pgproto3.BindComplete{})
+		FormatCodes: extendedFormatCodes,
+	}, nil
 }
 
 // handleClose removes the named statement or portal identified by a valid Close message.
@@ -266,37 +430,50 @@ func (h *ConnectionHandler) handleClose(message *pgproto3.Close) error {
 // handleExecute handles an Execute message.
 func (h *ConnectionHandler) handleExecute(message *pgproto3.Execute) error {
 	// TODO: Implement RowMax.
-	portalData, ok := h.state.extendedQueryObjects.portals[message.Portal]
+	portal, ok := h.state.extendedQueryObjects.portals[message.Portal]
 	if !ok {
 		return pgerror.Newf(pgcode.InvalidCursorName, "portal %q does not exist", message.Portal)
 	}
 
-	logrus.Tracef("executing portal %s with contents %v", message.Portal, portalData)
-	query := portalData.Query
-	if portalData.IsEmptyQuery {
+	logrus.Tracef("executing portal %s with contents %v", message.Portal, portal)
+	return h.executePortal(portal, nil)
+}
+
+// executePortal executes a bound portal, either from an extended-protocol Execute message (when
+// simpleQuery is nil) or from a SQL EXECUTE statement.
+func (h *ConnectionHandler) executePortal(portal portalData, simpleQuery *simpleQueryExecution) error {
+	query := portal.Query
+	if portal.IsEmptyQuery {
 		return h.send(&pgproto3.EmptyQueryResponse{})
 	}
+
 	if err := h.rejectStatementIfTransactionFailed(query); err != nil {
 		return err
 	}
-	if err := h.startImplicitTransaction(query); err != nil {
-		return err
+
+	isExtendedExecute := simpleQuery == nil
+	if isExtendedExecute {
+		if err := h.startImplicitTransaction(query); err != nil {
+			return err
+		}
 	}
 
-	handled, _, err := h.handleQueryOutsideEngine(query, nil)
+	handled, _, err := h.handleQueryOutsideEngine(query, simpleQuery, portal.FormatCodes)
 	if handled {
 		return err
 	}
-	if err := h.warnSetLocalOutsideTransaction(query, h.state.txState.inExplicitTransactionBlock()); err != nil {
+
+	if err := h.warnSetLocalOutsideTransaction(query, h.isInTransactionBlock(simpleQuery)); err != nil {
 		return err
 	}
 
 	rowsAffected := int32(0)
-	callback := h.spoolRowsCallback(query, &rowsAffected, true)
-	err = h.doltgresHandler.ComExecuteBound(context.Background(), h.mysqlConn, query.String, portalData.BoundPlan, portalData.FormatCodes, callback)
+	callback := h.spoolRowsCallback(query, &rowsAffected, isExtendedExecute)
+	err = h.doltgresHandler.ComExecuteBound(context.Background(), h.mysqlConn, query.String, portal.BoundPlan, portal.FormatCodes, callback)
 	if err != nil {
 		return err
 	}
+
 	return h.send(makeCommandComplete(query.StatementTag, rowsAffected))
 }
 
@@ -605,6 +782,37 @@ func findInsertSelectProject(node sql.Node) *plan.Project {
 	}
 
 	return nil
+}
+
+// isUnboundTableFunctionParameterError returns whether |err| is one of the errors a table function returns when it is
+// planned with an unbound parameter as an argument. dolt_diff() reports the parameter as an invalid argument since its
+// type is not text, and dolt_query_diff() reports it as unbound when it evaluates the parameter.
+func isUnboundTableFunctionParameterError(err error) bool {
+	return sql.ErrInvalidArgumentDetails.Is(err) || sql.ErrUnboundPreparedStatementVariable.Is(err)
+}
+
+// hasTableFunctionParameter returns whether |stmt| passes a parameter as an argument to a table function.
+func hasTableFunctionParameter(stmt sqlparser.Statement) bool {
+	found := false
+	_ = sqlparser.Walk(func(node sqlparser.SQLNode) (bool, error) {
+		if tableFunc, ok := node.(*sqlparser.TableFuncExpr); ok {
+			found = hasParameter(tableFunc.Exprs)
+		}
+		return !found, nil
+	}, stmt)
+	return found
+}
+
+// hasParameter returns whether |node| references a parameter.
+func hasParameter(node sqlparser.SQLNode) bool {
+	found := false
+	_ = sqlparser.Walk(func(node sqlparser.SQLNode) (bool, error) {
+		if val, ok := node.(*sqlparser.SQLVal); ok && val.Type == sqlparser.ValArg {
+			found = true
+		}
+		return !found, nil
+	}, node)
+	return found
 }
 
 // recordBindVarType records one inferred parameter type after checking repeated uses for compatibility.

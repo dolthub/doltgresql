@@ -2170,7 +2170,7 @@ $$ LANGUAGE plpgsql;`,
 				},
 				{
 					Query:    `SELECT sum_halves();`,
-					Expected: []sql.Row{{Numeric("3.0000000000000000")}},
+					Expected: []sql.Row{{Numeric("3.00000000000000000000")}},
 				},
 				{
 					// FOUND reports whether the loop iterated.

@@ -629,6 +629,8 @@ func TestOperators(t *testing.T) {
 			Name: "Division",
 			SetUpScript: []string{
 				"SET timezone TO 'UTC';",
+				"CREATE TABLE amt (v numeric(30,4));",
+				"INSERT INTO amt VALUES (98765432109876543210.1234);",
 			},
 			Assertions: []ScriptTestAssertion{
 				{
@@ -790,6 +792,42 @@ func TestOperators(t *testing.T) {
 				{
 					Query:    `SELECT 8::numeric / 2::numeric;`,
 					Expected: []sql.Row{{Numeric("4.0000000000000000")}},
+				},
+				{
+					Query:    `SELECT 123456789012345678.91::numeric(20,2) / 4;`,
+					Expected: []sql.Row{{Numeric("30864197253086419.73")}},
+				},
+				{
+					Query:    `SELECT 12345678901234567890.123::numeric / 10;`,
+					Expected: []sql.Row{{Numeric("1234567890123456789.012")}},
+				},
+				{
+					Query:    `SELECT 1::numeric / 3;`,
+					Expected: []sql.Row{{Numeric("0.33333333333333333333")}},
+				},
+				{
+					Query:    `SELECT 2::numeric / 3;`,
+					Expected: []sql.Row{{Numeric("0.66666666666666666667")}},
+				},
+				{
+					Query:    `SELECT -2::numeric / 3;`,
+					Expected: []sql.Row{{Numeric("-0.66666666666666666667")}},
+				},
+				{
+					Query:    `SELECT 0::numeric / 3;`,
+					Expected: []sql.Row{{Numeric("0.00000000000000000000")}},
+				},
+				{
+					Query:    `SELECT 1.5::numeric / 0.001;`,
+					Expected: []sql.Row{{Numeric("1500.0000000000000000")}},
+				},
+				{
+					Query:    `SELECT v / 100 FROM amt;`,
+					Expected: []sql.Row{{Numeric("987654321098765432.1012")}},
+				},
+				{
+					Query:    `SELECT v * 0.01 FROM amt;`,
+					Expected: []sql.Row{{Numeric("987654321098765432.101234")}},
 				},
 				{
 					Query:    `SELECT 1::numeric / 'nan'::numeric;`,
