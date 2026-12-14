@@ -98,6 +98,7 @@ func (h *ConnectionHandler) handleOperationError(err error) {
 
 // sendError sends one PostgreSQL ErrorResponse to the client.
 func (h *ConnectionHandler) sendError(err error) {
+	raisePanicError(err)
 	pgErr := castSQLError(err)
 	// Only this backend's own termination error is sent at most once. Other errors may use the same SQLSTATE, such as
 	// an exception raised by a function, and those are always sent.

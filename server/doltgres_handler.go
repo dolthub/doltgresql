@@ -17,12 +17,10 @@ package server
 import (
 	"context"
 	"encoding/base64"
-	goerrors "errors"
 	"fmt"
 	"io"
 	"os"
 	"regexp"
-	"runtime/debug"
 	"runtime/trace"
 	"strings"
 	"sync"
@@ -190,12 +188,12 @@ func (h *DoltgresHandler) ComExecuteBound(ctx context.Context, conn *mysql.Conn,
 	}
 
 	err := h.doQuery(ctx, conn, query, nil, analyzedPlan, h.executeBoundPlan, callback, formatCodes)
-	if err != nil {
-		err = castSQLError(err)
-	}
-
 	if h.sel != nil {
 		h.sel.QueryCompleted(err == nil, time.Since(start))
+	}
+	if err != nil {
+		raisePanicError(err)
+		err = castSQLError(err)
 	}
 
 	return err
@@ -274,12 +272,12 @@ func (h *DoltgresHandler) ComQuery(ctx context.Context, c *mysql.Conn, query str
 	}
 
 	err := h.doQuery(ctx, c, query, parsed, nil, h.executeQuery, callback, nil)
-	if err != nil {
-		err = castSQLError(err)
-	}
-
 	if h.sel != nil {
 		h.sel.QueryCompleted(err == nil, time.Since(start))
+	}
+	if err != nil {
+		raisePanicError(err)
+		err = castSQLError(err)
 	}
 
 	return err
@@ -774,16 +772,11 @@ func closeResultIter(ctx *sql.Context, iter sql.RowIter, err *error) {
 func (h *DoltgresHandler) resultForDefaultIter(ctx *sql.Context, schema sql.Schema, iter sql.RowIter, callback func(*sql.Context, *Result) error, resultFields []pgproto3.FieldDescription, formatCodes []int16) (*Result, bool, error) {
 	defer trace.StartRegion(ctx, "DoltgresHandler.resultForDefaultIter").End()
 
-	// TODO: use errguard.Go instead?
+	// A recovered panic is reported to the client like an escaped panic; see raisePanicError.
 	pan2err := func(err *error) {
 		if HandlePanics {
-			if recoveredPanic := recover(); recoveredPanic != nil {
-				if err == nil {
-					*err = errors.Errorf("DoltgresHandler caught panic with nil error: %v: %s", recoveredPanic, debug.Stack())
-				} else {
-					// debug.Stack() here prints the stack trace of the original panic, not the lexical stack of this defer function
-					*err = goerrors.Join(*err, errors.Errorf("DoltgresHandler caught panic: %v: %s", recoveredPanic, debug.Stack()))
-				}
+			if r := recover(); r != nil {
+				*err = newRecoveredPanic(r)
 			}
 		}
 	}
