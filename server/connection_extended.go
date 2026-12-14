@@ -507,8 +507,7 @@ func extractBindVarTypes(ctx *sql.Context, queryPlan sql.Node) ([]uint32, error)
 	var inspectNode func(ctx *sql.Context, node sql.Node)
 	var makeExprVisitor func(deferredOID uint32) func(ctx *sql.Context, n sql.Node, expr sql.Expression) bool
 	makeExprVisitor = func(deferredOID uint32) func(ctx *sql.Context, n sql.Node, expr sql.Expression) bool {
-		var visit func(ctx *sql.Context, n sql.Node, expr sql.Expression) bool
-		visit = func(ctx *sql.Context, n sql.Node, expr sql.Expression) bool {
+		return func(ctx *sql.Context, n sql.Node, expr sql.Expression) bool {
 			if err != nil {
 				return false
 			}
@@ -581,8 +580,6 @@ func extractBindVarTypes(ctx *sql.Context, queryPlan sql.Node) ([]uint32, error)
 
 			return err == nil
 		}
-
-		return visit
 	}
 
 	extractBindVars := makeExprVisitor(0)

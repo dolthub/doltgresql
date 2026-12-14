@@ -789,6 +789,24 @@ func TestBindingExplain(t *testing.T) {
 			expectedOIDs: []uint32{pgtype.Int8OID, pgtype.Int8OID},
 			args:         [][]byte{[]byte("1"), []byte("1")},
 		},
+		{
+			name:         "explain_json_cte",
+			query:        "EXPLAIN (FORMAT JSON) WITH cte AS (SELECT v FROM t WHERE id = $1) SELECT * FROM cte",
+			expectedOIDs: []uint32{pgtype.Int4OID},
+			args:         [][]byte{[]byte("1")},
+		},
+		{
+			name:         "explain_json_window_rows_frame",
+			query:        "EXPLAIN (FORMAT JSON) SELECT id, sum(id) OVER (ORDER BY id ROWS BETWEEN $1 PRECEDING AND $2 FOLLOWING) FROM t",
+			expectedOIDs: []uint32{pgtype.Int8OID, pgtype.Int8OID},
+			args:         [][]byte{[]byte("1"), []byte("1")},
+		},
+		{
+			name:         "explain_json_insert_on_conflict",
+			query:        "EXPLAIN (FORMAT JSON) INSERT INTO t VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET v = $3",
+			expectedOIDs: []uint32{pgtype.Int4OID, pgtype.TextOID, pgtype.TextOID},
+			args:         [][]byte{[]byte("1"), []byte("x"), []byte("y")},
+		},
 	}
 
 	for _, tc := range explainCases {
