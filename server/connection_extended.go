@@ -668,6 +668,7 @@ func walkWindowFrameBindVars(
 		return
 	}
 
+	defaultVisitor := bindVarExprVisitor(makeVisitor(0))
 	frameVisitor := bindVarExprVisitor(makeVisitor(windowFrameBoundOID(ctx, def)))
 	for _, boundExpr := range []sql.Expression{
 		def.Frame.StartNPreceding(),
@@ -675,8 +676,16 @@ func walkWindowFrameBindVars(
 		def.Frame.EndNPreceding(),
 		def.Frame.EndNFollowing(),
 	} {
-		if boundExpr != nil {
+		if boundExpr == nil {
+			continue
+		}
+
+		// Only apply the frame offset type when the bound expression itself is a bare parameter; compound expressions
+		// such as length($1) produce the frame offset type from their own result rather than their arguments.
+		if _, isBareBindVar := boundExpr.(*expression.BindVar); isBareBindVar {
 			sql.WalkWithNode(ctx, frameVisitor, n, boundExpr)
+		} else {
+			sql.WalkWithNode(ctx, defaultVisitor, n, boundExpr)
 		}
 	}
 }
@@ -694,6 +703,14 @@ func windowFrameBoundOID(ctx *sql.Context, def *sql.WindowDefinition) uint32 {
 	if strings.HasPrefix(def.Frame.String(), "RANGE ") && len(def.OrderBy) == 1 {
 		orderType := def.OrderBy.ToExpressions()[0].Type(ctx)
 		if dt, ok := orderType.(*pgtypes.DoltgresType); ok {
+			if dt.TypType == pgtypes.TypeType_Domain && dt.BaseTypeType != nil {
+				dt = dt.DomainUnderlyingBaseType()
+			}
+
+			if dt == nil {
+				return 0
+			}
+
 			switch dt.ID {
 			case pgtypes.Date.ID, pgtypes.Time.ID, pgtypes.TimeTZ.ID, pgtypes.Timestamp.ID, pgtypes.TimestampTZ.ID, pgtypes.Interval.ID:
 				return uint32(oid.T_interval)
@@ -814,11 +831,17 @@ func hasParameter(node sqlparser.SQLNode) bool {
 
 // recordBindVarType records one inferred parameter type after checking repeated uses for compatibility.
 func recordBindVarType(ctx *sql.Context, types map[string]uint32, name string, typOID uint32) error {
+	unknownOID := id.Cache().ToOID(pgtypes.Unknown.ID.AsId())
 	if existingOID, ok := types[name]; ok {
 		if err := checkCompatibleTypes(ctx, existingOID, typOID, name); err != nil {
 			return err
 		}
+
+		if existingOID != unknownOID && typOID == unknownOID {
+			return nil
+		}
 	}
+
 	types[name] = typOID
 	return nil
 }

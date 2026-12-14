@@ -921,6 +921,58 @@ func TestBindingWindowFramesAndInsertSelectWrappers(t *testing.T) {
 		assert.NotEmpty(t, res.Rows)
 	})
 
+	t.Run("window frame compound offset expression does not override argument parameter type", func(t *testing.T) {
+		query := "SELECT row_number() OVER (ORDER BY id ROWS length($1) PRECEDING) FROM t WHERE v = $1"
+		desc, err := conn.PgConn().Prepare(ctx, "win_rows_length_where", query, nil)
+		require.NoError(t, err)
+		assert.Equal(t, []uint32{pgtype.TextOID}, desc.ParamOIDs)
+
+		res := conn.PgConn().ExecParams(ctx, query, [][]byte{[]byte("a")}, []uint32{0}, []int16{0}, nil).Read()
+		require.NoError(t, res.Err)
+		require.Len(t, res.Rows, 1)
+		assert.Equal(t, "1", string(res.Rows[0][0]))
+
+		// Also verify when the typed cast precedes the window frame offset expression.
+		castQuery := "SELECT $1::text, row_number() OVER (ORDER BY id ROWS length($1) PRECEDING) FROM t ORDER BY id"
+		castDesc, err := conn.PgConn().Prepare(ctx, "win_rows_length_cast", castQuery, nil)
+		require.NoError(t, err)
+		assert.Equal(t, []uint32{pgtype.TextOID}, castDesc.ParamOIDs)
+
+		castRes := conn.PgConn().ExecParams(ctx, castQuery, [][]byte{[]byte("a")}, []uint32{0}, []int16{0}, nil).Read()
+		require.NoError(t, castRes.Err)
+		require.Len(t, castRes.Rows, 3)
+		assert.Equal(t, "a", string(castRes.Rows[0][0]))
+		assert.Equal(t, "1", string(castRes.Rows[0][1]))
+	})
+
+	t.Run("window RANGE frame over timestamp domain infers interval", func(t *testing.T) {
+		_, err := connection.Exec(ctx, "CREATE DOMAIN event_time AS timestamp;")
+		require.NoError(t, err)
+		_, err = connection.Exec(ctx, "CREATE DOMAIN nested_event_time AS event_time;")
+		require.NoError(t, err)
+
+		query := "SELECT $1::interval, row_number() OVER (ORDER BY ts::event_time RANGE $1 PRECEDING) FROM events ORDER BY id"
+		desc, err := conn.PgConn().Prepare(ctx, "win_range_domain_cast", query, nil)
+		require.NoError(t, err)
+		assert.Equal(t, []uint32{pgtype.IntervalOID}, desc.ParamOIDs)
+
+		res := conn.PgConn().ExecParams(ctx, query, [][]byte{[]byte("1 hour")}, []uint32{0}, []int16{0}, nil).Read()
+		require.NoError(t, res.Err)
+		require.Len(t, res.Rows, 3)
+		assert.Equal(t, "01:00:00", string(res.Rows[0][0]))
+		assert.Equal(t, "1", string(res.Rows[0][1]))
+
+		nestedQuery := "SELECT row_number() OVER (ORDER BY ts::nested_event_time RANGE $1 PRECEDING) FROM events ORDER BY id"
+		nestedDesc, err := conn.PgConn().Prepare(ctx, "win_range_nested_domain", nestedQuery, nil)
+		require.NoError(t, err)
+		assert.Equal(t, []uint32{pgtype.IntervalOID}, nestedDesc.ParamOIDs)
+
+		nestedRes := conn.PgConn().ExecParams(ctx, nestedQuery, [][]byte{[]byte("1 hour")}, []uint32{0}, []int16{0}, nil).Read()
+		require.NoError(t, nestedRes.Err)
+		require.Len(t, nestedRes.Rows, 3)
+		assert.Equal(t, "1", string(nestedRes.Rows[0][0]))
+	})
+
 	t.Run("subquery inside opaque derived table", func(t *testing.T) {
 		query := "SELECT * FROM (SELECT (SELECT v FROM t WHERE id = $1) AS v) AS s"
 		desc, err := conn.PgConn().Prepare(ctx, "subquery_in_derived", query, nil)
