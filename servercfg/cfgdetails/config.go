@@ -713,8 +713,9 @@ func (c doltgresClusterRemotesAPIConfig) ServerNameDNSMatches() []string {
 	return c.cfg.DNSMatches
 }
 
+// EventSchedulerStatus returns DISABLED: Doltgres has no events, and a DISABLED scheduler can't be turned on at runtime.
 func (cfg *DoltgresConfig) EventSchedulerStatus() string {
-	return "OFF"
+	return "DISABLED"
 }
 
 func (cfg *DoltgresConfig) AutoGCBehavior() doltservercfg.AutoGCBehavior {
