@@ -23,6 +23,8 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 
 	"github.com/dolthub/doltgresql/core/id"
+	"github.com/dolthub/doltgresql/server/auth"
+	"github.com/dolthub/doltgresql/server/backends"
 	"github.com/dolthub/doltgresql/server/tables"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
@@ -56,8 +58,35 @@ func (p PgStatActivityHandler) RowIter(ctx *sql.Context, partition sql.Partition
 	sort.Slice(processes, func(i, j int) bool {
 		return processes[i].Connection < processes[j].Connection
 	})
+	// As in Postgres, a backend's details are shown only to roles that have the privileges of the backend's role, and
+	// to superusers. Others see that the backend exists and whose it is.
+	// TODO: also show everything to members of pg_read_all_stats once predefined roles exist.
+	users := make([]string, len(processes))
+	visible := make([]bool, len(processes))
+	var err error
+	auth.LockRead(func() {
+		var viewer auth.Role
+		viewer, err = auth.CurrentRoleLocked(ctx)
+		if err != nil {
+			return
+		}
+		for i, process := range processes {
+			if b, ok := backends.Lookup(process.Connection); ok {
+				// The role's current name, which may have changed since the backend authenticated
+				users[i] = auth.GetRoleName(b.Role())
+				visible[i] = auth.HasPrivsOfRole(viewer, b.Role())
+			} else {
+				visible[i] = viewer.IsSuperUser
+			}
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
 	return &pgStatActivityRowIter{
 		processes: processes,
+		users:     users,
+		visible:   visible,
 		idx:       0,
 	}, nil
 }
@@ -99,7 +128,11 @@ var pgStatActivitySchema = sql.Schema{
 // pgStatActivityRowIter is the sql.RowIter for the pg_stat_activity table.
 type pgStatActivityRowIter struct {
 	processes []sql.Process
-	idx       int
+	// users holds each process's authenticated role name, or "" if it has not authenticated.
+	users []string
+	// visible holds whether the viewer may see each process's details.
+	visible []bool
+	idx     int
 }
 
 var _ sql.RowIter = (*pgStatActivityRowIter)(nil)
@@ -111,6 +144,7 @@ func (iter *pgStatActivityRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 	}
 	iter.idx++
 	process := iter.processes[iter.idx-1]
+	user := iter.users[iter.idx-1]
 
 	var datid any
 	var datname any
@@ -120,9 +154,35 @@ func (iter *pgStatActivityRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 	}
 	var usesysid any
 	var usename any
-	if process.User != "" {
-		usesysid = roleOid(process.User)
-		usename = process.User
+	if user != "" {
+		usesysid = roleOid(user)
+		usename = user
+	}
+	if !iter.visible[iter.idx-1] {
+		return sql.Row{
+			datid,                      // datid
+			datname,                    // datname
+			int32(process.Connection),  // pid
+			nil,                        // leader_pid
+			usesysid,                   // usesysid
+			usename,                    // usename
+			"",                         // application_name (TODO: not tracked)
+			nil,                        // client_addr
+			nil,                        // client_hostname
+			nil,                        // client_port
+			nil,                        // backend_start
+			nil,                        // xact_start
+			nil,                        // query_start
+			nil,                        // state_change
+			nil,                        // wait_event_type
+			nil,                        // wait_event
+			nil,                        // state
+			nil,                        // backend_xid
+			nil,                        // backend_xmin
+			nil,                        // query_id
+			"<insufficient privilege>", // query
+			nil,                        // backend_type
+		}, nil
 	}
 	// The host is usually in address:port form, but may be a bare address
 	var clientAddr any

@@ -184,6 +184,7 @@ func Init() {
 	initParseIdent()
 	initPgAvailableExtensionVersions()
 	initPgBackendPid()
+	initPgCancelBackend()
 	initPgBlockingPids()
 	initPgCharToEncoding()
 	initPgCollationIsVisible()

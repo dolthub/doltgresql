@@ -13,23 +13,32 @@
 // limitations under the License.
 
 // Package backends tracks the server's authenticated client connections, which Postgres calls backends, so that a
-// connection's running query can be canceled from another connection by a CancelRequest, which identifies the backend
-// by the process ID and secret key sent in BackendKeyData.
+// connection's running query can be canceled from another connection: by a CancelRequest, which identifies the backend
+// by the process ID and secret key sent in BackendKeyData, or by pg_cancel_backend and pg_terminate_backend. It also
+// records each backend's authenticated role, which decides who may see and signal it.
 package backends
 
 import (
 	"crypto/rand"
 	"crypto/subtle"
+	"net"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/dolthub/go-mysql-server/sql"
+
+	"github.com/dolthub/doltgresql/server/auth"
 )
 
 // Backend is one authenticated client connection.
 type Backend struct {
 	pid         uint32
 	secretKey   [4]byte
+	role        auth.RoleID
 	processList sql.ProcessList
+	conn        net.Conn
+	terminating atomic.Bool
 }
 
 // registry holds every registered Backend by process ID. Process IDs are connection IDs, which are unique for the
@@ -39,12 +48,15 @@ var registry = struct {
 	backends map[uint32]*Backend
 }{backends: make(map[uint32]*Backend)}
 
-// Register adds the connection with ID |pid| and a new random secret key. Canceling the backend kills its query in
-// |processList|. The caller must Unregister the backend when the connection closes.
-func Register(pid uint32, processList sql.ProcessList) (*Backend, error) {
+// Register adds the connection with ID |pid|, authenticated as |role|, with a new random secret key. Canceling the
+// backend kills its query in |processList|, and terminating it also interrupts reads from |conn|. The caller must
+// Unregister the backend when the connection closes.
+func Register(pid uint32, role auth.RoleID, processList sql.ProcessList, conn net.Conn) (*Backend, error) {
 	b := &Backend{
 		pid:         pid,
+		role:        role,
 		processList: processList,
+		conn:        conn,
 	}
 	if _, err := rand.Read(b.secretKey[:]); err != nil {
 		return nil, err
@@ -94,4 +106,23 @@ func (b *Backend) SecretKey() []byte {
 // Cancel cancels the backend's running query, if it has one.
 func (b *Backend) Cancel() {
 	b.processList.Kill(b.pid)
+}
+
+// Role returns the role that the backend authenticated as. As in Postgres, SET ROLE and SET SESSION AUTHORIZATION do
+// not change it.
+func (b *Backend) Role() auth.RoleID {
+	return b.role
+}
+
+// Terminate cancels the backend's running query and makes the connection close: a connection waiting for its next
+// message stops waiting. The connection's own goroutine reports the termination to its client and closes it.
+func (b *Backend) Terminate() {
+	b.terminating.Store(true)
+	b.processList.Kill(b.pid)
+	_ = b.conn.SetReadDeadline(time.Now())
+}
+
+// Terminating returns whether Terminate has been called.
+func (b *Backend) Terminating() bool {
+	return b.terminating.Load()
 }

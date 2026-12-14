@@ -27,6 +27,7 @@ import (
 	"github.com/dolthub/vitess/go/vt/sqlparser"
 	"github.com/jackc/pgx/v5/pgproto3"
 
+	"github.com/dolthub/doltgresql/core"
 	psql "github.com/dolthub/doltgresql/postgres/parser/parser/sql"
 	"github.com/dolthub/doltgresql/server/auth"
 	"github.com/dolthub/doltgresql/server/backends"
@@ -88,10 +89,21 @@ func (h *ConnectionHandler) handleStartup(startupMessage pgproto3.FrontendMessag
 			return false, err
 		}
 		defer h.endCommand()
-		if err = auth.InitializeSessionIdentity(h.doltgresHandler.sm.GetSession(h.mysqlConn), h.mysqlConn.User); err != nil {
+		session := h.doltgresHandler.sm.GetSession(h.mysqlConn)
+		if err = auth.InitializeSessionIdentity(session, h.mysqlConn.User); err != nil {
 			return false, err
 		}
-		if h.registeredBackend, err = backends.Register(h.mysqlConn.ConnectionID, h.doltgresHandler.e.ProcessList); err != nil {
+		identity, err := core.IdentityFromSession(session)
+		if err != nil {
+			return false, err
+		}
+		h.registeredBackend, err = backends.Register(h.mysqlConn.ConnectionID, auth.RoleID(identity.AuthenticatedRole()),
+			h.doltgresHandler.e.ProcessList, h.Conn())
+		if err != nil {
+			return false, err
+		}
+		// The process list shows "unauthenticated user" until the connection is marked ready.
+		if err = h.doltgresHandler.sm.ConnReady(context.Background(), h.mysqlConn); err != nil {
 			return false, err
 		}
 		if err = h.sendClientStartupMessages(); err != nil {

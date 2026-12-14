@@ -34,6 +34,7 @@ import (
 	"github.com/sirupsen/logrus"
 
 	psql "github.com/dolthub/doltgresql/postgres/parser/parser/sql"
+	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
 	"github.com/dolthub/doltgresql/server/ast"
 	"github.com/dolthub/doltgresql/server/backends"
 )
@@ -259,6 +260,10 @@ func (h *ConnectionHandler) receiveMessage() (stop bool, err error) {
 
 	msg, err := h.backend.Receive()
 	if err != nil {
+		if h.terminating() {
+			h.sendTerminated()
+			return true, nil
+		}
 		return false, errors.Errorf("error receiving message: %w", err)
 	}
 
@@ -276,6 +281,10 @@ func (h *ConnectionHandler) receiveMessage() (stop bool, err error) {
 		return false, err
 	}
 	result = h.handleMessage(msg)
+	if h.terminating() {
+		h.sendTerminated()
+		return true, nil
+	}
 	if result.err != nil {
 		h.handleMessageError(result.err)
 	} else if result.action == sendReadyForQuery {
@@ -283,6 +292,20 @@ func (h *ConnectionHandler) receiveMessage() (stop bool, err error) {
 	}
 
 	return result.action == closeConnection, nil
+}
+
+// terminating returns whether pg_terminate_backend has asked this connection to close.
+func (h *ConnectionHandler) terminating() bool {
+	return h.registeredBackend != nil && h.registeredBackend.Terminating()
+}
+
+// sendTerminated tells the client that the connection is closing because pg_terminate_backend asked it to.
+func (h *ConnectionHandler) sendTerminated() {
+	_ = h.send(&pgproto3.ErrorResponse{
+		Severity: string(ErrorResponseSeverity_Fatal),
+		Code:     pgcode.AdminShutdown.String(),
+		Message:  "terminating connection due to administrator command",
+	})
 }
 
 // handleMessage routes a frontend message according to the exclusive mode that owns the connection.
