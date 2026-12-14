@@ -220,7 +220,9 @@ func TestPgTerminateBackend(t *testing.T) {
 		var count int64
 		require.NoError(t, admin.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE pid = $1", int32(bob.PgConn().PID())).Scan(&count))
 		require.Zero(t, count)
-		_, err := bob.Exec(ctx, "SELECT 1")
+		// Read the FATAL without writing first: on Windows, a write to the already-closed socket draws a RST, which
+		// discards the unread ErrorResponse.
+		err := bob.PgConn().WaitForNotification(ctx)
 		requireTerminated(t, err, bob)
 	})
 
