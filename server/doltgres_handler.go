@@ -82,21 +82,30 @@ type Result struct {
 	Fields       []pgproto3.FieldDescription `json:"fields"`
 	Rows         []Row                       `json:"rows"`
 	RowsAffected uint64                      `json:"rows_affected"`
-	// availableRowValueCells is the unused tail of the current batch-owned metadata chunk.
-	availableRowValueCells [][]byte
 }
 
-// nextRowValues returns isolated, batch-owned column metadata for the next row.
-// It carves rows from geometrically grown chunks and caps speculative capacity
-// for wide rows. Returned row slices retain their chunks until the batch is done.
-func (r *Result) nextRowValues(columnCount int) [][]byte {
-	if columnCount <= 0 || len(r.Rows) >= rowsBatch {
+// rowValueArena hands out isolated column metadata for result rows. It carves rows from geometrically grown chunks
+// and caps speculative capacity for wide rows. It starts over every rowsBatch rows, so a chunk only holds rows of one
+// batch.
+type rowValueArena struct {
+	// rows is the number of rows handed out since the arena last started over.
+	rows int
+	// cells is the unused tail of the current chunk.
+	cells [][]byte
+}
+
+// next returns column metadata for the next row.
+func (a *rowValueArena) next(columnCount int) [][]byte {
+	if columnCount <= 0 {
 		return nil
 	}
-	if len(r.availableRowValueCells) < columnCount {
-		remainingRows := rowsBatch - len(r.Rows)
+	if a.rows >= rowsBatch {
+		*a = rowValueArena{}
+	}
+	if len(a.cells) < columnCount {
+		remainingRows := rowsBatch - a.rows
 		// Match the next chunk to the rows already covered, doubling total capacity.
-		chunkRows := len(r.Rows) + 1
+		chunkRows := a.rows + 1
 		// Consume the remainder when another geometric chunk would leave a small tail.
 		if chunkRows*2 > remainingRows {
 			chunkRows = remainingRows
@@ -109,11 +118,12 @@ func (r *Result) nextRowValues(columnCount int) [][]byte {
 		if chunkRows > maxChunkRows {
 			chunkRows = maxChunkRows
 		}
-		r.availableRowValueCells = make([][]byte, chunkRows*columnCount)
+		a.cells = make([][]byte, chunkRows*columnCount)
 	}
 	// Clamp capacity so appending cannot overwrite the following row's metadata.
-	rowValues := r.availableRowValueCells[:columnCount:columnCount]
-	r.availableRowValueCells = r.availableRowValueCells[columnCount:]
+	rowValues := a.cells[:columnCount:columnCount]
+	a.cells = a.cells[columnCount:]
+	a.rows++
 	return rowValues
 }
 
@@ -785,29 +795,42 @@ func (h *DoltgresHandler) resultForDefaultIter(ctx *sql.Context, schema sql.Sche
 	wg.Add(3)
 	eg, ctx := ctx.NewErrgroup()
 
-	// Read rows off the row iterator and send them to the row channel.
-	var rowChan = make(chan sql.Row, 512)
+	// Read rows off the row iterator, convert them to wire format, and send them to the row channel. The session isn't
+	// safe for concurrent use, so this is the only goroutine here that may use it: the batching and sending goroutines
+	// use only channels, the timer and the callback.
+	var rowChan = make(chan spooledRow, 512)
 	eg.Go(func() (err error) {
 		defer pan2err(&err)
 		defer wg.Done()
 		defer close(rowChan)
+		var arena rowValueArena
 		for {
+			if ctx.Err() != nil {
+				return context.Cause(ctx)
+			}
+			row, iErr := iter.Next(ctx)
+			if iErr == io.EOF {
+				return nil
+			}
+			if iErr != nil {
+				return iErr
+			}
+			var r spooledRow
+			if types.IsOkResult(row) {
+				result := row[0].(types.OkResult)
+				r.ok = &result
+			} else {
+				outputRow := arena.next(len(schema))
+				if rErr := rowToBytesInto(ctx, schema, row, formatCodes, outputRow); rErr != nil {
+					return rErr
+				}
+				ctx.GetLogger().Tracef("spooling result row %s", outputRow)
+				r.row = Row{outputRow}
+			}
 			select {
+			case rowChan <- r:
 			case <-ctx.Done():
 				return context.Cause(ctx)
-			default:
-				row, iErr := iter.Next(ctx)
-				if iErr == io.EOF {
-					return nil
-				}
-				if iErr != nil {
-					return iErr
-				}
-				select {
-				case rowChan <- row:
-				case <-ctx.Done():
-					return nil
-				}
 			}
 		}
 	})
@@ -823,7 +846,7 @@ func (h *DoltgresHandler) resultForDefaultIter(ctx *sql.Context, schema sql.Sche
 	timer := time.NewTimer(waitTime)
 	defer timer.Stop()
 
-	// Drain rows from rowChan, convert to wire format, and send to resChan
+	// Batch rows from rowChan and send the batches to resChan
 	var resChan = make(chan *Result, 4)
 	var res *Result
 	eg.Go(func() (err error) {
@@ -845,34 +868,25 @@ func (h *DoltgresHandler) resultForDefaultIter(ctx *sql.Context, schema sql.Sche
 			case <-timer.C:
 				if h.readTimeout != 0 {
 					// Cancel and return so Vitess can call the CloseConnection callback
-					ctx.GetLogger().Tracef("connection timeout")
 					return errors.Errorf("row read wait bigger than connection timeout")
 				}
 
-			case row, ok := <-rowChan:
+			case r, ok := <-rowChan:
 				if !ok {
 					return nil
 				}
 
-				if types.IsOkResult(row) {
+				if r.ok != nil {
 					if res.RowsAffected > 0 {
 						panic("Got OkResult mixed with RowResult")
 					}
-					result := row[0].(types.OkResult)
 					res.Fields = nil
 					res.Rows = nil
-					res.RowsAffected = result.RowsAffected
+					res.RowsAffected = r.ok.RowsAffected
 					continue
 				}
 
-				outputRow := res.nextRowValues(len(schema))
-				rErr := rowToBytesInto(ctx, schema, row, formatCodes, outputRow)
-				if rErr != nil {
-					return rErr
-				}
-
-				ctx.GetLogger().Tracef("spooling result row %s", outputRow)
-				res.Rows = append(res.Rows, Row{outputRow})
+				res.Rows = append(res.Rows, r.row)
 				res.RowsAffected++
 
 				if res.RowsAffected == rowsBatch {
@@ -928,6 +942,12 @@ func (h *DoltgresHandler) resultForDefaultIter(ctx *sql.Context, schema sql.Sche
 	}
 
 	return res, processedAtLeastOneBatch, nil
+}
+
+// spooledRow is a result row in wire format, or an OK result that replaces the current batch.
+type spooledRow struct {
+	row Row
+	ok  *types.OkResult
 }
 
 func rowToBytes(ctx *sql.Context, s sql.Schema, row sql.Row, formatCodes []int16) ([][]byte, error) {
