@@ -78,6 +78,9 @@ func (d *DropProcedure) IsReadOnly() bool {
 
 // RowIter implements the interface sql.ExecSourceRel.
 func (d *DropProcedure) RowIter(ctx *sql.Context, r sql.Row) (iter sql.RowIter, err error) {
+	if err := core.CheckBranchWriteAccess(ctx, ""); err != nil {
+		return nil, err
+	}
 	procColl, err := core.GetProceduresCollectionFromContext(ctx, "")
 	if err != nil {
 		return nil, err

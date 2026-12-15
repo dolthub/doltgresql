@@ -2718,3 +2718,272 @@ FROM pg_catalog.pg_tables t WHERE t.schemaname = 'public' ORDER BY t.tablename`,
 		},
 	}})
 }
+
+// branchControlRootObjectSetUp creates one of each kind of object that Doltgres stores on its own root, rather than in
+// a Dolt table, along with users whose only branch-control entries are 'read' (ro), 'write' (rw), and 'write' on main
+// only (mixed). Every user is a superuser, so that branch control is the only check being exercised.
+var branchControlRootObjectSetUp = []string{
+	`DELETE FROM dolt_branch_control WHERE "user" = '%';`,
+	"INSERT INTO dolt_branch_control VALUES ('%', '%', 'postgres', '%', 'admin');",
+	"INSERT INTO dolt_branch_control VALUES ('%', '%', 'ro', '%', 'read');",
+	"INSERT INTO dolt_branch_control VALUES ('%', '%', 'rw', '%', 'write');",
+	"INSERT INTO dolt_branch_control VALUES ('%', 'main', 'mixed', '%', 'write');",
+	"CREATE USER ro SUPERUSER PASSWORD 'ro';",
+	"CREATE USER rw SUPERUSER PASSWORD 'rw';",
+	"CREATE USER mixed SUPERUSER PASSWORD 'mixed';",
+	"CREATE TABLE t (id INT4 PRIMARY KEY, v INT4);",
+	"INSERT INTO t VALUES (1, 10), (2, 20);",
+	"CREATE TABLE ser (id SERIAL PRIMARY KEY, v INT4);",
+	"CREATE SEQUENCE seq1;",
+	"SELECT nextval('seq1');",
+	"CREATE SEQUENCE seq_owned;",
+	"CREATE TYPE mood AS ENUM ('happy', 'sad');",
+	"CREATE DOMAIN posint AS INT4 CHECK (VALUE > 0);",
+	"CREATE FUNCTION f1() RETURNS INT4 AS $$ SELECT 1 $$ LANGUAGE sql;",
+	"CREATE PROCEDURE p1() AS $$ BEGIN PERFORM 1; END; $$ LANGUAGE plpgsql;",
+	"CREATE FUNCTION trigfn() RETURNS TRIGGER AS $$ BEGIN RETURN NEW; END; $$ LANGUAGE plpgsql;",
+	"CREATE TRIGGER trg1 BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION trigfn();",
+	`CREATE EXTENSION "uuid-ossp";`,
+	"CREATE FUNCTION op_dist(a INT4, b INT4) RETURNS INT4 AS $$ SELECT abs(a - b) $$ LANGUAGE sql;",
+	"CREATE OPERATOR <-> (LEFTARG = INT4, RIGHTARG = INT4, FUNCTION = op_dist);",
+	"CREATE FUNCTION agg_step(state INT4, val INT4) RETURNS INT4 AS $$ SELECT state + val $$ LANGUAGE sql;",
+	"CREATE AGGREGATE agg_sum (INT4) (SFUNC = agg_step, STYPE = INT4, INITCOND = '0');",
+	"CREATE TABLE cast_src (v TEXT);",
+	"CREATE TABLE cast_dst (v TEXT, tag TEXT);",
+	"CREATE TABLE cast_dst2 (v TEXT, tag TEXT);",
+	"CREATE FUNCTION cast_fn(src cast_src) RETURNS cast_dst AS $$ SELECT ROW((src).v, 'x')::cast_dst $$ LANGUAGE sql;",
+	"CREATE FUNCTION cast_fn2(src cast_src) RETURNS cast_dst2 AS $$ SELECT ROW((src).v, 'y')::cast_dst2 $$ LANGUAGE sql;",
+	"CREATE CAST (cast_src AS cast_dst) WITH FUNCTION cast_fn(cast_src);",
+	"SELECT dolt_commit('-Am', 'init');",
+	"SELECT dolt_branch('probe');",
+}
+
+// branchControlRootObjectWrites are statements that each change an object stored on the Doltgres root. Each one is
+// valid against the objects created by branchControlRootObjectSetUp, and does not depend on any other statement in the
+// list having run, except that they are ordered so that a user with write permission can run them in sequence.
+var branchControlRootObjectWrites = []string{
+	"SELECT nextval('seq1');",
+	"SELECT setval('seq1', 10);",
+	"SELECT setval('seq1', 10, false);",
+	"CREATE SEQUENCE seq2;",
+	"CREATE SEQUENCE IF NOT EXISTS seq1;",
+	"ALTER SEQUENCE seq_owned OWNED BY t.id;",
+	"INSERT INTO ser (v) VALUES (1);",
+	"CREATE TYPE mood2 AS ENUM ('x');",
+	"CREATE TYPE comp AS (a INT4, b TEXT);",
+	"ALTER TYPE mood ADD VALUE 'meh';",
+	"CREATE DOMAIN posint2 AS INT4;",
+	"CREATE FUNCTION f2() RETURNS INT4 AS $$ SELECT 2 $$ LANGUAGE sql;",
+	"CREATE OR REPLACE FUNCTION f1() RETURNS INT4 AS $$ SELECT 42 $$ LANGUAGE sql;",
+	"CREATE PROCEDURE p2() AS $$ BEGIN PERFORM 2; END; $$ LANGUAGE plpgsql;",
+	"CREATE OR REPLACE PROCEDURE p1() AS $$ BEGIN PERFORM 42; END; $$ LANGUAGE plpgsql;",
+	"CREATE TRIGGER trg2 BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION trigfn();",
+	"CREATE EXTENSION vector;",
+	`ALTER EXTENSION "uuid-ossp" UPDATE;`,
+	"CREATE OPERATOR <#> (LEFTARG = INT4, RIGHTARG = INT4, FUNCTION = op_dist);",
+	"CREATE AGGREGATE agg_sum2 (INT4) (SFUNC = agg_step, STYPE = INT4, INITCOND = '0');",
+	"CREATE CAST (cast_src AS cast_dst2) WITH FUNCTION cast_fn2(cast_src);",
+	"DROP CAST (cast_src AS cast_dst);",
+	"DROP AGGREGATE agg_sum(INT4);",
+	"DROP OPERATOR <-> (INT4, INT4);",
+	`DROP EXTENSION "uuid-ossp";`,
+	"DROP TRIGGER trg1 ON t;",
+	"DROP PROCEDURE p1();",
+	"DROP FUNCTION f1();",
+	"DROP DOMAIN posint;",
+	"DROP TYPE mood;",
+	"DROP SEQUENCE seq1;",
+	"DROP SEQUENCE IF EXISTS no_such_seq;",
+}
+
+// branchControlRootObjectReads are statements that only read objects stored on the Doltgres root, which must keep
+// working for a user with only read permission.
+var branchControlRootObjectReads = []ScriptTestAssertion{
+	{Query: "SELECT f1();", Expected: []sql.Row{{1}}},
+	{Query: "CALL p1();", Expected: []sql.Row{}},
+	{Query: "DO $$ BEGIN PERFORM f1(); END $$;", Expected: []sql.Row{}},
+	{Query: "SELECT 'happy'::mood;", Expected: []sql.Row{{"happy"}}},
+	{Query: "SELECT 5::posint;", Expected: []sql.Row{{5}}},
+	{Query: "SELECT 3 <-> 10;", Expected: []sql.Row{{7}}},
+	{Query: "SELECT agg_sum(v) FROM t;", Expected: []sql.Row{{30}}},
+	{Query: "SELECT length(uuid_generate_v4()::text);", Expected: []sql.Row{{36}}},
+	{Query: "SELECT (ROW('a')::cast_src)::cast_dst;", Expected: []sql.Row{{"(a,x)"}}},
+	{Query: "SELECT last_value FROM pg_sequences WHERE sequencename = 'seq1';", Expected: []sql.Row{{1}}},
+	{Query: "SELECT typname FROM pg_type WHERE typname IN ('mood', 'posint') ORDER BY typname;", Expected: []sql.Row{{"mood"}, {"posint"}}},
+	{Query: "SELECT proname FROM pg_proc WHERE proname IN ('f1', 'p1', 'agg_sum') ORDER BY proname;", Expected: []sql.Row{{"agg_sum"}, {"f1"}, {"p1"}}},
+	{Query: "SELECT tgname FROM pg_trigger WHERE tgname LIKE 'trg%';", Expected: []sql.Row{{"trg1"}}},
+	{Query: "SELECT extname FROM pg_extension ORDER BY extname;", Expected: []sql.Row{{"uuid-ossp"}}},
+	{Query: "SELECT * FROM t ORDER BY id;", Expected: []sql.Row{{1, 10}, {2, 20}}},
+	{Query: "SELECT count(*) FROM dolt_status;", Expected: []sql.Row{{0}}},
+}
+
+// TestBranchControlRootObjects verifies that branch control guards the objects that Doltgres stores on its own root
+// (sequences, types, domains, functions, procedures, triggers, extensions, operators, aggregates, and casts), which are
+// written without going through a Dolt table editor.
+func TestBranchControlRootObjects(t *testing.T) {
+	// as returns the assertion run by the given user, whose password matches their name
+	as := func(user string, assertion ScriptTestAssertion) ScriptTestAssertion {
+		assertion.Username = user
+		assertion.Password = user
+		return assertion
+	}
+	refusedOn := func(user string, branch string, queries ...string) []ScriptTestAssertion {
+		var assertions []ScriptTestAssertion
+		for _, query := range queries {
+			assertions = append(assertions, as(user, ScriptTestAssertion{
+				Query:       query,
+				ExpectedErr: fmt.Sprintf("does not have the correct permissions on branch `%s`", branch),
+			}))
+		}
+		return assertions
+	}
+	readsAs := func(user string) []ScriptTestAssertion {
+		var assertions []ScriptTestAssertion
+		for _, read := range branchControlRootObjectReads {
+			assertions = append(assertions, as(user, read))
+		}
+		return assertions
+	}
+
+	refused := refusedOn("ro", "main", branchControlRootObjectWrites...)
+	refused = append(refused,
+		// A refused statement within a transaction leaves nothing behind for the commit
+		as("ro", ScriptTestAssertion{Query: "BEGIN;", Expected: []sql.Row{}}),
+		as("ro", ScriptTestAssertion{Query: "SELECT f1();", Expected: []sql.Row{{1}}}),
+		as("ro", ScriptTestAssertion{Query: "CREATE SEQUENCE seq3;", ExpectedErr: "does not have the correct permissions on branch `main`"}),
+		as("ro", ScriptTestAssertion{Query: "COMMIT;", Expected: []sql.Row{}}),
+		// Temporary tables are local to the session, so they may still be created and written. A SERIAL column would
+		// create a permanent sequence on the branch, since Doltgres does not yet support temporary sequences.
+		as("ro", ScriptTestAssertion{Query: "CREATE TEMPORARY TABLE tmp (id INT4 PRIMARY KEY);", Expected: []sql.Row{}}),
+		as("ro", ScriptTestAssertion{Query: "INSERT INTO tmp VALUES (1);", Expected: []sql.Row{}}),
+		as("ro", ScriptTestAssertion{Query: "SELECT * FROM tmp;", Expected: []sql.Row{{1}}}),
+		as("ro", ScriptTestAssertion{Query: "CREATE TEMPORARY TABLE tmp_serial (id SERIAL PRIMARY KEY);", ExpectedErr: "does not have the correct permissions on branch `main`"}),
+	)
+	refused = append(refused, readsAs("ro")...)
+	// Nothing that was refused may have reached the working set that other sessions see
+	refused = append(refused, branchControlRootObjectReads...)
+
+	// Root objects named with another branch's revision database must not change either branch. Doltgres currently
+	// applies most of these to the current branch, so the branch named in the error is not asserted.
+	refusedOnProbe := []ScriptTestAssertion{}
+	for _, query := range []string{
+		`CREATE FUNCTION "postgres/probe".public.f3() RETURNS INT4 AS $$ SELECT 3 $$ LANGUAGE sql;`,
+		`DROP FUNCTION "postgres/probe".public.f1();`,
+		`CREATE TYPE "postgres/probe".public.mood3 AS ENUM ('x');`,
+		`CREATE DOMAIN "postgres/probe".public.posint3 AS INT4;`,
+		`CREATE TRIGGER trg3 BEFORE UPDATE ON "postgres/probe".public.t FOR EACH ROW EXECUTE FUNCTION trigfn();`,
+		`DROP TRIGGER trg1 ON "postgres/probe".public.t;`,
+		`CREATE TABLE "postgres/probe".public.ser3 (id SERIAL PRIMARY KEY);`,
+		`INSERT INTO "postgres/probe".public.ser (v) VALUES (1);`,
+		`SELECT nextval('"postgres/probe".public.seq1');`,
+	} {
+		refusedOnProbe = append(refusedOnProbe, as("ro", ScriptTestAssertion{
+			Query:       query,
+			ExpectedErr: "does not have the correct permissions on branch",
+		}))
+	}
+	refusedOnProbe = append(refusedOnProbe, readsAs("ro")...)
+	for _, user := range []string{"ro", "mixed"} {
+		refusedOnProbe = append(refusedOnProbe, as(user, ScriptTestAssertion{
+			Query:            "SELECT dolt_checkout('probe');",
+			SkipResultsCheck: true,
+		}))
+		refusedOnProbe = append(refusedOnProbe, refusedOn(user, "probe", branchControlRootObjectWrites...)...)
+		refusedOnProbe = append(refusedOnProbe, readsAs(user)...)
+	}
+	refusedOnProbe = append(refusedOnProbe, branchControlRootObjectReads...)
+
+	allowed := func(user string) []ScriptTestAssertion {
+		var assertions []ScriptTestAssertion
+		for _, query := range branchControlRootObjectWrites {
+			assertions = append(assertions, as(user, ScriptTestAssertion{
+				Query:            query,
+				SkipResultsCheck: true,
+			}))
+		}
+		return append(assertions,
+			ScriptTestAssertion{
+				Query:    "SELECT last_value FROM pg_sequences WHERE sequencename IN ('seq2', 'ser_id_seq') ORDER BY sequencename;",
+				Expected: []sql.Row{{nil}, {1}},
+			},
+			ScriptTestAssertion{
+				Query:    "SELECT typname FROM pg_type WHERE typname IN ('mood', 'mood2', 'comp', 'posint', 'posint2') ORDER BY typname;",
+				Expected: []sql.Row{{"comp"}, {"mood2"}, {"posint2"}},
+			},
+			ScriptTestAssertion{
+				Query:    "SELECT f2();",
+				Expected: []sql.Row{{2}},
+			},
+			ScriptTestAssertion{
+				Query:    "SELECT tgname FROM pg_trigger WHERE tgname LIKE 'trg%';",
+				Expected: []sql.Row{{"trg2"}},
+			},
+			ScriptTestAssertion{
+				Query:    "SELECT extname FROM pg_extension ORDER BY extname;",
+				Expected: []sql.Row{{"vector"}},
+			},
+			ScriptTestAssertion{
+				Query:    "SELECT count(*) > 0 FROM dolt_status;",
+				Expected: []sql.Row{{"t"}},
+			},
+			as(user, ScriptTestAssertion{
+				Query:            "SELECT dolt_commit('-Am', 'root objects');",
+				SkipResultsCheck: true,
+			}),
+			ScriptTestAssertion{
+				Query:    "SELECT count(*) FROM dolt_status;",
+				Expected: []sql.Row{{0}},
+			},
+		)
+	}
+
+	RunScripts(t, []ScriptTest{
+		{
+			Name:        "Branch Control: Read permission does not allow writing root objects",
+			SetUpScript: branchControlRootObjectSetUp,
+			Assertions:  refused,
+		},
+		{
+			Name:        "Branch Control: Read permission does not allow writing root objects on another branch",
+			SetUpScript: branchControlRootObjectSetUp,
+			Assertions:  refusedOnProbe,
+		},
+		{
+			Name:        "Branch Control: Write permission allows writing root objects",
+			SetUpScript: branchControlRootObjectSetUp,
+			Assertions:  allowed("rw"),
+		},
+		{
+			Name:        "Branch Control: Write permission on one branch allows writing root objects on that branch",
+			SetUpScript: branchControlRootObjectSetUp,
+			Assertions:  allowed("mixed"),
+		},
+		{
+			// Merging root objects replaces the working root without writing through the session's cached collections,
+			// so a user with only merge permission may still merge them in, but not write them afterward.
+			Name: "Branch Control: Merge permission allows merging root objects",
+			SetUpScript: append(append([]string{}, branchControlRootObjectSetUp...),
+				"INSERT INTO dolt_branch_control VALUES ('%', 'main', 'merger', '%', 'merge');",
+				"CREATE USER merger SUPERUSER PASSWORD 'merger';",
+				"SELECT dolt_checkout('-b', 'feature');",
+				"CREATE SEQUENCE feature_seq;",
+				"CREATE FUNCTION feature_fn() RETURNS INT4 AS $$ SELECT 7 $$ LANGUAGE sql;",
+				"CREATE TYPE feature_type AS ENUM ('f');",
+				"SELECT dolt_commit('-Am', 'feature');",
+				"SELECT dolt_checkout('main');",
+				"CREATE FUNCTION main_fn() RETURNS INT4 AS $$ SELECT 8 $$ LANGUAGE sql;",
+				"SELECT dolt_commit('-Am', 'main');",
+			),
+			Assertions: []ScriptTestAssertion{
+				as("merger", ScriptTestAssertion{Query: "SELECT f1(), main_fn();", Expected: []sql.Row{{1, 8}}}),
+				as("merger", ScriptTestAssertion{Query: "SELECT dolt_merge('feature');", SkipResultsCheck: true}),
+				as("merger", ScriptTestAssertion{Query: "SELECT feature_fn(), 'f'::feature_type;", Expected: []sql.Row{{7, "f"}}}),
+				as("merger", ScriptTestAssertion{Query: "SELECT nextval('feature_seq');", ExpectedErr: "does not have the correct permissions on branch `main`"}),
+				as("merger", ScriptTestAssertion{Query: "CREATE FUNCTION f3() RETURNS INT4 AS $$ SELECT 3 $$ LANGUAGE sql;", ExpectedErr: "does not have the correct permissions on branch `main`"}),
+				as("merger", ScriptTestAssertion{Query: "SELECT count(*) FROM dolt_status;", Expected: []sql.Row{{0}}}),
+				{Query: "SELECT feature_fn(), main_fn();", Expected: []sql.Row{{7, 8}}},
+				{Query: "SELECT nextval('feature_seq');", Expected: []sql.Row{{1}}},
+			},
+		},
+	})
+}
