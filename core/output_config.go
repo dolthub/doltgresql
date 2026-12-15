@@ -22,6 +22,7 @@ import (
 	"github.com/dolthub/dolt/go/libraries/doltcore/sqle/resolve"
 	"github.com/dolthub/go-mysql-server/sql"
 
+	"github.com/dolthub/doltgresql/postgres/parser/duration"
 	"github.com/dolthub/doltgresql/postgres/parser/pgdate"
 )
 
@@ -36,14 +37,15 @@ const (
 // outputConfigSettings are the parameters an OutputConfig is built from. A change to any of them must invalidate the
 // session's OutputConfig.
 var outputConfigSettings = map[string]struct{}{
-	"timezone":    {},
-	"datestyle":   {},
-	"xmloption":   {},
-	"search_path": {},
+	"timezone":      {},
+	"datestyle":     {},
+	"intervalstyle": {},
+	"xmloption":     {},
+	"search_path":   {},
 }
 
 // OutputConfig is an immutable snapshot of the session settings that control how values are written as text: the
-// parsed TimeZone, DateStyle, xmloption and search_path. The input functions that read the same
+// parsed TimeZone, DateStyle, IntervalStyle, xmloption and search_path. The input functions that read the same
 // settings (such as timestamptz_in and date_in) also use it.
 //
 // A session builds its OutputConfig the first time one is needed, and discards it whenever one of those settings
@@ -55,6 +57,7 @@ type OutputConfig struct {
 	locationErr       error
 	dateStyle         string
 	dateInputOrder    [3]pgdate.ParseMode
+	intervalStyle     duration.IntervalStyle
 	xmlOptionIsDoc    bool
 	xmlOptionErr      error
 	searchPath        []string
@@ -67,6 +70,7 @@ var defaultOutputConfig = &OutputConfig{
 	location:       time.Local,
 	dateStyle:      DateStyleISO,
 	dateInputOrder: [3]pgdate.ParseMode{pgdate.ParseModeMDY, pgdate.ParseModeDMY, pgdate.ParseModeYMD},
+	intervalStyle:  duration.IntervalStylePostgres,
 }
 
 // GetOutputConfig returns the session's OutputConfig, building it if the session doesn't have a current one. The
@@ -95,12 +99,13 @@ func (cv *contextValues) invalidateOutputConfigFor(name string) {
 }
 
 // buildOutputConfig reads the settings an OutputConfig is built from. A setting that cannot be read is handled as the
-// function that used it did before OutputConfig existed: DateStyle falls back to its default, and TimeZone, xmloption
-// and search_path report the error to whoever asks for them.
+// function that used it did before OutputConfig existed: DateStyle and IntervalStyle fall back to their defaults, and
+// TimeZone, xmloption and search_path report the error to whoever asks for them.
 func buildOutputConfig(ctx *sql.Context) *OutputConfig {
 	cfg := &OutputConfig{
 		dateStyle:      DateStyleISO,
 		dateInputOrder: defaultOutputConfig.dateInputOrder,
+		intervalStyle:  duration.IntervalStylePostgres,
 	}
 
 	if val, err := ctx.GetSessionVariable(ctx, "timezone"); err != nil {
@@ -114,6 +119,14 @@ func buildOutputConfig(ctx *sql.Context) *OutputConfig {
 	if val, err := ctx.GetSessionVariable(ctx, "datestyle"); err == nil {
 		if ds, ok := val.(string); ok {
 			cfg.dateStyle, cfg.dateInputOrder = parseDateStyle(ds)
+		}
+	}
+
+	if val, err := ctx.GetSessionVariable(ctx, "intervalstyle"); err == nil {
+		if is, ok := val.(string); ok {
+			if style, ok := duration.ParseIntervalStyle(is); ok {
+				cfg.intervalStyle = style
+			}
 		}
 	}
 
@@ -222,6 +235,11 @@ func (c *OutputConfig) DateStyle() string {
 // setting. The array is a copy.
 func (c *OutputConfig) DateInputOrder() [3]pgdate.ParseMode {
 	return c.dateInputOrder
+}
+
+// IntervalStyle returns the output style named by the IntervalStyle setting.
+func (c *OutputConfig) IntervalStyle() duration.IntervalStyle {
+	return c.intervalStyle
 }
 
 // XmlOptionIsDocument returns whether the xmloption setting is DOCUMENT, rather than CONTENT.
