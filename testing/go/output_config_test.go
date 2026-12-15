@@ -1,0 +1,428 @@
+// Copyright 2026 Dolthub, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package _go
+
+import (
+	"testing"
+
+	"github.com/dolthub/go-mysql-server/sql"
+)
+
+// TestOutputConfig checks that the text output of date and time values, and of regclass, follows the session
+// settings that control it as they change within a session and within a transaction. The session caches those
+// settings in an OutputConfig, so these tests check that every way a setting can change replaces the cached copy. The
+// expected values are the output of PostgreSQL 16 for the same statements.
+func TestOutputConfig(t *testing.T) {
+	RunScripts(t, []ScriptTest{
+		{
+			Name: "output follows TimeZone and DateStyle changed mid-session",
+			SetUpScript: []string{
+				"CREATE TABLE t (id int primary key, tstz timestamptz, ts timestamp, d date, iv interval)",
+				"SET TimeZone = 'UTC'",
+				"INSERT INTO t VALUES (1, '2024-01-15 12:34:56.789+00', '2024-01-15 12:34:56.789', '2024-01-15', '1 year 2 mons 3 days 04:05:06.5'), (2, '2024-07-04 23:00:00+00', '1999-12-31 23:59:59', '2000-02-29', '-1 days +02:00:00'), (3, '2024-12-31 23:59:59.999999+00', '2024-03-10 02:30:00', '2024-12-31', '-1 years -2 mons')",
+				"RESET TimeZone",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:            "SET TimeZone = 'UTC'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT tstz::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 12:34:56.789+00"}, {"2024-07-04 23:00:00+00"}, {"2024-12-31 23:59:59.999999+00"}},
+				},
+				{
+					Query:            "SET TimeZone = 'America/New_York'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT tstz::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 07:34:56.789-05"}, {"2024-07-04 19:00:00-04"}, {"2024-12-31 18:59:59.999999-05"}},
+				},
+				{
+					Query:            "SET TimeZone = 'Asia/Kolkata'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT tstz::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 18:04:56.789+05:30"}, {"2024-07-05 04:30:00+05:30"}, {"2025-01-01 05:29:59.999999+05:30"}},
+				},
+				{
+					Query:            "SET TimeZone = '+05:30'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT tstz::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 07:04:56.789-05:30"}, {"2024-07-04 17:30:00-05:30"}, {"2024-12-31 18:29:59.999999-05:30"}},
+				},
+				{
+					Query:            "SET TimeZone = 'UTC'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:            "SET DateStyle = 'SQL, MDY'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT ts::text, d::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"01/15/2024 12:34:56.789", "01/15/2024"}, {"12/31/1999 23:59:59", "02/29/2000"}, {"03/10/2024 02:30:00", "12/31/2024"}},
+				},
+				{
+					Query:            "SET DateStyle = 'German'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT ts::text, d::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"15.01.2024 12:34:56.789", "15.01.2024"}, {"31.12.1999 23:59:59", "29.02.2000"}, {"10.03.2024 02:30:00", "31.12.2024"}},
+				},
+				{
+					Query:            "SET DateStyle = 'Postgres, MDY'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT ts::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"Mon Jan 15 12:34:56.789 2024"}, {"Fri Dec 31 23:59:59 1999"}, {"Sun Mar 10 02:30:00 2024"}},
+				},
+				{
+					Query:            "SET DateStyle = 'ISO, DMY'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT tstz::text, ts::text, d::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 12:34:56.789+00", "2024-01-15 12:34:56.789", "2024-01-15"}, {"2024-07-04 23:00:00+00", "1999-12-31 23:59:59", "2000-02-29"}, {"2024-12-31 23:59:59.999999+00", "2024-03-10 02:30:00", "2024-12-31"}},
+				},
+				{
+					Query:    "SELECT '03/04/2024'::date::text",
+					Expected: []sql.Row{{"2024-04-03"}},
+				},
+				{
+					Query:            "SET DateStyle = 'ISO, MDY'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT '03/04/2024'::date::text",
+					Expected: []sql.Row{{"2024-03-04"}},
+				},
+			},
+		},
+		{
+			Name: "output follows settings changed mid-transaction",
+			SetUpScript: []string{
+				"CREATE TABLE t (id int primary key, tstz timestamptz, ts timestamp, d date, iv interval)",
+				"SET TimeZone = 'UTC'",
+				"INSERT INTO t VALUES (1, '2024-01-15 12:34:56.789+00', '2024-01-15 12:34:56.789', '2024-01-15', '1 year 2 mons 3 days 04:05:06.5'), (2, '2024-07-04 23:00:00+00', '1999-12-31 23:59:59', '2000-02-29', '-1 days +02:00:00'), (3, '2024-12-31 23:59:59.999999+00', '2024-03-10 02:30:00', '2024-12-31', '-1 years -2 mons')",
+				"RESET TimeZone",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:            "SET TimeZone = 'UTC'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:            "BEGIN",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:            "SET LOCAL TimeZone = 'Asia/Tokyo'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT tstz::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 21:34:56.789+09"}, {"2024-07-05 08:00:00+09"}, {"2025-01-01 08:59:59.999999+09"}},
+				},
+				{
+					Query:            "SAVEPOINT sp",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:            "SET TimeZone = 'Europe/Paris'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT tstz::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 13:34:56.789+01"}, {"2024-07-05 01:00:00+02"}, {"2025-01-01 00:59:59.999999+01"}},
+				},
+				{
+					Query:            "SET DateStyle = 'German'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT d::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"15.01.2024"}, {"29.02.2000"}, {"31.12.2024"}},
+				},
+				{
+					Query:            "ROLLBACK TO SAVEPOINT sp",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT tstz::text, d::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 21:34:56.789+09", "2024-01-15"}, {"2024-07-05 08:00:00+09", "2000-02-29"}, {"2025-01-01 08:59:59.999999+09", "2024-12-31"}},
+				},
+				{
+					Query:            "COMMIT",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT tstz::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 12:34:56.789+00"}, {"2024-07-04 23:00:00+00"}, {"2024-12-31 23:59:59.999999+00"}},
+				},
+				{
+					Query:            "BEGIN",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:            "SET TimeZone = 'America/New_York'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT tstz::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 07:34:56.789-05"}, {"2024-07-04 19:00:00-04"}, {"2024-12-31 18:59:59.999999-05"}},
+				},
+				{
+					Query:            "ROLLBACK",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT tstz::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 12:34:56.789+00"}, {"2024-07-04 23:00:00+00"}, {"2024-12-31 23:59:59.999999+00"}},
+				},
+				{
+					Query:            "BEGIN",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:            "SET TimeZone = 'America/New_York'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:            "SET LOCAL DateStyle = 'German'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:            "COMMIT",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT tstz::text, d::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 07:34:56.789-05", "2024-01-15"}, {"2024-07-04 19:00:00-04", "2000-02-29"}, {"2024-12-31 18:59:59.999999-05", "2024-12-31"}},
+				},
+			},
+		},
+		{
+			Name: "output follows set_config",
+			SetUpScript: []string{
+				"CREATE TABLE t (id int primary key, tstz timestamptz, ts timestamp, d date, iv interval)",
+				"SET TimeZone = 'UTC'",
+				"INSERT INTO t VALUES (1, '2024-01-15 12:34:56.789+00', '2024-01-15 12:34:56.789', '2024-01-15', '1 year 2 mons 3 days 04:05:06.5'), (2, '2024-07-04 23:00:00+00', '1999-12-31 23:59:59', '2000-02-29', '-1 days +02:00:00'), (3, '2024-12-31 23:59:59.999999+00', '2024-03-10 02:30:00', '2024-12-31', '-1 years -2 mons')",
+				"RESET TimeZone",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "SELECT set_config('TimeZone', 'Asia/Tokyo', false)",
+					Expected: []sql.Row{{"Asia/Tokyo"}},
+				},
+				{
+					Query:    "SELECT tstz::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 21:34:56.789+09"}, {"2024-07-05 08:00:00+09"}, {"2025-01-01 08:59:59.999999+09"}},
+				},
+				{
+					Query:            "BEGIN",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT set_config('TimeZone', 'Europe/London', true)",
+					Expected: []sql.Row{{"Europe/London"}},
+				},
+				{
+					Query:    "SELECT tstz::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 12:34:56.789+00"}, {"2024-07-05 00:00:00+01"}, {"2024-12-31 23:59:59.999999+00"}},
+				},
+				{
+					Query:            "COMMIT",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT tstz::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 21:34:56.789+09"}, {"2024-07-05 08:00:00+09"}, {"2025-01-01 08:59:59.999999+09"}},
+				},
+			},
+		},
+		{
+			Name: "output follows RESET and RESET ALL",
+			SetUpScript: []string{
+				"CREATE TABLE t (id int primary key, tstz timestamptz, ts timestamp, d date, iv interval)",
+				"SET TimeZone = 'UTC'",
+				"INSERT INTO t VALUES (1, '2024-01-15 12:34:56.789+00', '2024-01-15 12:34:56.789', '2024-01-15', '1 year 2 mons 3 days 04:05:06.5'), (2, '2024-07-04 23:00:00+00', '1999-12-31 23:59:59', '2000-02-29', '-1 days +02:00:00'), (3, '2024-12-31 23:59:59.999999+00', '2024-03-10 02:30:00', '2024-12-31', '-1 years -2 mons')",
+				"RESET TimeZone",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:            "SET DateStyle = 'German'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT d::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"15.01.2024"}, {"29.02.2000"}, {"31.12.2024"}},
+				},
+				{
+					Query:            "RESET DateStyle",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT d::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15"}, {"2000-02-29"}, {"2024-12-31"}},
+				},
+				{
+					Query:            "SET DateStyle = 'SQL, MDY'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:            "RESET ALL",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT d::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15"}, {"2000-02-29"}, {"2024-12-31"}},
+				},
+			},
+		},
+		{
+			Name: "regclass output follows search_path",
+			SetUpScript: []string{
+				"CREATE TABLE t (id int primary key, tstz timestamptz, ts timestamp, d date, iv interval)",
+				"SET TimeZone = 'UTC'",
+				"INSERT INTO t VALUES (1, '2024-01-15 12:34:56.789+00', '2024-01-15 12:34:56.789', '2024-01-15', '1 year 2 mons 3 days 04:05:06.5'), (2, '2024-07-04 23:00:00+00', '1999-12-31 23:59:59', '2000-02-29', '-1 days +02:00:00'), (3, '2024-12-31 23:59:59.999999+00', '2024-03-10 02:30:00', '2024-12-31', '-1 years -2 mons')",
+				"RESET TimeZone",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:            "CREATE SCHEMA s2",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:            "CREATE TABLE s2.r (id int primary key)",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:            "CREATE SCHEMA postgres",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:            "CREATE TABLE postgres.u (id int primary key)",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT 's2.r'::regclass::text, 'postgres.u'::regclass::text",
+					Expected: []sql.Row{{"s2.r", "u"}},
+				},
+				{
+					Query:            "SET search_path = s2, public",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT 's2.r'::regclass::text, 'postgres.u'::regclass::text",
+					Expected: []sql.Row{{"r", "postgres.u"}},
+				},
+				{
+					Query:            "BEGIN",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:            "SET LOCAL search_path = public",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT 's2.r'::regclass::text, 'postgres.u'::regclass::text",
+					Expected: []sql.Row{{"s2.r", "postgres.u"}},
+				},
+				{
+					Query:            "COMMIT",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT 's2.r'::regclass::text, 'postgres.u'::regclass::text",
+					Expected: []sql.Row{{"r", "postgres.u"}},
+				},
+				{
+					Query:            "RESET search_path",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT 's2.r'::regclass::text, 'postgres.u'::regclass::text",
+					Expected: []sql.Row{{"s2.r", "u"}},
+				},
+			},
+		},
+		{
+			Name: "xml input follows xmloption",
+			SetUpScript: []string{
+				"CREATE TABLE t (id int primary key, tstz timestamptz, ts timestamp, d date, iv interval)",
+				"SET TimeZone = 'UTC'",
+				"INSERT INTO t VALUES (1, '2024-01-15 12:34:56.789+00', '2024-01-15 12:34:56.789', '2024-01-15', '1 year 2 mons 3 days 04:05:06.5'), (2, '2024-07-04 23:00:00+00', '1999-12-31 23:59:59', '2000-02-29', '-1 days +02:00:00'), (3, '2024-12-31 23:59:59.999999+00', '2024-03-10 02:30:00', '2024-12-31', '-1 years -2 mons')",
+				"RESET TimeZone",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "SELECT xml_is_well_formed('abc')::text, 'abc'::xml::text",
+					Expected: []sql.Row{{"true", "abc"}},
+				},
+				{
+					Query:            "SET xmloption = document",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT xml_is_well_formed('abc')::text",
+					Expected: []sql.Row{{"false"}},
+				},
+				{
+					Query:       "SELECT 'abc'::xml",
+					ExpectedErr: "invalid XML document",
+				},
+				{
+					Query:            "SET xmloption = content",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT xml_is_well_formed('abc')::text, 'abc'::xml::text",
+					Expected: []sql.Row{{"true", "abc"}},
+				},
+			},
+		},
+		{
+			Name: "COPY of a schema-qualified table leaves the output search_path as it was",
+			SetUpScript: []string{
+				"CREATE SCHEMA s3",
+				"CREATE TABLE s3.c (id int primary key, ts timestamptz)",
+				"SET TimeZone = 'UTC'",
+				"INSERT INTO s3.c VALUES (1, '2024-01-15 12:34:56.789+00')",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "SELECT 's3.c'::regclass::text",
+					Expected: []sql.Row{{"s3.c"}},
+				},
+				{
+					// COPY sets the search_path to the table's schema while it runs, and formats the timestamp
+					Query:            "COPY s3.c TO STDOUT",
+					CopyToStdOutFile: "copy-to-output-config.txt",
+				},
+				{
+					Query:    "SELECT 's3.c'::regclass::text",
+					Expected: []sql.Row{{"s3.c"}},
+				},
+			},
+		},
+	})
+}
