@@ -103,6 +103,12 @@ func InheritsPrivileges(effectiveRole, targetRole RoleID) bool {
 	return membershipPath(effectiveRole, targetRole, true)
 }
 
+// HasPrivsOfRole mirrors Postgres's has_privs_of_role: |role| is a superuser, or it inherits the privileges of
+// |target|, which includes being |target|. The caller must hold the auth lock.
+func HasPrivsOfRole(role Role, target RoleID) bool {
+	return role.IsSuperUser || InheritsPrivileges(role.ID(), target)
+}
+
 // CanAdministerRole requires an ADMIN grant on the target, reached from the
 // actor through inherited memberships. It is distinct from SET authority.
 // The caller must hold the auth lock.
