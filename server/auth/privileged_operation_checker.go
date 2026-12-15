@@ -67,6 +67,9 @@ func (c *privilegedOperationChecker) checkOperation(ctx *sql.Context, operation 
 		database = ctx.GetCurrentDatabase()
 	}
 	database = NormalizeDatabaseName(database)
+	if err := checkCrossDatabaseConnect(ctx, c.state, database); err != nil {
+		return err
+	}
 	if len(operation.Table) == 0 {
 		// Doltgres does not have database-level SELECT, INSERT, etc. Database-level operations remain allowed, as they
 		// were before table functions were checked.
@@ -162,6 +165,9 @@ func (c *privilegedOperationChecker) checkAllTablesRead(ctx *sql.Context, node s
 		return nil
 	}
 	database := NormalizeDatabaseName(schemaDB.Name())
+	if err := checkCrossDatabaseConnect(ctx, c.state, database); err != nil {
+		return err
+	}
 	schemas, err := schemaDB.AllSchemas(ctx)
 	if err != nil {
 		return err

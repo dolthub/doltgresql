@@ -15,6 +15,7 @@
 package auth
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/dolthub/dolt/go/libraries/doltcore/doltdb"
@@ -25,6 +26,10 @@ import (
 // DatabasePrivileges contains the privileges given to a role on a database.
 type DatabasePrivileges struct {
 	Data map[DatabasePrivilegeKey]DatabasePrivilegeValue
+	// ExplicitACLs contains the databases whose privileges have been changed by GRANT or REVOKE. Until then, a database
+	// has the default privileges, under which PUBLIC holds CONNECT and TEMPORARY. This matches Postgres, where a NULL
+	// datacl means the default privileges, and the first GRANT or REVOKE replaces it with an explicit list.
+	ExplicitACLs map[string]struct{}
 }
 
 // DatabasePrivilegeKey points to a specific database object.
@@ -41,7 +46,10 @@ type DatabasePrivilegeValue struct {
 
 // NewDatabasePrivileges returns a new *DatabasePrivileges.
 func NewDatabasePrivileges() *DatabasePrivileges {
-	return &DatabasePrivileges{make(map[DatabasePrivilegeKey]DatabasePrivilegeValue)}
+	return &DatabasePrivileges{
+		Data:         make(map[DatabasePrivilegeKey]DatabasePrivilegeValue),
+		ExplicitACLs: make(map[string]struct{}),
+	}
 }
 
 // NormalizeDatabaseName returns the name under which privileges on the given database are stored. Privileges belong to
@@ -50,6 +58,43 @@ func NewDatabasePrivileges() *DatabasePrivileges {
 func NormalizeDatabaseName(name string) string {
 	baseName, _ := doltdb.SplitRevisionDbName(name)
 	return strings.ToLower(baseName)
+}
+
+// InitializeDatabaseACL replaces the default privileges of the given database with an explicit list, which holds the
+// privileges that PUBLIC has by default, granted by |grantor|. This must be called before GRANT or REVOKE changes the
+// privileges of a database, so that revoking a default privilege (such as CONNECT from PUBLIC) takes effect. This is a
+// no-op if the database's privileges are already explicit.
+func InitializeDatabaseACL(database string, grantor RoleID) {
+	database = NormalizeDatabaseName(database)
+	if _, ok := globalDatabase.databasePrivileges.ExplicitACLs[database]; ok {
+		return
+	}
+	globalDatabase.databasePrivileges.ExplicitACLs[database] = struct{}{}
+	public := GetRole("public")
+	if !public.IsValid() {
+		return
+	}
+	for _, privilege := range PrivilegeObject_DATABASE.DefaultPublicPrivileges() {
+		AddDatabasePrivilege(DatabasePrivilegeKey{
+			Role: public.ID(),
+			Name: database,
+		}, GrantedPrivilege{
+			Privilege: privilege,
+			GrantedBy: grantor,
+		}, false)
+	}
+}
+
+// hasDefaultDatabasePrivilege returns whether the role holds the privilege on the database through the default
+// privileges, which apply until GRANT or REVOKE first changes the database's privileges.
+func hasDefaultDatabasePrivilege(key DatabasePrivilegeKey, privilege Privilege) bool {
+	if _, ok := globalDatabase.databasePrivileges.ExplicitACLs[key.Name]; ok {
+		return false
+	}
+	if public := GetRole("public"); !public.IsValid() || key.Role != public.ID() {
+		return false
+	}
+	return slices.Contains(PrivilegeObject_DATABASE.DefaultPublicPrivileges(), privilege)
 }
 
 // AddDatabasePrivilege adds the given database privilege to the global database.
@@ -86,6 +131,9 @@ func hasDatabasePrivilege(key DatabasePrivilegeKey, privilege Privilege, allowSu
 		if privilegeMap, ok := databasePrivilegeValue.Privileges[privilege]; ok && len(privilegeMap) > 0 {
 			return true
 		}
+	}
+	if hasDefaultDatabasePrivilege(key, privilege) {
+		return true
 	}
 	for _, group := range GetAllGroupsWithMember(key.Role, true) {
 		if hasDatabasePrivilege(DatabasePrivilegeKey{
@@ -190,11 +238,18 @@ func (sp *DatabasePrivileges) serialize(writer *utils.Writer) {
 			}
 		}
 	}
+	// Version 4
+	// Write the databases with explicit privileges
+	writer.Uint64(uint64(len(sp.ExplicitACLs)))
+	for database := range sp.ExplicitACLs {
+		writer.String(database)
+	}
 }
 
 // deserialize reads the DatabasePrivileges from the given reader.
 func (sp *DatabasePrivileges) deserialize(version uint32, reader *utils.Reader) {
 	sp.Data = make(map[DatabasePrivilegeKey]DatabasePrivilegeValue)
+	sp.ExplicitACLs = make(map[string]struct{})
 	switch version {
 	case 0, 1, 2, 3, 4:
 		// Read the total number of values
@@ -229,6 +284,13 @@ func (sp *DatabasePrivileges) deserialize(version uint32, reader *utils.Reader) 
 				}
 			}
 			sp.Data[spv.Key] = spv
+		}
+		if version >= 4 {
+			// Read the databases with explicit privileges
+			explicitCount := reader.Uint64()
+			for i := uint64(0); i < explicitCount; i++ {
+				sp.ExplicitACLs[reader.String()] = struct{}{}
+			}
 		}
 	default:
 		panic("unexpected version in DatabasePrivileges")

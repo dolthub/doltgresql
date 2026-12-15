@@ -15,13 +15,18 @@
 package _go
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/require"
 )
 
 // TestCrossDatabasePrivileges verifies that privileges granted or revoked in one database do not apply to objects with
-// the same names in other databases.
+// the same names in other databases, and that referencing another database requires CONNECT on it.
 func TestCrossDatabasePrivileges(t *testing.T) {
 	RunScripts(t, []ScriptTest{
 		{
@@ -134,6 +139,94 @@ func TestCrossDatabasePrivileges(t *testing.T) {
 			},
 		},
 		{
+			Name: "referencing another database requires CONNECT",
+			SetUpScript: []string{
+				"CREATE DATABASE beta;",
+				"USE beta;",
+				"CREATE TABLE t (v INT);",
+				"INSERT INTO t VALUES (1);",
+				"GRANT SELECT ON t TO PUBLIC;",
+				"USE postgres;",
+				"CREATE USER u PASSWORD 'pw';",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					// PUBLIC has CONNECT on every database by default
+					Query:    "SELECT * FROM beta.public.t;",
+					Username: "u",
+					Password: "pw",
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query: "REVOKE CONNECT ON DATABASE beta FROM PUBLIC;",
+				},
+				{
+					Query:           "SELECT * FROM beta.public.t;",
+					Username:        "u",
+					Password:        "pw",
+					ExpectedErr:     `permission denied for database "beta"`,
+					ExpectedErrCode: "42501",
+				},
+				{
+					Query:       `SELECT * FROM "beta/main".public.t;`,
+					Username:    "u",
+					Password:    "pw",
+					ExpectedErr: `permission denied for database "beta"`,
+				},
+				{
+					Query:       "USE beta;",
+					Username:    "u",
+					Password:    "pw",
+					ExpectedErr: `permission denied for database "beta"`,
+				},
+				{
+					Query:       "SET database TO 'beta';",
+					Username:    "u",
+					Password:    "pw",
+					ExpectedErr: `permission denied for database "beta"`,
+				},
+				{
+					// Superusers may always connect
+					Query:    "SELECT * FROM beta.public.t;",
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query: "GRANT CONNECT ON DATABASE beta TO u;",
+				},
+				{
+					Query:    "SELECT * FROM beta.public.t;",
+					Username: "u",
+					Password: "pw",
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    "USE beta;",
+					Username: "u",
+					Password: "pw",
+				},
+				{
+					Query:    "SELECT * FROM t;",
+					Username: "u",
+					Password: "pw",
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    "USE postgres;",
+					Username: "u",
+					Password: "pw",
+				},
+				{
+					Query: "REVOKE CONNECT ON DATABASE beta FROM u;",
+				},
+				{
+					Query:       "SELECT * FROM beta.public.t;",
+					Username:    "u",
+					Password:    "pw",
+					ExpectedErr: `permission denied for database "beta"`,
+				},
+			},
+		},
+		{
 			Name: "dropping a database removes its privileges",
 			SetUpScript: []string{
 				"CREATE USER u PASSWORD 'pw';",
@@ -141,6 +234,8 @@ func TestCrossDatabasePrivileges(t *testing.T) {
 				"USE beta;",
 				"CREATE TABLE t (v INT);",
 				"GRANT SELECT ON t TO u;",
+				"REVOKE CONNECT ON DATABASE beta FROM PUBLIC;",
+				"GRANT CONNECT ON DATABASE beta TO u;",
 				"USE postgres;",
 				"DROP DATABASE beta;",
 				"CREATE DATABASE beta;",
@@ -150,7 +245,8 @@ func TestCrossDatabasePrivileges(t *testing.T) {
 			},
 			Assertions: []ScriptTestAssertion{
 				{
-					// The grant on the old table is gone
+					// The new database has the default privileges, so PUBLIC may connect, but the grant on the old table
+					// is gone
 					Query:       "SELECT * FROM beta.public.t;",
 					Username:    "u",
 					Password:    "pw",
@@ -193,4 +289,60 @@ func TestCrossDatabasePrivileges(t *testing.T) {
 			},
 		},
 	})
+}
+
+// TestConnectPrivilegeOnStartup verifies that connecting to a database requires CONNECT on it, as in Postgres.
+func TestConnectPrivilegeOnStartup(t *testing.T) {
+	ctx, conn, controller := CreateServer(t, "postgres")
+	defer func() {
+		conn.Close(ctx)
+		controller.Stop()
+		require.NoError(t, controller.WaitForStop())
+	}()
+	port := conn.Default.Config().Port
+	for _, statement := range []string{
+		"CREATE DATABASE beta;",
+		"CREATE USER u PASSWORD 'pw';",
+	} {
+		_, err := conn.Default.Exec(ctx, statement)
+		require.NoError(t, err)
+	}
+	connect := func(database string) (*pgx.Conn, error) {
+		return pgx.Connect(ctx, fmt.Sprintf("postgres://u:pw@127.0.0.1:%d/%s", port, database))
+	}
+
+	// PUBLIC has CONNECT by default
+	c, err := connect("beta")
+	require.NoError(t, err)
+	require.NoError(t, c.Close(ctx))
+
+	_, err = conn.Default.Exec(ctx, "REVOKE CONNECT ON DATABASE beta FROM PUBLIC;")
+	require.NoError(t, err)
+	_, err = connect("beta")
+	require.Error(t, err)
+	var pgErr *pgconn.PgError
+	require.True(t, errors.As(err, &pgErr), "expected a PgError, got %T: %v", err, err)
+	require.Equal(t, "FATAL", pgErr.Severity)
+	require.Equal(t, "42501", pgErr.Code)
+	require.Equal(t, `permission denied for database "beta"`, pgErr.Message)
+	require.Equal(t, "User does not have CONNECT privilege.", pgErr.Detail)
+	_, err = connect("beta/main")
+	require.Error(t, err)
+
+	// Other databases are unaffected
+	c, err = connect("postgres")
+	require.NoError(t, err)
+	require.NoError(t, c.Close(ctx))
+
+	_, err = conn.Default.Exec(ctx, "GRANT CONNECT ON DATABASE beta TO u;")
+	require.NoError(t, err)
+	c, err = connect("beta")
+	require.NoError(t, err)
+	require.NoError(t, c.Close(ctx))
+
+	// A database that does not exist is still reported as such
+	_, err = connect("missing")
+	require.Error(t, err)
+	require.True(t, errors.As(err, &pgErr))
+	require.Equal(t, "3D000", pgErr.Code)
 }

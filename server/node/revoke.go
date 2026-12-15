@@ -327,6 +327,9 @@ func (r *Revoke) revokeDatabase(ctx *sql.Context) error {
 					// TODO: grab the actual error message
 					return errors.Errorf(`role "%s" does not have permission to revoke this privilege`, userRole.Name)
 				}
+				// The default privileges become explicit, so that a default privilege (such as CONNECT for PUBLIC)
+				// may be revoked
+				auth.InitializeDatabaseACL(databases, grantedByID)
 				auth.RemoveDatabasePrivilege(auth.DatabasePrivilegeKey{
 					Role: role.ID(),
 					Name: databases,

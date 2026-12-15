@@ -209,3 +209,47 @@ func TestPrivilegesAreScopedToTheirDatabase(t *testing.T) {
 	require.False(t, HasSchemaPrivilege(SchemaPrivilegeKey{Role: user.ID(), Database: "alpha", Schema: "public"}, Privilege_USAGE))
 	require.True(t, HasTablePrivilege(TablePrivilegeKey{Role: user.ID(), Database: "beta", Table: table}, Privilege_SELECT))
 }
+
+// TestDatabaseDefaultPrivileges verifies that PUBLIC holds CONNECT and TEMPORARY on a database until GRANT or REVOKE
+// makes the database's privileges explicit, after which the default privileges may be revoked.
+func TestDatabaseDefaultPrivileges(t *testing.T) {
+	useEmptyDatabase(t)
+	admin := Role{Name: "admin", IsSuperUser: true, InheritPrivileges: true, id: 1}
+	public := Role{Name: "public", InheritPrivileges: true, id: 2}
+	user := Role{Name: "user", InheritPrivileges: true, id: 3}
+	SetRole(admin)
+	SetRole(public)
+	SetRole(user)
+
+	for _, database := range []string{"alpha", "beta"} {
+		require.True(t, HasDatabasePrivilege(DatabasePrivilegeKey{Role: public.ID(), Name: database}, Privilege_CONNECT))
+		require.True(t, HasDatabasePrivilege(DatabasePrivilegeKey{Role: public.ID(), Name: database}, Privilege_TEMPORARY))
+		require.False(t, HasDatabasePrivilege(DatabasePrivilegeKey{Role: public.ID(), Name: database}, Privilege_CREATE))
+		// Only PUBLIC has the default privileges
+		require.False(t, HasDatabasePrivilege(DatabasePrivilegeKey{Role: user.ID(), Name: database}, Privilege_CONNECT))
+	}
+
+	// REVOKE CONNECT ON DATABASE alpha FROM PUBLIC
+	InitializeDatabaseACL("Alpha", admin.ID())
+	RemoveDatabasePrivilege(DatabasePrivilegeKey{Role: public.ID(), Name: "alpha"}, GrantedPrivilege{Privilege: Privilege_CONNECT, GrantedBy: admin.ID()}, false)
+	require.False(t, HasDatabasePrivilege(DatabasePrivilegeKey{Role: public.ID(), Name: "alpha"}, Privilege_CONNECT))
+	require.False(t, HasDatabasePrivilege(DatabasePrivilegeKey{Role: public.ID(), Name: "alpha/main"}, Privilege_CONNECT))
+	require.True(t, HasDatabasePrivilege(DatabasePrivilegeKey{Role: public.ID(), Name: "alpha"}, Privilege_TEMPORARY))
+	require.True(t, HasDatabasePrivilege(DatabasePrivilegeKey{Role: public.ID(), Name: "beta"}, Privilege_CONNECT))
+
+	// Initializing again keeps the revocation
+	InitializeDatabaseACL("alpha", admin.ID())
+	require.False(t, HasDatabasePrivilege(DatabasePrivilegeKey{Role: public.ID(), Name: "alpha"}, Privilege_CONNECT))
+
+	// The explicit privileges survive a round trip
+	loaded := newEmptyDatabase()
+	require.NoError(t, loaded.deserialize(globalDatabase.serialize()))
+	globalDatabase = loaded
+	require.False(t, HasDatabasePrivilege(DatabasePrivilegeKey{Role: public.ID(), Name: "alpha"}, Privilege_CONNECT))
+	require.True(t, HasDatabasePrivilege(DatabasePrivilegeKey{Role: public.ID(), Name: "alpha"}, Privilege_TEMPORARY))
+	require.True(t, HasDatabasePrivilege(DatabasePrivilegeKey{Role: public.ID(), Name: "beta"}, Privilege_CONNECT))
+
+	// Dropping the database restores the default privileges for a new database with the same name
+	RemoveDatabasePrivileges("alpha")
+	require.True(t, HasDatabasePrivilege(DatabasePrivilegeKey{Role: public.ID(), Name: "alpha"}, Privilege_CONNECT))
+}

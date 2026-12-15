@@ -322,6 +322,8 @@ func (g *Grant) grantDatabase(ctx *sql.Context) error {
 					// TODO: grab the actual error message
 					return errors.Errorf(`role "%s" does not have permission to grant this privilege`, userRole.Name)
 				}
+				// The default privileges become explicit, so that they're kept alongside this grant
+				auth.InitializeDatabaseACL(database, grantedBy)
 				auth.AddDatabasePrivilege(auth.DatabasePrivilegeKey{
 					Role: role.ID(),
 					Name: database,
