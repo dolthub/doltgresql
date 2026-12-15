@@ -828,6 +828,10 @@ GROUP BY f1;`,
 					Expected: []sql.Row{{"f"}},
 				},
 				{
+					Query:    `SELECT f1 FROM b3 WHERE f1 = (starts_with('a','b') OR starts_with('c','d'));`,
+					Expected: []sql.Row{{"f"}},
+				},
+				{
 					Query:    `SELECT f1 FROM b3 WHERE COALESCE(NULL::bool, (FALSE OR FALSE)) = f1;`,
 					Expected: []sql.Row{{"f"}},
 				},
