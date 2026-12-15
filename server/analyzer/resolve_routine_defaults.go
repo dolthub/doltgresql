@@ -65,7 +65,9 @@ func ResolveProcedureDefaults(ctx *sql.Context, a *analyzer.Analyzer, node sql.N
 		}
 
 		var compiledFunction *framework.CompiledFunction
-		if n.ArgNames == nil && !slices.ContainsFunc(overloads, hasOutOnlyParam) {
+		matchDeclaredParams := n.ArgNames != nil || slices.ContainsFunc(overloads, hasOutOnlyParam) ||
+			(n.Outputs != nil && slices.ContainsFunc(overloads, hasOutputParam))
+		if !matchDeclaredParams {
 			overloadTree := framework.NewOverloads()
 			for _, overload := range overloads {
 				fn, _, err := procedureOverloadFunction(ctx, typesCollection, overload)
@@ -163,6 +165,16 @@ func hasOutOnlyParam(overload procedures.Procedure) bool {
 	})
 }
 
+// hasOutputParam returns whether the procedure has any parameter that returns a value to the caller.
+func hasOutputParam(overload procedures.Procedure) bool {
+	return slices.ContainsFunc(overload.AllParams, isOutputParam)
+}
+
+// isOutputParam returns whether the parameter returns a value to the caller.
+func isOutputParam(param procedures.Parameter) bool {
+	return param.Mode == procedures.ParameterMode_OUT || param.Mode == procedures.ParameterMode_INOUT
+}
+
 // compileDeclaredParamCall resolves a CALL by matching its arguments against every declared parameter, including OUT
 // parameters, which must be given a placeholder argument. Overloads may receive the arguments in different orders, so
 // they're all compared using the order that the arguments were given in. Only the chosen overload has its arguments
@@ -214,6 +226,11 @@ func compileDeclaredParamCall(
 	}
 
 	chosen := candidates[matches[0]]
+	if n.Outputs != nil {
+		if err = assignCallOutputs(ctx, n, chosen.params, chosen.argIdxs, candidateTypes[matches[0]]); err != nil {
+			return nil, err
+		}
+	}
 	var args []sql.Expression
 	for i, argIdx := range chosen.argIdxs {
 		if chosen.params[i].Mode == procedures.ParameterMode_OUT {
@@ -234,6 +251,31 @@ func compileDeclaredParamCall(
 		return nil, err
 	}
 	return framework.NewCompiledFunction(ctx, n.ProcedureName, args, overloadTree, false), nil
+}
+
+// assignCallOutputs records which argument receives each output parameter. Returns an error if an output parameter does
+// not have a variable to assign to. Postgres requires the variable to have the same type as the parameter, as assigning
+// to it would otherwise need to reverse the argument's implicit cast.
+func assignCallOutputs(ctx *sql.Context, n *pgnodes.Call, params []procedures.Parameter, argIdxs []int, callOrderTypes []*pgtypes.DoltgresType) error {
+	var outputArgIdxs []int
+	for i, param := range params {
+		if !isOutputParam(param) {
+			continue
+		}
+		argIdx := argIdxs[i]
+		writable := argIdx >= 0 && n.Outputs.Writable[argIdx]
+		if writable {
+			argType, ok := n.Exprs[argIdx].Type(ctx).(*pgtypes.DoltgresType)
+			writable = ok && argType.ID == callOrderTypes[argIdx].ID
+		}
+		if !writable {
+			return pgerror.Newf(pgcode.Syntax,
+				`procedure parameter "%s" is an output parameter but corresponding argument is not writable`, param.Name)
+		}
+		outputArgIdxs = append(outputArgIdxs, argIdx)
+	}
+	n.Outputs.ArgIdxs = outputArgIdxs
+	return nil
 }
 
 // mapArgsToParams returns the index of the argument given for each declared parameter, or -1 when the parameter's
