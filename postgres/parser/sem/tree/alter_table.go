@@ -435,8 +435,9 @@ type AlterTableConstraintUsingIndex struct {
 
 // Format implements the NodeFormatter interface.
 func (node *AlterTableConstraintUsingIndex) Format(ctx *FmtCtx) {
+	ctx.WriteString(" ADD")
 	if node.Constraint != "" {
-		ctx.WriteString(" CONSTRAINT")
+		ctx.WriteString(" CONSTRAINT ")
 		ctx.FormatNode(&node.Constraint)
 	}
 	if node.IsUnique {
@@ -444,8 +445,8 @@ func (node *AlterTableConstraintUsingIndex) Format(ctx *FmtCtx) {
 	} else {
 		ctx.WriteString(" PRIMARY KEY")
 	}
-	ctx.WriteString(" USING INDEX")
-	node.Index.Format(ctx)
+	ctx.WriteString(" USING INDEX ")
+	ctx.FormatNode(node.Index)
 	switch node.Deferrable {
 	case Deferrable:
 		ctx.WriteString(" DEFERRABLE")

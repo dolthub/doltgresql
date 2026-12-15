@@ -89,6 +89,9 @@ func (c *CreateTrigger) Resolved() bool {
 
 // RowIter implements the interface sql.ExecSourceRel.
 func (c *CreateTrigger) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, error) {
+	if err := core.CheckBranchWriteAccess(ctx, ""); err != nil {
+		return nil, err
+	}
 	schema, err := core.GetSchemaName(ctx, nil, c.Name.SchemaName())
 	if err != nil {
 		return nil, err

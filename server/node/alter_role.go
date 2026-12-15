@@ -25,6 +25,8 @@ import (
 	vitess "github.com/dolthub/vitess/go/vt/sqlparser"
 	gmserrors "gopkg.in/src-d/go-errors.v1"
 
+	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
+	"github.com/dolthub/doltgresql/postgres/parser/pgerror"
 	"github.com/dolthub/doltgresql/server/auth"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
@@ -72,7 +74,10 @@ func (c *AlterRole) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, error) {
 		return nil, errors.Errorf(`role "%s" does not exist`, c.Name)
 	}
 
-	if role.IsSuperUser && !userRole.IsSuperUser {
+	if auth.IsBuiltInRoleID(role.ID()) && !userRole.IsSuperUser {
+		// Otherwise, a role able to create roles could log in as a built-in role and use its privileges
+		return nil, pgerror.Newf(pgcode.InsufficientPrivilege, `permission denied to alter role "%s"`, role.Name)
+	} else if role.IsSuperUser && !userRole.IsSuperUser {
 		// Only superusers can modify other superusers
 		// TODO: grab the actual error message
 		return nil, errors.Errorf(`role "%s" does not have permission to alter role "%s"`, userRole.Name, role.Name)

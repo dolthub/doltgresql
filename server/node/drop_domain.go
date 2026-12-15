@@ -68,6 +68,9 @@ func (c *DropDomain) Resolved() bool {
 
 // RowIter implements the interface sql.ExecSourceRel.
 func (c *DropDomain) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, error) {
+	if err := core.CheckBranchWriteAccess(ctx, ""); err != nil {
+		return nil, err
+	}
 	currentDb := ctx.GetCurrentDatabase()
 	if len(c.database) > 0 && c.database != currentDb {
 		return nil, errors.Errorf("DROP DOMAIN is currently only supported for the current database")

@@ -72,6 +72,9 @@ func (a *AlterTypeAddValue) WithResolvedChildren(ctx context.Context, children [
 }
 
 func (a *AlterTypeAddValue) RowIter(ctx *sql.Context, _ sql.Row) (sql.RowIter, error) {
+	if err := core.CheckBranchWriteAccess(ctx, ""); err != nil {
+		return nil, err
+	}
 	var err error
 	auth.LockRead(func() { _, err = auth.CurrentRoleLocked(ctx) })
 	if err != nil {

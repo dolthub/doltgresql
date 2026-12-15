@@ -27,8 +27,10 @@ import (
 	"github.com/dolthub/vitess/go/vt/sqlparser"
 	"github.com/jackc/pgx/v5/pgproto3"
 
+	"github.com/dolthub/doltgresql/core"
 	psql "github.com/dolthub/doltgresql/postgres/parser/parser/sql"
 	"github.com/dolthub/doltgresql/server/auth"
+	"github.com/dolthub/doltgresql/server/backends"
 	"github.com/dolthub/doltgresql/server/settings"
 )
 
@@ -110,6 +112,10 @@ func (h *ConnectionHandler) processStartupMessage(sslDone bool, gssDone bool) (b
 		}
 		// An SSLRequest may not follow, and once TLS is established neither may a GSSEncRequest.
 		return h.processStartupMessage(true, gssDone || h.tlsConfig != nil)
+	case *pgproto3.CancelRequest:
+		// A CancelRequest arrives on its own connection, which is closed without a response once the request is handled
+		backends.HandleCancelRequest(sm.ProcessID, sm.SecretKey)
+		return false, nil
 	case *pgproto3.GSSEncRequest:
 		if gssDone {
 			return false, h.rejectEncryptionRequest(gssEncRequestCode)
@@ -168,9 +174,20 @@ func (h *ConnectionHandler) sendClientStartupMessages() error {
 			return err
 		}
 	}
+	// The process ID is the connection ID, which matches pg_backend_pid() and pg_stat_activity, so that the key data
+	// identifies this connection for CancelRequest.
+	identity, err := core.IdentityFromSession(h.doltgresHandler.sm.GetSession(h.mysqlConn))
+	if err != nil {
+		return err
+	}
+	pgBackend, err := backends.Register(h.mysqlConn.ConnectionID, identity.AuthenticatedRole(), h.Conn())
+	if err != nil {
+		return err
+	}
+	h.pgBackend = pgBackend
 	return h.send(&pgproto3.BackendKeyData{
-		ProcessID: processID,
-		SecretKey: make([]byte, 4), // TODO: this should represent an ID that can uniquely identify this connection, so that CancelRequest will work
+		ProcessID: pgBackend.ID(),
+		SecretKey: pgBackend.SecretKey(),
 	})
 }
 
