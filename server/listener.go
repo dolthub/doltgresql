@@ -26,7 +26,6 @@ import (
 
 var (
 	connectionIDCounter uint32
-	certificate         tls.Certificate //TODO: move this into the mysql.ListenerConfig
 )
 
 // Listener listens for connections to process PostgreSQL requests into Dolt requests.
@@ -34,35 +33,23 @@ type Listener struct {
 	listener net.Listener
 	cfg      mysql.ListenerConfig
 	sel      server.ServerEventListener
+	// requireSecureTransport rejects TCP connections that do not negotiate TLS before sending their StartupMessage.
+	requireSecureTransport bool
+	// tlsConfig is used to upgrade connections that send an SSLRequest. If nil, SSL is refused.
+	tlsConfig *tls.Config
 }
 
 var _ server.ProtocolListener = (*Listener)(nil)
 
-type ListenerOpt func(*Listener)
-
-func WithCertificate(cert tls.Certificate) ListenerOpt {
-	return func(l *Listener) {
-		certificate = cert
-	}
-}
-
 // NewListener creates a new Listener.
 func NewListener(cfg server.Config, listenerCfg mysql.ListenerConfig, sel server.ServerEventListener) (server.ProtocolListener, error) {
-	return NewListenerWithOpts(listenerCfg, sel)
-}
-
-func NewListenerWithOpts(listenerCfg mysql.ListenerConfig, sel server.ServerEventListener, opts ...ListenerOpt) (server.ProtocolListener, error) {
-	l := &Listener{
-		listener: listenerCfg.Listener,
-		cfg:      listenerCfg,
-		sel:      sel,
-	}
-
-	for _, opt := range opts {
-		opt(l)
-	}
-
-	return l, nil
+	return &Listener{
+		listener:               listenerCfg.Listener,
+		cfg:                    listenerCfg,
+		sel:                    sel,
+		tlsConfig:              cfg.TLSConfig,
+		requireSecureTransport: cfg.RequireSecureTransport,
+	}, nil
 }
 
 // Accept handles incoming connections.
@@ -83,7 +70,8 @@ func (l *Listener) Accept() {
 			conn = netutil.NewConnWithTimeouts(conn, l.cfg.ConnReadTimeout, l.cfg.ConnWriteTimeout)
 		}
 
-		connectionHandler := NewConnectionHandler(conn, l.cfg.Handler, l.sel)
+		connectionHandler := NewConnectionHandler(conn, l.cfg.Handler, l.sel, l.tlsConfig)
+		connectionHandler.requireSecureTransport = l.requireSecureTransport
 		go connectionHandler.HandleConnection()
 	}
 }

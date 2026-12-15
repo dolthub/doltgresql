@@ -194,6 +194,97 @@ func EncodeEscapedSQLIdent(buf *bytes.Buffer, s string) {
 	buf.WriteByte('"')
 }
 
+// QuoteIdent returns the identifier s, always double quoted, with any double quotes inside it escaped.
+func QuoteIdent(s string) string {
+	var buf bytes.Buffer
+	EncodeEscapedSQLIdent(&buf, s)
+	return buf.String()
+}
+
+// QuoteIdentIfNeeded returns the identifier s, double quoted only when it would not otherwise be read back unchanged:
+// when it holds upper case or special characters, or is a reserved keyword.
+func QuoteIdentIfNeeded(s string) string {
+	var buf bytes.Buffer
+	EncodeRestrictedSQLIdent(&buf, s, EncNoFlags)
+	return buf.String()
+}
+
+// QuoteQualifiedIdentIfNeeded joins the given name parts with dots, quoting each part only when needed as in
+// QuoteIdentIfNeeded. Empty parts, such as a missing schema, are omitted.
+func QuoteQualifiedIdentIfNeeded(parts ...string) string {
+	quoted := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part != "" {
+			quoted = append(quoted, QuoteIdentIfNeeded(part))
+		}
+	}
+	return strings.Join(quoted, ".")
+}
+
+// UnquoteIdent returns the content of the double quoted identifier s, with doubled quotes inside it collapsed, and
+// true. If s is not double quoted, it is returned unchanged with false.
+func UnquoteIdent(s string) (string, bool) {
+	if len(s) < 2 || s[0] != '"' || s[len(s)-1] != '"' {
+		return s, false
+	}
+	return strings.ReplaceAll(s[1:len(s)-1], `""`, `"`), true
+}
+
+// SplitQualifiedIdent splits a dot-separated qualified name, such as `schema."my.table"`, into its parts. A double
+// quoted part may hold dots, and is returned without its quotes and with doubled quotes inside it collapsed. Unquoted
+// parts are returned as written, without case folding, and whitespace around each part is ignored.
+func SplitQualifiedIdent(s string) ([]string, error) {
+	const whitespace = " \t\n\r\f"
+	var parts []string
+	remaining := strings.TrimLeft(s, whitespace)
+	for {
+		var part string
+		if strings.HasPrefix(remaining, `"`) {
+			var sb strings.Builder
+			pos := 1
+			for {
+				if pos >= len(remaining) {
+					return nil, pgerror.New(pgcode.InvalidName, "invalid name syntax")
+				}
+				ch := remaining[pos]
+				pos++
+				if ch == '"' {
+					if pos < len(remaining) && remaining[pos] == '"' {
+						sb.WriteByte('"')
+						pos++
+						continue
+					}
+					break
+				}
+				sb.WriteByte(ch)
+			}
+			part = sb.String()
+			remaining = strings.TrimLeft(remaining[pos:], whitespace)
+			if len(part) == 0 || (len(remaining) > 0 && remaining[0] != '.') {
+				return nil, pgerror.New(pgcode.InvalidName, "invalid name syntax")
+			}
+		} else {
+			end := strings.IndexAny(remaining, `."`)
+			if end < 0 {
+				end = len(remaining)
+			} else if remaining[end] == '"' {
+				return nil, pgerror.New(pgcode.InvalidName, "invalid name syntax")
+			}
+			part = strings.TrimRight(remaining[:end], whitespace)
+			remaining = remaining[end:]
+			if len(part) == 0 {
+				return nil, pgerror.New(pgcode.InvalidName, "invalid name syntax")
+			}
+		}
+		parts = append(parts, part)
+		if len(remaining) == 0 {
+			return parts, nil
+		}
+		// remaining starts with the dot that separates the next part
+		remaining = strings.TrimLeft(remaining[1:], whitespace)
+	}
+}
+
 // EncodeLocaleName writes the locale identifier in s to buf. Any dash
 // characters are mapped to underscore characters. Underscore characters do not
 // need to be quoted, and they are considered equivalent to dash characters by

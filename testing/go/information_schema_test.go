@@ -1196,6 +1196,61 @@ ORDER BY 1, 3;`,
 					Query:    "SELECT tc.constraint_name FROM information_schema.table_constraints tc JOIN information_schema.constraint_column_usage ccu ON tc.constraint_name = ccu.constraint_name WHERE (tc.table_schema, tc.table_name) = ('public', 'a');",
 					Expected: []sql.Row{{"a_pkey"}},
 				},
+				{
+					// Referenced columns matched by position
+					Query: `SELECT kcu.table_name, kcu.column_name, kcu2.table_name AS ref_table, kcu2.column_name AS ref_column
+FROM information_schema.referential_constraints rc
+JOIN information_schema.key_column_usage kcu ON kcu.constraint_schema = rc.constraint_schema AND kcu.constraint_name = rc.constraint_name
+JOIN information_schema.key_column_usage kcu2 ON kcu2.constraint_schema = rc.unique_constraint_schema AND kcu2.constraint_name = rc.unique_constraint_name AND kcu2.ordinal_position = kcu.position_in_unique_constraint
+WHERE rc.constraint_schema = 's'
+ORDER BY 2;`,
+					Expected: []sql.Row{{"c", "a", "p", "a"}, {"c", "b", "p", "b"}},
+				},
+			},
+		},
+		{
+			// https://github.com/dolthub/doltgresql/issues/3752
+			Name:     "information_schema foreign key metadata with varchar columns",
+			Database: "r_d5",
+			SetUpScript: []string{
+				"CREATE SCHEMA s;",
+				"CREATE TABLE s.p (a VARCHAR(10), b VARCHAR(10), PRIMARY KEY (a, b));",
+				"CREATE TABLE s.c (id VARCHAR(10) PRIMARY KEY, a VARCHAR(10), b VARCHAR(10), CONSTRAINT fk_c FOREIGN KEY (a, b) REFERENCES s.p (a, b));",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "SELECT table_name, column_name, constraint_name FROM information_schema.constraint_column_usage WHERE table_schema = 's' AND constraint_name NOT LIKE '%_not_null' ORDER BY 3, 1, 2;",
+					Expected: []sql.Row{{"c", "id", "c_pkey"}, {"p", "a", "fk_c"}, {"p", "b", "fk_c"}, {"p", "a", "p_pkey"}, {"p", "b", "p_pkey"}},
+				},
+				{
+					Query:    "SELECT constraint_catalog, constraint_name, unique_constraint_catalog, unique_constraint_schema, unique_constraint_name, unique_constraint_name IS NULL FROM information_schema.referential_constraints WHERE constraint_schema = 's';",
+					Expected: []sql.Row{{"r_d5", "fk_c", "r_d5", "s", "p_pkey", "f"}},
+				},
+				{
+					Query: `SELECT tc.table_name, kcu.column_name, ccu.table_name AS foreign_table_name, ccu.column_name AS foreign_column_name
+FROM information_schema.table_constraints tc
+JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
+JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
+WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = 's'
+ORDER BY 2, 4;`,
+					Expected: []sql.Row{{"c", "a", "p", "a"}, {"c", "a", "p", "b"}, {"c", "b", "p", "a"}, {"c", "b", "p", "b"}},
+				},
+				{
+					Query: `SELECT kcu.table_name, kcu.column_name, kcu2.table_name, kcu2.column_name
+FROM information_schema.referential_constraints rc
+JOIN information_schema.key_column_usage kcu ON kcu.constraint_schema = rc.constraint_schema AND kcu.constraint_name = rc.constraint_name
+JOIN information_schema.key_column_usage kcu2 ON kcu2.constraint_schema = rc.unique_constraint_schema AND kcu2.constraint_name = rc.unique_constraint_name AND kcu2.ordinal_position = kcu.position_in_unique_constraint
+WHERE rc.constraint_schema = 's'
+ORDER BY 2;`,
+					Expected: []sql.Row{{"c", "a", "p", "a"}, {"c", "b", "p", "b"}},
+				},
+				{
+					Query: `SELECT table_name, column_name FROM information_schema.key_column_usage
+WHERE table_schema = 's' AND constraint_name IN (
+  SELECT constraint_name FROM information_schema.table_constraints WHERE table_schema = 's' AND constraint_type = 'FOREIGN KEY')
+ORDER BY 2;`,
+					Expected: []sql.Row{{"c", "a"}, {"c", "b"}},
+				},
 			},
 		},
 	})

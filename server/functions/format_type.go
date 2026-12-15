@@ -15,7 +15,6 @@
 package functions
 
 import (
-	"bytes"
 	"fmt"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -113,17 +112,10 @@ func visibleTypeName(ctx *sql.Context, typID id.Type) (string, error) {
 		}
 		if candidate != nil {
 			if candidate.ID == typID {
-				return quoteTypeIdentifier(typID.TypeName()), nil
+				return lex.QuoteIdentIfNeeded(typID.TypeName()), nil
 			}
 			break
 		}
 	}
-	return quoteTypeIdentifier(typID.SchemaName()) + "." + quoteTypeIdentifier(typID.TypeName()), nil
-}
-
-// quoteTypeIdentifier quotes a type, schema, or role name when PostgreSQL would not accept it as a bare identifier.
-func quoteTypeIdentifier(name string) string {
-	var buf bytes.Buffer
-	lex.EncodeRestrictedSQLIdent(&buf, name, 0)
-	return buf.String()
+	return lex.QuoteQualifiedIdentIfNeeded(typID.SchemaName(), typID.TypeName()), nil
 }

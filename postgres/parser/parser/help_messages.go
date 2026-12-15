@@ -4,20 +4,20 @@
 package parser
 
 var helpMessages = map[string]HelpMessageBody{
-	//line sql.y: 1668
+	//line sql.y: 1673
 	`ALTER`: {
-		//line sql.y: 1669
+		//line sql.y: 1674
 		Category: hGroup,
-		//line sql.y: 1670
+		//line sql.y: 1675
 		Text: `ALTER TABLE, ALTER INDEX, ALTER VIEW, ALTER SEQUENCE, ALTER DATABASE, ALTER USER, ALTER ROLE
 `,
 	},
-	//line sql.y: 1696
+	//line sql.y: 1701
 	`ALTER TABLE`: {
 		ShortDescription: `change the definition of a table`,
-		//line sql.y: 1697
+		//line sql.y: 1702
 		Category: hDDL,
-		//line sql.y: 1698
+		//line sql.y: 1703
 		Text: `
 ALTER TABLE [IF EXISTS] <tablename> <command> [, ...]
 
@@ -41,30 +41,30 @@ Column qualifiers:
   COLLATE <collationname>
 
 `,
-		//line sql.y: 1720
+		//line sql.y: 1725
 		SeeAlso: `WEBDOCS/alter-table.html
 `,
 	},
-	//line sql.y: 1731
+	//line sql.y: 1736
 	`ALTER VIEW`: {
 		ShortDescription: `change the definition of a view`,
-		//line sql.y: 1732
+		//line sql.y: 1737
 		Category: hDDL,
-		//line sql.y: 1733
+		//line sql.y: 1738
 		Text: `
 ALTER [MATERIALIZED] VIEW [IF EXISTS] <name> RENAME TO <newname>
 ALTER [MATERIALIZED] VIEW [IF EXISTS] <name> SET SCHEMA <newschemaname>
 `,
-		//line sql.y: 1736
+		//line sql.y: 1741
 		SeeAlso: `WEBDOCS/alter-view.html
 `,
 	},
-	//line sql.y: 1780
+	//line sql.y: 1785
 	`ALTER SEQUENCE`: {
 		ShortDescription: `change the definition of a sequence`,
-		//line sql.y: 1781
+		//line sql.y: 1786
 		Category: hDDL,
-		//line sql.y: 1782
+		//line sql.y: 1787
 		Text: `
 ALTER SEQUENCE [IF EXISTS] <name>
   [INCREMENT <increment>]
@@ -76,26 +76,26 @@ ALTER SEQUENCE [IF EXISTS] <name> RENAME TO <newname>
 ALTER SEQUENCE [IF EXISTS] <name> SET SCHEMA <newschemaname>
 `,
 	},
-	//line sql.y: 1824
+	//line sql.y: 1829
 	`ALTER DATABASE`: {
 		ShortDescription: `change the definition of a database`,
-		//line sql.y: 1825
+		//line sql.y: 1830
 		Category: hDDL,
-		//line sql.y: 1826
+		//line sql.y: 1831
 		Text: `
 ALTER DATABASE <name> RENAME TO <newname>
 ALTER DATABASE <name> OWNER TO <newowner>
 `,
-		//line sql.y: 1829
+		//line sql.y: 1834
 		SeeAlso: `WEBDOCS/alter-database.html
 `,
 	},
-	//line sql.y: 2000
+	//line sql.y: 2005
 	`ALTER INDEX`: {
 		ShortDescription: `change the definition of an index`,
-		//line sql.y: 2001
+		//line sql.y: 2006
 		Category: hDDL,
-		//line sql.y: 2002
+		//line sql.y: 2007
 		Text: `
 ALTER INDEX [IF EXISTS] <idxname> <command>
 
@@ -103,16 +103,16 @@ Commands:
   ALTER INDEX ... RENAME TO <newname>
 
 `,
-		//line sql.y: 2008
+		//line sql.y: 2013
 		SeeAlso: `WEBDOCS/alter-index.html
 `,
 	},
-	//line sql.y: 2738
+	//line sql.y: 2743
 	`ALTER TYPE`: {
 		ShortDescription: `change the definition of a type.`,
-		//line sql.y: 2739
+		//line sql.y: 2744
 		Category: hDDL,
-		//line sql.y: 2740
+		//line sql.y: 2745
 		Text: `ALTER TYPE <typename> <command>
 
 Commands:
@@ -130,26 +130,26 @@ Attribute action:
   ALTER ATTRIBUTE <name> [ SET DATA ] TYPE <type> [ COLLATE <collation> ] [ CASCADE | RESTRICT ]
 
 `,
-		//line sql.y: 2756
+		//line sql.y: 2761
 		SeeAlso: `WEBDOCS/alter-type.html
 `,
 	},
-	//line sql.y: 3126
+	//line sql.y: 3131
 	`REFRESH`: {
 		ShortDescription: `recalculate a materialized view`,
-		//line sql.y: 3127
+		//line sql.y: 3132
 		Category: hMisc,
-		//line sql.y: 3128
+		//line sql.y: 3133
 		Text: `
 REFRESH MATERIALIZED VIEW [CONCURRENTLY] view_name [WITH [NO] DATA]
 `,
 	},
-	//line sql.y: 3155
+	//line sql.y: 3160
 	`BACKUP`: {
 		ShortDescription: `back up data to external storage`,
-		//line sql.y: 3156
+		//line sql.y: 3161
 		Category: hCCL,
-		//line sql.y: 3157
+		//line sql.y: 3162
 		Text: `
 BACKUP <targets...> TO <location...>
        [ AS OF SYSTEM TIME <expr> ]
@@ -171,16 +171,16 @@ Options:
    detached: execute backup job asynchronously, without waiting for its completion
 
 `,
-		//line sql.y: 3177
+		//line sql.y: 3182
 		SeeAlso: `RESTORE, WEBDOCS/backup.html
 `,
 	},
-	//line sql.y: 3281
+	//line sql.y: 3286
 	`CREATE SCHEDULE FOR BACKUP`: {
 		ShortDescription: `backup data periodically`,
-		//line sql.y: 3282
+		//line sql.y: 3287
 		Category: hCCL,
-		//line sql.y: 3283
+		//line sql.y: 3288
 		Text: `
 CREATE SCHEDULE [<description>]
 FOR BACKUP [<targets>] TO <location...>
@@ -251,16 +251,16 @@ FULL BACKUP <crontab|ALWAYS>:
     objects.
 
 `,
-		//line sql.y: 3352
+		//line sql.y: 3357
 		SeeAlso: `BACKUP
 `,
 	},
-	//line sql.y: 3430
+	//line sql.y: 3435
 	`RESTORE`: {
 		ShortDescription: `restore data from external storage`,
-		//line sql.y: 3431
+		//line sql.y: 3436
 		Category: hCCL,
-		//line sql.y: 3432
+		//line sql.y: 3437
 		Text: `
 RESTORE <targets...> FROM <location...>
         [ AS OF SYSTEM TIME <expr> ]
@@ -283,16 +283,16 @@ Options:
    kms="[kms_provider]://[kms_host]/[master_key_identifier]?[parameters]" : decrypt backups using KMS
    detached: execute restore job asynchronously, without waiting for its completion
 `,
-		//line sql.y: 3453
+		//line sql.y: 3458
 		SeeAlso: `BACKUP, WEBDOCS/restore.html
 `,
 	},
-	//line sql.y: 3574
+	//line sql.y: 3579
 	`IMPORT`: {
 		ShortDescription: `load data from file in a distributed manner`,
-		//line sql.y: 3575
+		//line sql.y: 3580
 		Category: hCCL,
-		//line sql.y: 3576
+		//line sql.y: 3581
 		Text: `
 -- Import both schema and table data:
 IMPORT [ TABLE <tablename> FROM ]
@@ -322,16 +322,16 @@ Options:
    comment = '...'        [CSV-specific]
 
 `,
-		//line sql.y: 3604
+		//line sql.y: 3609
 		SeeAlso: `CREATE TABLE
 `,
 	},
-	//line sql.y: 3648
+	//line sql.y: 3653
 	`EXPORT`: {
 		ShortDescription: `export data to file in a distributed manner`,
-		//line sql.y: 3649
+		//line sql.y: 3654
 		Category: hCCL,
-		//line sql.y: 3650
+		//line sql.y: 3655
 		Text: `
 EXPORT INTO <format> <datafile> [WITH <option> [= value] [,...]] FROM <query>
 
@@ -342,89 +342,89 @@ Options:
    delimiter = '...'   [CSV-specific]
 
 `,
-		//line sql.y: 3659
+		//line sql.y: 3664
 		SeeAlso: `SELECT
 `,
 	},
-	//line sql.y: 3741
+	//line sql.y: 3746
 	`CALL`: {
 		ShortDescription: `invoke a procedure`,
-		//line sql.y: 3742
+		//line sql.y: 3747
 		Category: hMisc,
-		//line sql.y: 3743
+		//line sql.y: 3748
 		Text: `CALL <name> ( [ <expr> [, ...] ] )
 `,
-		//line sql.y: 3744
+		//line sql.y: 3749
 		SeeAlso: `CREATE PROCEDURE
 `,
 	},
-	//line sql.y: 3978
+	//line sql.y: 3983
 	`CANCEL`: {
-		//line sql.y: 3979
+		//line sql.y: 3984
 		Category: hGroup,
-		//line sql.y: 3980
+		//line sql.y: 3985
 		Text: `CANCEL JOBS, CANCEL QUERIES, CANCEL SESSIONS
 `,
 	},
-	//line sql.y: 3987
+	//line sql.y: 3992
 	`CANCEL JOBS`: {
 		ShortDescription: `cancel background jobs`,
-		//line sql.y: 3988
+		//line sql.y: 3993
 		Category: hMisc,
-		//line sql.y: 3989
+		//line sql.y: 3994
 		Text: `
 CANCEL JOBS <selectclause>
 CANCEL JOB <jobid>
 `,
-		//line sql.y: 3992
+		//line sql.y: 3997
 		SeeAlso: `SHOW JOBS, PAUSE JOBS, RESUME JOBS
 `,
 	},
-	//line sql.y: 4014
+	//line sql.y: 4019
 	`CANCEL QUERIES`: {
 		ShortDescription: `cancel running queries`,
-		//line sql.y: 4015
+		//line sql.y: 4020
 		Category: hMisc,
-		//line sql.y: 4016
+		//line sql.y: 4021
 		Text: `
 CANCEL QUERIES [IF EXISTS] <selectclause>
 CANCEL QUERY [IF EXISTS] <expr>
 `,
-		//line sql.y: 4019
+		//line sql.y: 4024
 		SeeAlso: `SHOW QUERIES
 `,
 	},
-	//line sql.y: 4050
+	//line sql.y: 4055
 	`CANCEL SESSIONS`: {
 		ShortDescription: `cancel open sessions`,
-		//line sql.y: 4051
+		//line sql.y: 4056
 		Category: hMisc,
-		//line sql.y: 4052
+		//line sql.y: 4057
 		Text: `
 CANCEL SESSIONS [IF EXISTS] <selectclause>
 CANCEL SESSION [IF EXISTS] <sessionid>
 `,
-		//line sql.y: 4055
+		//line sql.y: 4060
 		SeeAlso: `SHOW SESSIONS
 `,
 	},
-	//line sql.y: 4303
+	//line sql.y: 4308
 	`CREATE`: {
-		//line sql.y: 4304
+		//line sql.y: 4309
 		Category: hGroup,
-		//line sql.y: 4305
+		//line sql.y: 4310
 		Text: `
 CREATE DATABASE, CREATE TABLE, CREATE INDEX, CREATE TABLE AS,
 CREATE USER, CREATE VIEW, CREATE SEQUENCE, CREATE STATISTICS,
 CREATE ROLE, CREATE TYPE, CREATE CAST
 `,
 	},
-	//line sql.y: 4452
+	//line sql.y: 4457
 	`CREATE OPERATOR`: {
 		ShortDescription: `define a new operator`,
-		//line sql.y: 4453
+		//line sql.y: 4458
 		Category: hDDL,
-		//line sql.y: 4454
+		//line sql.y: 4459
 		Text: `CREATE OPERATOR name (
          {FUNCTION|PROCEDURE} = function_name
          [, LEFTARG = left_type ] [, RIGHTARG = right_type ]
@@ -433,205 +433,205 @@ CREATE ROLE, CREATE TYPE, CREATE CAST
          [, HASHES ] [, MERGES ]
        )
 `,
-		//line sql.y: 4461
+		//line sql.y: 4466
 		SeeAlso: `WEBDOCS/sql-createoperator.html
 `,
 	},
-	//line sql.y: 4495
+	//line sql.y: 4500
 	`CREATE CAST`: {
 		ShortDescription: `define a new cast`,
-		//line sql.y: 4496
+		//line sql.y: 4501
 		Category: hDDL,
-		//line sql.y: 4497
+		//line sql.y: 4502
 		Text: `CREATE CAST (source_type AS target_type) WITH FUNCTION function_name [ (argument_type [, ...]) ] [ AS ASSIGNMENT | AS IMPLICIT ]
        CREATE CAST (source_type AS target_type) WITHOUT FUNCTION [ AS ASSIGNMENT | AS IMPLICIT ]
        CREATE CAST (source_type AS target_type) WITH INOUT [ AS ASSIGNMENT | AS IMPLICIT ]
 `,
-		//line sql.y: 4500
+		//line sql.y: 4505
 		SeeAlso: `WEBDOCS/sql-createcast.html
 `,
 	},
-	//line sql.y: 5075
+	//line sql.y: 5080
 	`DROP OPERATOR`: {
 		ShortDescription: `remove an operator`,
-		//line sql.y: 5076
+		//line sql.y: 5081
 		Category: hDDL,
-		//line sql.y: 5077
+		//line sql.y: 5082
 		Text: `DROP OPERATOR [ IF EXISTS ] name ( { left_type | NONE } , right_type ) [, ...] [ CASCADE | RESTRICT ]
 `,
-		//line sql.y: 5078
+		//line sql.y: 5083
 		SeeAlso: `WEBDOCS/sql-dropoperator.html
 `,
 	},
-	//line sql.y: 5185
+	//line sql.y: 5190
 	`CREATE STATISTICS`: {
 		ShortDescription: `create a new table statistic`,
-		//line sql.y: 5186
+		//line sql.y: 5191
 		Category: hMisc,
-		//line sql.y: 5187
+		//line sql.y: 5192
 		Text: `
 CREATE STATISTICS <statisticname>
   [ON <colname> [, ...]]
   FROM <tablename> [AS OF SYSTEM TIME <expr>]
 `,
 	},
-	//line sql.y: 5330
+	//line sql.y: 5335
 	`DELETE`: {
 		ShortDescription: `delete rows from a table`,
-		//line sql.y: 5331
+		//line sql.y: 5336
 		Category: hDML,
-		//line sql.y: 5332
+		//line sql.y: 5337
 		Text: `DELETE FROM <tablename> [WHERE <expr>]
               [ORDER BY <exprs...>]
               [LIMIT <expr>]
               [RETURNING <exprs...>]
 `,
-		//line sql.y: 5336
+		//line sql.y: 5341
 		SeeAlso: `WEBDOCS/delete.html
 `,
 	},
-	//line sql.y: 5355
+	//line sql.y: 5360
 	`DISCARD`: {
 		ShortDescription: `reset the session to its initial state`,
-		//line sql.y: 5356
+		//line sql.y: 5361
 		Category: hCfg,
-		//line sql.y: 5357
+		//line sql.y: 5362
 		Text: `DISCARD ALL
 `,
 	},
-	//line sql.y: 5369
+	//line sql.y: 5374
 	`DROP`: {
-		//line sql.y: 5370
+		//line sql.y: 5375
 		Category: hGroup,
-		//line sql.y: 5371
+		//line sql.y: 5376
 		Text: `
 DROP CAST, DROP DATABASE, DROP INDEX, DROP TABLE, DROP VIEW, DROP SEQUENCE,
 DROP USER, DROP ROLE, DROP TYPE
 `,
 	},
-	//line sql.y: 5399
+	//line sql.y: 5404
 	`DROP CAST`: {
 		ShortDescription: `remove a cast`,
-		//line sql.y: 5400
+		//line sql.y: 5405
 		Category: hDDL,
-		//line sql.y: 5401
+		//line sql.y: 5406
 		Text: `DROP CAST [ IF EXISTS ] (source_type AS target_type) [ CASCADE | RESTRICT ]
 `,
-		//line sql.y: 5402
+		//line sql.y: 5407
 		SeeAlso: `WEBDOCS/sql-dropcast.html
 `,
 	},
-	//line sql.y: 5416
+	//line sql.y: 5421
 	`DROP VIEW`: {
 		ShortDescription: `remove a view`,
-		//line sql.y: 5417
+		//line sql.y: 5422
 		Category: hDDL,
-		//line sql.y: 5418
+		//line sql.y: 5423
 		Text: `DROP [MATERIALIZED] VIEW [IF EXISTS] <tablename> [, ...] [CASCADE | RESTRICT]
 `,
-		//line sql.y: 5419
+		//line sql.y: 5424
 		SeeAlso: `WEBDOCS/drop-index.html
 `,
 	},
-	//line sql.y: 5449
+	//line sql.y: 5454
 	`DROP SEQUENCE`: {
 		ShortDescription: `remove a sequence`,
-		//line sql.y: 5450
+		//line sql.y: 5455
 		Category: hDDL,
-		//line sql.y: 5451
+		//line sql.y: 5456
 		Text: `DROP SEQUENCE [IF EXISTS] <sequenceName> [, ...] [CASCADE | RESTRICT]
 `,
-		//line sql.y: 5452
+		//line sql.y: 5457
 		SeeAlso: `DROP
 `,
 	},
-	//line sql.y: 5464
+	//line sql.y: 5469
 	`DROP TABLE`: {
 		ShortDescription: `remove a table`,
-		//line sql.y: 5465
+		//line sql.y: 5470
 		Category: hDDL,
-		//line sql.y: 5466
+		//line sql.y: 5471
 		Text: `DROP TABLE [IF EXISTS] <tablename> [, ...] [CASCADE | RESTRICT]
 `,
-		//line sql.y: 5467
+		//line sql.y: 5472
 		SeeAlso: `WEBDOCS/drop-table.html
 `,
 	},
-	//line sql.y: 5489
+	//line sql.y: 5494
 	`DROP INDEX`: {
 		ShortDescription: `remove an index`,
-		//line sql.y: 5490
+		//line sql.y: 5495
 		Category: hDDL,
-		//line sql.y: 5491
+		//line sql.y: 5496
 		Text: `DROP INDEX [CONCURRENTLY] [IF EXISTS] <idxname> [, ...] [CASCADE | RESTRICT]
 `,
-		//line sql.y: 5492
+		//line sql.y: 5497
 		SeeAlso: `WEBDOCS/drop-index.html
 `,
 	},
-	//line sql.y: 5514
+	//line sql.y: 5519
 	`DROP DATABASE`: {
 		ShortDescription: `remove a database`,
-		//line sql.y: 5515
+		//line sql.y: 5520
 		Category: hDDL,
-		//line sql.y: 5516
+		//line sql.y: 5521
 		Text: `DROP DATABASE [IF EXISTS] <databasename> [ [ WITH ] ( option [, ...] ) ]
 `,
-		//line sql.y: 5517
+		//line sql.y: 5522
 		SeeAlso: `WEBDOCS/drop-database.html
 `,
 	},
-	//line sql.y: 5551
+	//line sql.y: 5556
 	`DROP TYPE`: {
 		ShortDescription: `remove a type`,
-		//line sql.y: 5552
+		//line sql.y: 5557
 		Category: hDDL,
-		//line sql.y: 5553
+		//line sql.y: 5558
 		Text: `DROP TYPE [IF EXISTS] <type_name> [, ...] [CASCADE | RESTRICT]
 `,
 	},
-	//line sql.y: 5583
+	//line sql.y: 5588
 	`DROP SCHEMA`: {
 		ShortDescription: `remove a schema`,
-		//line sql.y: 5584
+		//line sql.y: 5589
 		Category: hDDL,
-		//line sql.y: 5585
+		//line sql.y: 5590
 		Text: `DROP SCHEMA [IF EXISTS] <schema_name> [, ...] [CASCADE | RESTRICT]
 `,
 	},
-	//line sql.y: 5615
+	//line sql.y: 5620
 	`DROP ROLE`: {
 		ShortDescription: `remove a user`,
-		//line sql.y: 5616
+		//line sql.y: 5621
 		Category: hPriv,
-		//line sql.y: 5617
+		//line sql.y: 5622
 		Text: `DROP ROLE [IF EXISTS] <user> [, ...]
 `,
-		//line sql.y: 5618
+		//line sql.y: 5623
 		SeeAlso: `CREATE ROLE, SHOW ROLE
 `,
 	},
-	//line sql.y: 5642
+	//line sql.y: 5647
 	`ANALYZE`: {
 		ShortDescription: `collect table statistics`,
-		//line sql.y: 5643
+		//line sql.y: 5648
 		Category: hMisc,
-		//line sql.y: 5644
+		//line sql.y: 5649
 		Text: `
 ANALYZE [ ( <option> [, ...] ) ] [ <tablename> [ ( <colname> [, ...] ) ] [, ...] ]
 ANALYZE [ VERBOSE ] [ <tablename> [ ( <colname> [, ...] ) ] [, ...] ]
 
 `,
-		//line sql.y: 5648
+		//line sql.y: 5653
 		SeeAlso: `CREATE STATISTICS
 `,
 	},
-	//line sql.y: 5676
+	//line sql.y: 5681
 	`EXPLAIN`: {
 		ShortDescription: `show the logical plan of a query`,
-		//line sql.y: 5677
+		//line sql.y: 5682
 		Category: hMisc,
-		//line sql.y: 5678
+		//line sql.y: 5683
 		Text: `
 EXPLAIN <statement>
 EXPLAIN ([PLAN ,] <planoptions...> ) <statement>
@@ -646,52 +646,52 @@ Plan options:
     TYPES, VERBOSE, OPT
 
 `,
-		//line sql.y: 5691
+		//line sql.y: 5696
 		SeeAlso: `WEBDOCS/explain.html
 `,
 	},
-	//line sql.y: 5821
+	//line sql.y: 5831
 	`PREPARE`: {
 		ShortDescription: `prepare a statement for later execution`,
-		//line sql.y: 5822
+		//line sql.y: 5832
 		Category: hMisc,
-		//line sql.y: 5823
+		//line sql.y: 5833
 		Text: `PREPARE <name> [ ( <types...> ) ] AS <query>
 `,
-		//line sql.y: 5824
+		//line sql.y: 5834
 		SeeAlso: `EXECUTE, DEALLOCATE, DISCARD
 `,
 	},
-	//line sql.y: 5855
+	//line sql.y: 5865
 	`EXECUTE`: {
 		ShortDescription: `execute a statement prepared previously`,
-		//line sql.y: 5856
+		//line sql.y: 5866
 		Category: hMisc,
-		//line sql.y: 5857
+		//line sql.y: 5867
 		Text: `EXECUTE <name> [ ( <exprs...> ) ]
 `,
-		//line sql.y: 5858
+		//line sql.y: 5868
 		SeeAlso: `PREPARE, DEALLOCATE, DISCARD
 `,
 	},
-	//line sql.y: 5888
+	//line sql.y: 5898
 	`DEALLOCATE`: {
 		ShortDescription: `remove a prepared statement`,
-		//line sql.y: 5889
+		//line sql.y: 5899
 		Category: hMisc,
-		//line sql.y: 5890
+		//line sql.y: 5900
 		Text: `DEALLOCATE [PREPARE] { <name> | ALL }
 `,
-		//line sql.y: 5891
+		//line sql.y: 5901
 		SeeAlso: `PREPARE, EXECUTE, DISCARD
 `,
 	},
-	//line sql.y: 5911
+	//line sql.y: 5921
 	`GRANT`: {
 		ShortDescription: `define access privileges and role memberships`,
-		//line sql.y: 5912
+		//line sql.y: 5922
 		Category: hPriv,
-		//line sql.y: 5913
+		//line sql.y: 5923
 		Text: `
 Grant privileges:
   GRANT {ALL | <privileges...> } ON <targets...> TO <grantees...>
@@ -708,16 +708,16 @@ Targets:
   SCHEMA <schemaname> [, <schemaname>]...
 
 `,
-		//line sql.y: 5928
+		//line sql.y: 5938
 		SeeAlso: `REVOKE, WEBDOCS/grant.html
 `,
 	},
-	//line sql.y: 6137
+	//line sql.y: 6147
 	`REVOKE`: {
 		ShortDescription: `remove access privileges and role memberships`,
-		//line sql.y: 6138
+		//line sql.y: 6148
 		Category: hPriv,
-		//line sql.y: 6139
+		//line sql.y: 6149
 		Text: `
 Revoke privileges:
   REVOKE {ALL | <privileges...> } ON <targets...> FROM <grantees...>
@@ -734,39 +734,39 @@ Targets:
   SCHEMA <schemaname> [, <schemaname]...
 
 `,
-		//line sql.y: 6154
+		//line sql.y: 6164
 		SeeAlso: `GRANT, WEBDOCS/revoke.html
 `,
 	},
-	//line sql.y: 6262
+	//line sql.y: 6272
 	`RESET`: {
 		ShortDescription: `reset a session variable to its default value`,
-		//line sql.y: 6263
+		//line sql.y: 6273
 		Category: hCfg,
-		//line sql.y: 6264
+		//line sql.y: 6274
 		Text: `RESET [SESSION] <var>
 `,
 	},
-	//line sql.y: 6295
+	//line sql.y: 6305
 	`USE`: {
 		ShortDescription: `set the current database`,
-		//line sql.y: 6296
+		//line sql.y: 6306
 		Category: hCfg,
-		//line sql.y: 6297
+		//line sql.y: 6307
 		Text: `USE <dbname>
 
 "USE <dbname>" is an alias for "SET [SESSION] database = <dbname>".
 `,
-		//line sql.y: 6300
+		//line sql.y: 6310
 		SeeAlso: `SET SESSION, WEBDOCS/set-vars.html
 `,
 	},
-	//line sql.y: 6331
+	//line sql.y: 6341
 	`SCRUB`: {
 		ShortDescription: `run checks against databases or tables`,
-		//line sql.y: 6332
+		//line sql.y: 6342
 		Category: hExperimental,
-		//line sql.y: 6333
+		//line sql.y: 6343
 		Text: `
 EXPERIMENTAL SCRUB TABLE <table> ...
 EXPERIMENTAL SCRUB DATABASE <database>
@@ -776,16 +776,16 @@ The various checks that ca be run with SCRUB includes:
   - Secondary index integrity
   - Constraint integrity (NOT NULL, CHECK, FOREIGN KEY, UNIQUE)
 `,
-		//line sql.y: 6341
+		//line sql.y: 6351
 		SeeAlso: `SCRUB TABLE, SCRUB DATABASE
 `,
 	},
-	//line sql.y: 6347
+	//line sql.y: 6357
 	`SCRUB DATABASE`: {
 		ShortDescription: `run scrub checks on a database`,
-		//line sql.y: 6348
+		//line sql.y: 6358
 		Category: hExperimental,
-		//line sql.y: 6349
+		//line sql.y: 6359
 		Text: `
 EXPERIMENTAL SCRUB DATABASE <database>
                             [AS OF SYSTEM TIME <expr>]
@@ -795,16 +795,16 @@ All scrub checks will be run on the database. This includes:
   - Secondary index integrity
   - Constraint integrity (NOT NULL, CHECK, FOREIGN KEY, UNIQUE)
 `,
-		//line sql.y: 6357
+		//line sql.y: 6367
 		SeeAlso: `SCRUB TABLE, SCRUB
 `,
 	},
-	//line sql.y: 6365
+	//line sql.y: 6375
 	`SCRUB TABLE`: {
 		ShortDescription: `run scrub checks on a table`,
-		//line sql.y: 6366
+		//line sql.y: 6376
 		Category: hExperimental,
-		//line sql.y: 6367
+		//line sql.y: 6377
 		Text: `
 SCRUB TABLE <tablename>
             [AS OF SYSTEM TIME <expr>]
@@ -817,16 +817,16 @@ Options:
   EXPERIMENTAL SCRUB TABLE ... WITH OPTIONS CONSTRAINT (<constraint>...)
   EXPERIMENTAL SCRUB TABLE ... WITH OPTIONS PHYSICAL
 `,
-		//line sql.y: 6378
+		//line sql.y: 6388
 		SeeAlso: `SCRUB DATABASE, SRUB
 `,
 	},
-	//line sql.y: 6445
+	//line sql.y: 6455
 	`SET TRANSACTION`: {
 		ShortDescription: `configure the transaction settings`,
-		//line sql.y: 6446
+		//line sql.y: 6456
 		Category: hTxn,
-		//line sql.y: 6447
+		//line sql.y: 6457
 		Text: `
 SET [SESSION] TRANSACTION <txnparameters...>
 
@@ -837,22 +837,22 @@ Transaction parameters:
    [NOT] DEFERRABLE
 `,
 	},
-	//line sql.y: 6469
+	//line sql.y: 6479
 	`SET CONSTRAINTS`: {
 		ShortDescription: `configure the constraints settings`,
-		//line sql.y: 6470
+		//line sql.y: 6480
 		Category: hCfg,
-		//line sql.y: 6471
+		//line sql.y: 6481
 		Text: `
 SET CONSTRAINTS { ALL | name [, ...] } { DEFERRED | IMMEDIATE }
 `,
 	},
-	//line sql.y: 6491
+	//line sql.y: 6501
 	`SET SESSION`: {
 		ShortDescription: `change a session variable`,
-		//line sql.y: 6492
+		//line sql.y: 6502
 		Category: hCfg,
-		//line sql.y: 6493
+		//line sql.y: 6503
 		Text: `
 SET [ SESSION | LOCAL ] <var> { TO | = } <values...>
 SET [ SESSION | LOCAL ] TIME ZONE <tz>
@@ -860,16 +860,16 @@ SET [ SESSION | LOCAL ] ROLE role_name
 SET [ SESSION | LOCAL ] ROLE NONE
 
 `,
-		//line sql.y: 6499
+		//line sql.y: 6509
 		SeeAlso: `SET TRANSACTION
 WEBDOCS/set-vars.html
 `,
 	},
-	//line sql.y: 6713
+	//line sql.y: 6723
 	`SHOW`: {
-		//line sql.y: 6714
+		//line sql.y: 6724
 		Category: hGroup,
-		//line sql.y: 6715
+		//line sql.y: 6725
 		Text: `
 SHOW BACKUP, SHOW CLUSTER SETTING, SHOW COLUMNS, SHOW CONSTRAINTS,
 SHOW CREATE, SHOW DATABASES, SHOW ENUMS, SHOW HISTOGRAM, SHOW INDEXES, SHOW
@@ -879,38 +879,38 @@ SHOW STATISTICS, SHOW SYNTAX, SHOW TABLES, SHOW TRACE, SHOW TRANSACTION,
 SHOW TRANSACTIONS, SHOW TYPES, SHOW USERS, SHOW LAST QUERY STATISTICS, SHOW SCHEDULES
 `,
 	},
-	//line sql.y: 6754
+	//line sql.y: 6764
 	`CLOSE`: {
 		ShortDescription: `close a cursor`,
-		//line sql.y: 6755
+		//line sql.y: 6765
 		Category: hMisc,
-		//line sql.y: 6756
+		//line sql.y: 6766
 		Text: `CLOSE { <name> | ALL }
 `,
-		//line sql.y: 6757
+		//line sql.y: 6767
 		SeeAlso: `DECLARE, FETCH, MOVE
 `,
 	},
-	//line sql.y: 6769
+	//line sql.y: 6779
 	`DECLARE`: {
 		ShortDescription: `define a cursor`,
-		//line sql.y: 6770
+		//line sql.y: 6780
 		Category: hMisc,
-		//line sql.y: 6771
+		//line sql.y: 6781
 		Text: `
 DECLARE <name> [ BINARY ] [ ASENSITIVE | INSENSITIVE ] [ [ NO ] SCROLL ]
     CURSOR [ { WITH | WITHOUT } HOLD ] FOR <selectclause>
 `,
-		//line sql.y: 6774
+		//line sql.y: 6784
 		SeeAlso: `CLOSE, FETCH, MOVE
 `,
 	},
-	//line sql.y: 6822
+	//line sql.y: 6832
 	`FETCH`: {
 		ShortDescription: `retrieve rows from a query using a cursor`,
-		//line sql.y: 6823
+		//line sql.y: 6833
 		Category: hMisc,
-		//line sql.y: 6824
+		//line sql.y: 6834
 		Text: `
 FETCH [ <direction> ] [ FROM | IN ] <name>
 
@@ -918,16 +918,16 @@ Direction:
    NEXT | PRIOR | FIRST | LAST | ABSOLUTE <count> | RELATIVE <count> | <count> | ALL
    | FORWARD [ <count> | ALL ] | BACKWARD [ <count> | ALL ]
 `,
-		//line sql.y: 6830
+		//line sql.y: 6840
 		SeeAlso: `CLOSE, DECLARE, MOVE
 `,
 	},
-	//line sql.y: 6838
+	//line sql.y: 6848
 	`MOVE`: {
 		ShortDescription: `position a cursor`,
-		//line sql.y: 6839
+		//line sql.y: 6849
 		Category: hMisc,
-		//line sql.y: 6840
+		//line sql.y: 6850
 		Text: `
 MOVE [ <direction> ] [ FROM | IN ] <name>
 
@@ -935,28 +935,28 @@ Direction:
    NEXT | PRIOR | FIRST | LAST | ABSOLUTE <count> | RELATIVE <count> | <count> | ALL
    | FORWARD [ <count> | ALL ] | BACKWARD [ <count> | ALL ]
 `,
-		//line sql.y: 6846
+		//line sql.y: 6856
 		SeeAlso: `CLOSE, DECLARE, FETCH
 `,
 	},
-	//line sql.y: 7189
+	//line sql.y: 7199
 	`SHOW SESSION`: {
 		ShortDescription: `display session variables`,
-		//line sql.y: 7190
+		//line sql.y: 7200
 		Category: hCfg,
-		//line sql.y: 7191
+		//line sql.y: 7201
 		Text: `SHOW [SESSION] { <var> | ALL }
 `,
-		//line sql.y: 7192
+		//line sql.y: 7202
 		SeeAlso: `WEBDOCS/show-vars.html
 `,
 	},
-	//line sql.y: 7220
+	//line sql.y: 7230
 	`SHOW STATISTICS`: {
 		ShortDescription: `display table statistics (experimental)`,
-		//line sql.y: 7221
+		//line sql.y: 7231
 		Category: hExperimental,
-		//line sql.y: 7222
+		//line sql.y: 7232
 		Text: `SHOW STATISTICS [USING JSON] FOR TABLE <table_name>
 
 Returns the available statistics for a table.
@@ -965,97 +965,97 @@ be used with SHOW HISTOGRAM.
 If USING JSON is specified, the statistics and histograms
 are encoded in JSON format.
 `,
-		//line sql.y: 7229
+		//line sql.y: 7239
 		SeeAlso: `SHOW HISTOGRAM
 `,
 	},
-	//line sql.y: 7242
+	//line sql.y: 7252
 	`SHOW HISTOGRAM`: {
 		ShortDescription: `display histogram (experimental)`,
-		//line sql.y: 7243
+		//line sql.y: 7253
 		Category: hExperimental,
-		//line sql.y: 7244
+		//line sql.y: 7254
 		Text: `SHOW HISTOGRAM <histogram_id>
 
 Returns the data in the histogram with the
 given ID (as returned by SHOW STATISTICS).
 `,
-		//line sql.y: 7248
+		//line sql.y: 7258
 		SeeAlso: `SHOW STATISTICS
 `,
 	},
-	//line sql.y: 7261
+	//line sql.y: 7271
 	`SHOW BACKUP`: {
 		ShortDescription: `list backup contents`,
-		//line sql.y: 7262
+		//line sql.y: 7272
 		Category: hCCL,
-		//line sql.y: 7263
+		//line sql.y: 7273
 		Text: `SHOW BACKUP [SCHEMAS|FILES|RANGES] <location>
 `,
-		//line sql.y: 7264
+		//line sql.y: 7274
 		SeeAlso: `WEBDOCS/show-backup.html
 `,
 	},
-	//line sql.y: 7318
+	//line sql.y: 7328
 	`SHOW COLUMNS`: {
 		ShortDescription: `list columns in relation`,
-		//line sql.y: 7319
+		//line sql.y: 7329
 		Category: hDDL,
-		//line sql.y: 7320
+		//line sql.y: 7330
 		Text: `SHOW COLUMNS FROM <tablename>
 `,
-		//line sql.y: 7321
+		//line sql.y: 7331
 		SeeAlso: `WEBDOCS/show-columns.html
 `,
 	},
-	//line sql.y: 7329
+	//line sql.y: 7339
 	`SHOW PARTITIONS`: {
 		ShortDescription: `list partition information`,
-		//line sql.y: 7330
+		//line sql.y: 7340
 		Category: hDDL,
-		//line sql.y: 7331
+		//line sql.y: 7341
 		Text: `SHOW PARTITIONS FROM { TABLE <table> | INDEX <index> | DATABASE <database> }
 `,
-		//line sql.y: 7332
+		//line sql.y: 7342
 		SeeAlso: `WEBDOCS/show-partitions.html
 `,
 	},
-	//line sql.y: 7352
+	//line sql.y: 7362
 	`SHOW DATABASES`: {
 		ShortDescription: `list databases`,
-		//line sql.y: 7353
+		//line sql.y: 7363
 		Category: hDDL,
-		//line sql.y: 7354
+		//line sql.y: 7364
 		Text: `SHOW DATABASES
 `,
-		//line sql.y: 7355
+		//line sql.y: 7365
 		SeeAlso: `WEBDOCS/show-databases.html
 `,
 	},
-	//line sql.y: 7363
+	//line sql.y: 7373
 	`SHOW ENUMS`: {
 		ShortDescription: `list enums`,
-		//line sql.y: 7364
-		Category: hMisc,
-		//line sql.y: 7365
-		Text: `SHOW ENUMS
-`,
-	},
-	//line sql.y: 7373
-	`SHOW TYPES`: {
-		ShortDescription: `list user defined types`,
 		//line sql.y: 7374
 		Category: hMisc,
 		//line sql.y: 7375
-		Text: `SHOW TYPES
+		Text: `SHOW ENUMS
 `,
 	},
 	//line sql.y: 7383
+	`SHOW TYPES`: {
+		ShortDescription: `list user defined types`,
+		//line sql.y: 7384
+		Category: hMisc,
+		//line sql.y: 7385
+		Text: `SHOW TYPES
+`,
+	},
+	//line sql.y: 7393
 	`SHOW GRANTS`: {
 		ShortDescription: `list grants`,
-		//line sql.y: 7384
+		//line sql.y: 7394
 		Category: hPriv,
-		//line sql.y: 7385
+		//line sql.y: 7395
 		Text: `
 Show privilege grants:
   SHOW GRANTS [ON <targets...>] [FOR <users...>]
@@ -1063,219 +1063,219 @@ Show role grants:
   SHOW GRANTS ON ROLE [<roles...>] [FOR <grantees...>]
 
 `,
-		//line sql.y: 7391
+		//line sql.y: 7401
 		SeeAlso: `WEBDOCS/show-grants.html
 `,
 	},
-	//line sql.y: 7404
+	//line sql.y: 7414
 	`SHOW INDEXES`: {
 		ShortDescription: `list indexes`,
-		//line sql.y: 7405
+		//line sql.y: 7415
 		Category: hDDL,
-		//line sql.y: 7406
+		//line sql.y: 7416
 		Text: `SHOW INDEXES FROM { <tablename> | DATABASE <database_name> } [WITH COMMENT]
 `,
-		//line sql.y: 7407
+		//line sql.y: 7417
 		SeeAlso: `WEBDOCS/show-index.html
 `,
 	},
-	//line sql.y: 7437
+	//line sql.y: 7447
 	`SHOW CONSTRAINTS`: {
 		ShortDescription: `list constraints`,
-		//line sql.y: 7438
+		//line sql.y: 7448
 		Category: hDDL,
-		//line sql.y: 7439
+		//line sql.y: 7449
 		Text: `SHOW CONSTRAINTS FROM <tablename>
 `,
-		//line sql.y: 7440
+		//line sql.y: 7450
 		SeeAlso: `WEBDOCS/show-constraints.html
 `,
 	},
-	//line sql.y: 7453
+	//line sql.y: 7463
 	`SHOW QUERIES`: {
 		ShortDescription: `list running queries`,
-		//line sql.y: 7454
+		//line sql.y: 7464
 		Category: hMisc,
-		//line sql.y: 7455
+		//line sql.y: 7465
 		Text: `SHOW [ALL] [CLUSTER | LOCAL] QUERIES
 `,
-		//line sql.y: 7456
+		//line sql.y: 7466
 		SeeAlso: `CANCEL QUERIES
 `,
 	},
-	//line sql.y: 7477
+	//line sql.y: 7487
 	`SHOW JOBS`: {
 		ShortDescription: `list background jobs`,
-		//line sql.y: 7478
+		//line sql.y: 7488
 		Category: hMisc,
-		//line sql.y: 7479
+		//line sql.y: 7489
 		Text: `
 SHOW [AUTOMATIC] JOBS [select clause]
 SHOW JOBS FOR SCHEDULES [select clause]
 SHOW JOB <jobid>
 `,
-		//line sql.y: 7483
+		//line sql.y: 7493
 		SeeAlso: `CANCEL JOBS, PAUSE JOBS, RESUME JOBS
 `,
 	},
-	//line sql.y: 7527
+	//line sql.y: 7537
 	`SHOW SCHEDULES`: {
 		ShortDescription: `list periodic schedules`,
-		//line sql.y: 7528
+		//line sql.y: 7538
 		Category: hMisc,
-		//line sql.y: 7529
+		//line sql.y: 7539
 		Text: `
 SHOW [RUNNING | PAUSED] SCHEDULES [FOR BACKUP]
 SHOW SCHEDULE <schedule_id>
 `,
-		//line sql.y: 7532
+		//line sql.y: 7542
 		SeeAlso: `PAUSE SCHEDULES, RESUME SCHEDULES, DROP SCHEDULES
 `,
 	},
-	//line sql.y: 7579
+	//line sql.y: 7589
 	`SHOW TRACE`: {
 		ShortDescription: `display an execution trace`,
-		//line sql.y: 7580
+		//line sql.y: 7590
 		Category: hMisc,
-		//line sql.y: 7581
+		//line sql.y: 7591
 		Text: `
 SHOW [COMPACT] [KV] TRACE FOR SESSION
 `,
-		//line sql.y: 7583
+		//line sql.y: 7593
 		SeeAlso: `EXPLAIN
 `,
 	},
-	//line sql.y: 7606
+	//line sql.y: 7616
 	`SHOW SESSIONS`: {
 		ShortDescription: `list open client sessions`,
-		//line sql.y: 7607
+		//line sql.y: 7617
 		Category: hMisc,
-		//line sql.y: 7608
+		//line sql.y: 7618
 		Text: `SHOW [ALL] [CLUSTER | LOCAL] SESSIONS
 `,
-		//line sql.y: 7609
+		//line sql.y: 7619
 		SeeAlso: `CANCEL SESSIONS
 `,
 	},
-	//line sql.y: 7622
+	//line sql.y: 7632
 	`SHOW TABLES`: {
 		ShortDescription: `list tables`,
-		//line sql.y: 7623
+		//line sql.y: 7633
 		Category: hDDL,
-		//line sql.y: 7624
+		//line sql.y: 7634
 		Text: `SHOW TABLES [FROM <databasename> [ . <schemaname> ] ] [WITH COMMENT]
 `,
-		//line sql.y: 7625
+		//line sql.y: 7635
 		SeeAlso: `WEBDOCS/show-tables.html
 `,
 	},
-	//line sql.y: 7653
+	//line sql.y: 7663
 	`SHOW TRANSACTIONS`: {
 		ShortDescription: `list open client transactions across the cluster`,
-		//line sql.y: 7654
+		//line sql.y: 7664
 		Category: hMisc,
-		//line sql.y: 7655
+		//line sql.y: 7665
 		Text: `SHOW [ALL] [CLUSTER | LOCAL] TRANSACTIONS
 `,
 	},
-	//line sql.y: 7672
+	//line sql.y: 7682
 	`SHOW SCHEMAS`: {
 		ShortDescription: `list schemas`,
-		//line sql.y: 7673
+		//line sql.y: 7683
 		Category: hDDL,
-		//line sql.y: 7674
+		//line sql.y: 7684
 		Text: `SHOW SCHEMAS [FROM <databasename> ]
 `,
 	},
-	//line sql.y: 7686
+	//line sql.y: 7696
 	`SHOW SEQUENCES`: {
 		ShortDescription: `list sequences`,
-		//line sql.y: 7687
+		//line sql.y: 7697
 		Category: hDDL,
-		//line sql.y: 7688
+		//line sql.y: 7698
 		Text: `SHOW SEQUENCES [FROM <databasename> ]
 `,
 	},
-	//line sql.y: 7700
+	//line sql.y: 7710
 	`SHOW SYNTAX`: {
 		ShortDescription: `analyze SQL syntax`,
-		//line sql.y: 7701
+		//line sql.y: 7711
 		Category: hMisc,
-		//line sql.y: 7702
+		//line sql.y: 7712
 		Text: `SHOW SYNTAX <string>
 `,
 	},
-	//line sql.y: 7711
+	//line sql.y: 7721
 	`SHOW LAST QUERY STATISTICS`: {
 		ShortDescription: `display statistics for the last query issued`,
-		//line sql.y: 7712
+		//line sql.y: 7722
 		Category: hMisc,
-		//line sql.y: 7713
+		//line sql.y: 7723
 		Text: `SHOW LAST QUERY STATISTICS
 `,
 	},
-	//line sql.y: 7721
+	//line sql.y: 7731
 	`SHOW SAVEPOINT`: {
 		ShortDescription: `display current savepoint properties`,
-		//line sql.y: 7722
-		Category: hCfg,
-		//line sql.y: 7723
-		Text: `SHOW SAVEPOINT STATUS
-`,
-	},
-	//line sql.y: 7731
-	`SHOW TRANSACTION`: {
-		ShortDescription: `display current transaction properties`,
 		//line sql.y: 7732
 		Category: hCfg,
 		//line sql.y: 7733
+		Text: `SHOW SAVEPOINT STATUS
+`,
+	},
+	//line sql.y: 7741
+	`SHOW TRANSACTION`: {
+		ShortDescription: `display current transaction properties`,
+		//line sql.y: 7742
+		Category: hCfg,
+		//line sql.y: 7743
 		Text: `SHOW TRANSACTION {ISOLATION LEVEL | PRIORITY | STATUS}
 `,
-		//line sql.y: 7734
+		//line sql.y: 7744
 		SeeAlso: `WEBDOCS/show-transaction.html
 `,
 	},
-	//line sql.y: 7753
+	//line sql.y: 7763
 	`SHOW CREATE`: {
 		ShortDescription: `display the CREATE statement for a table, sequence or view`,
-		//line sql.y: 7754
+		//line sql.y: 7764
 		Category: hDDL,
-		//line sql.y: 7755
+		//line sql.y: 7765
 		Text: `SHOW CREATE [ TABLE | SEQUENCE | VIEW ] <tablename>
 `,
-		//line sql.y: 7756
+		//line sql.y: 7766
 		SeeAlso: `WEBDOCS/show-create-table.html
 `,
 	},
-	//line sql.y: 7774
+	//line sql.y: 7784
 	`SHOW USERS`: {
 		ShortDescription: `list defined users`,
-		//line sql.y: 7775
+		//line sql.y: 7785
 		Category: hPriv,
-		//line sql.y: 7776
+		//line sql.y: 7786
 		Text: `SHOW USERS
 `,
-		//line sql.y: 7777
+		//line sql.y: 7787
 		SeeAlso: `CREATE USER, DROP USER, WEBDOCS/show-users.html
 `,
 	},
-	//line sql.y: 7785
+	//line sql.y: 7795
 	`SHOW ROLES`: {
 		ShortDescription: `list defined roles`,
-		//line sql.y: 7786
+		//line sql.y: 7796
 		Category: hPriv,
-		//line sql.y: 7787
+		//line sql.y: 7797
 		Text: `SHOW ROLES
 `,
-		//line sql.y: 7788
+		//line sql.y: 7798
 		SeeAlso: `CREATE ROLE, ALTER ROLE, DROP ROLE
 `,
 	},
-	//line sql.y: 8010
+	//line sql.y: 8020
 	`PAUSE`: {
-		//line sql.y: 8011
+		//line sql.y: 8021
 		Category: hMisc,
-		//line sql.y: 8012
+		//line sql.y: 8022
 		Text: `
 
 Pause various background tasks and activities.
@@ -1283,11 +1283,11 @@ Pause various background tasks and activities.
 PAUSE JOBS, PAUSE SCHEDULES
 `,
 	},
-	//line sql.y: 8022
+	//line sql.y: 8032
 	`RESUME`: {
-		//line sql.y: 8023
+		//line sql.y: 8033
 		Category: hMisc,
-		//line sql.y: 8024
+		//line sql.y: 8034
 		Text: `
 
 Resume various background tasks and activities.
@@ -1295,51 +1295,51 @@ Resume various background tasks and activities.
 RESUME JOBS, RESUME SCHEDULES
 `,
 	},
-	//line sql.y: 8034
+	//line sql.y: 8044
 	`PAUSE JOBS`: {
 		ShortDescription: `pause background jobs`,
-		//line sql.y: 8035
+		//line sql.y: 8045
 		Category: hMisc,
-		//line sql.y: 8036
+		//line sql.y: 8046
 		Text: `
 PAUSE JOBS <selectclause>
 PAUSE JOB <jobid>
 `,
-		//line sql.y: 8039
+		//line sql.y: 8049
 		SeeAlso: `SHOW JOBS, CANCEL JOBS, RESUME JOBS
 `,
 	},
-	//line sql.y: 8074
+	//line sql.y: 8084
 	`PAUSE SCHEDULES`: {
 		ShortDescription: `pause scheduled jobs`,
-		//line sql.y: 8075
+		//line sql.y: 8085
 		Category: hMisc,
-		//line sql.y: 8076
+		//line sql.y: 8086
 		Text: `
 PAUSE SCHEDULES <selectclause>
   select clause: select statement returning schedule id to pause.
 PAUSE SCHEDULE <scheduleID>
 `,
-		//line sql.y: 8080
+		//line sql.y: 8090
 		SeeAlso: `RESUME SCHEDULES, SHOW JOBS, CANCEL JOBS
 `,
 	},
-	//line sql.y: 8101
+	//line sql.y: 8111
 	`CREATE SCHEMA`: {
 		ShortDescription: `create a new schema`,
-		//line sql.y: 8102
+		//line sql.y: 8112
 		Category: hDDL,
-		//line sql.y: 8103
+		//line sql.y: 8113
 		Text: `
 CREATE SCHEMA [IF NOT EXISTS] { <schemaname> | [<schemaname>] AUTHORIZATION <rolename> }
 `,
 	},
-	//line sql.y: 8162
+	//line sql.y: 8172
 	`ALTER SCHEMA`: {
 		ShortDescription: `alter an existing schema`,
-		//line sql.y: 8163
+		//line sql.y: 8173
 		Category: hDDL,
-		//line sql.y: 8164
+		//line sql.y: 8174
 		Text: `
 
 Commands:
@@ -1347,12 +1347,12 @@ Commands:
   ALTER SCHEMA ... OWNER TO {<newowner> | CURRENT_ROLE | CURRENT_USER | SESSION_USER }
 `,
 	},
-	//line sql.y: 8190
+	//line sql.y: 8200
 	`CREATE TABLE`: {
 		ShortDescription: `create a new table`,
-		//line sql.y: 8191
+		//line sql.y: 8201
 		Category: hDDL,
-		//line sql.y: 8192
+		//line sql.y: 8202
 		Text: `
 CREATE [[GLOBAL | LOCAL] {TEMPORARY | TEMP}] TABLE [IF NOT EXISTS] <tablename> ( <elements...> ) [<interleave>] [<on_commit>]
 CREATE [[GLOBAL | LOCAL] {TEMPORARY | TEMP}] TABLE [IF NOT EXISTS] <tablename> [( <colnames...> )] AS <source> [<interleave>] [<on commit>]
@@ -1384,18 +1384,18 @@ On commit clause:
    ON COMMIT {PRESERVE ROWS | DROP | DELETE ROWS}
 
 `,
-		//line sql.y: 8222
+		//line sql.y: 8232
 		SeeAlso: `SHOW TABLES, CREATE VIEW, SHOW CREATE,
 WEBDOCS/create-table.html
 WEBDOCS/create-table-as.html
 `,
 	},
-	//line sql.y: 9098
+	//line sql.y: 9108
 	`CREATE SEQUENCE`: {
 		ShortDescription: `create a new sequence`,
-		//line sql.y: 9099
+		//line sql.y: 9109
 		Category: hDDL,
-		//line sql.y: 9100
+		//line sql.y: 9110
 		Text: `
 CREATE [ { TEMPORARY | TEMP } | UNLOGGED ] SEQUENCE [ IF NOT EXISTS ] name
    [ AS data_type ]
@@ -1405,92 +1405,92 @@ CREATE [ { TEMPORARY | TEMP } | UNLOGGED ] SEQUENCE [ IF NOT EXISTS ] name
    [ OWNED BY { table_name.column_name | NONE } ]
 
 `,
-		//line sql.y: 9108
+		//line sql.y: 9118
 		SeeAlso: `CREATE TABLE
 `,
 	},
-	//line sql.y: 9293
+	//line sql.y: 9303
 	`LOCK`: {
 		ShortDescription: `lock one or more tables`,
-		//line sql.y: 9294
+		//line sql.y: 9304
 		Category: hMisc,
-		//line sql.y: 9295
+		//line sql.y: 9305
 		Text: `LOCK [TABLE] [ONLY] <tablename> [*] [, ...] [IN <lockmode> MODE] [NOWAIT]
 
 Lock modes:
    ACCESS SHARE | ROW SHARE | ROW EXCLUSIVE | SHARE UPDATE EXCLUSIVE
    | SHARE | SHARE ROW EXCLUSIVE | EXCLUSIVE | ACCESS EXCLUSIVE
 `,
-		//line sql.y: 9300
+		//line sql.y: 9310
 		SeeAlso: `WEBDOCS/sql-lock.html
 `,
 	},
-	//line sql.y: 9328
+	//line sql.y: 9338
 	`TRUNCATE`: {
 		ShortDescription: `empty one or more tables`,
-		//line sql.y: 9329
+		//line sql.y: 9339
 		Category: hDML,
-		//line sql.y: 9330
+		//line sql.y: 9340
 		Text: `TRUNCATE [TABLE] <tablename> [, ...] [CASCADE | RESTRICT]
 `,
-		//line sql.y: 9331
+		//line sql.y: 9341
 		SeeAlso: `WEBDOCS/truncate.html
 `,
 	},
-	//line sql.y: 9599
+	//line sql.y: 9609
 	`CREATE ROLE`: {
 		ShortDescription: `define a new role`,
-		//line sql.y: 9600
+		//line sql.y: 9610
 		Category: hPriv,
-		//line sql.y: 9601
+		//line sql.y: 9611
 		Text: `CREATE ROLE [IF NOT EXISTS] <name> [ [WITH] <OPTIONS...> ]
 `,
-		//line sql.y: 9602
+		//line sql.y: 9612
 		SeeAlso: `ALTER ROLE, DROP ROLE, SHOW ROLES
 `,
 	},
-	//line sql.y: 9614
+	//line sql.y: 9624
 	`ALTER ROLE`: {
 		ShortDescription: `alter a role`,
-		//line sql.y: 9615
+		//line sql.y: 9625
 		Category: hPriv,
-		//line sql.y: 9616
+		//line sql.y: 9626
 		Text: `ALTER ROLE <name> [WITH] <options...>
 `,
-		//line sql.y: 9617
+		//line sql.y: 9627
 		SeeAlso: `CREATE ROLE, DROP ROLE, SHOW ROLES
 `,
 	},
-	//line sql.y: 9686
+	//line sql.y: 9696
 	`CREATE VIEW`: {
 		ShortDescription: `create a new view`,
-		//line sql.y: 9687
+		//line sql.y: 9697
 		Category: hDDL,
-		//line sql.y: 9688
+		//line sql.y: 9698
 		Text: `CREATE [ OR REPLACE ] [ TEMP | TEMPORARY ] [ RECURSIVE ] VIEW name [ ( column_name [, ...] ) ]
    	  [ WITH ( view_option_name [= view_option_value] [, ... ] ) ]
    	  AS <source>
    	  [ WITH [ CASCADED | LOCAL ] CHECK OPTION ]
 `,
-		//line sql.y: 9692
+		//line sql.y: 9702
 		SeeAlso: `CREATE TABLE, SHOW CREATE, WEBDOCS/create-view.html
 `,
 	},
-	//line sql.y: 9923
+	//line sql.y: 9933
 	`CREATE TYPE`: {
 		ShortDescription: `- create a type`,
-		//line sql.y: 9924
+		//line sql.y: 9934
 		Category: hDDL,
-		//line sql.y: 9925
+		//line sql.y: 9935
 		Text: `CREATE TYPE <type_name> AS ENUM (...)
 `,
 	},
-	//line sql.y: 10111
+	//line sql.y: 10121
 	`CREATE INDEX`: {
 		ShortDescription: `create a new index`,
-		//line sql.y: 10112
+		//line sql.y: 10122
 		Category: hDDL,
-		//line sql.y: 10113
+		//line sql.y: 10123
 		Text: `
 CREATE [UNIQUE] INDEX [CONCURRENTLY] [IF NOT EXISTS] [<idxname>]
        ON [ONLY] <tablename> [USING <method>]
@@ -1502,38 +1502,38 @@ CREATE [UNIQUE] INDEX [CONCURRENTLY] [IF NOT EXISTS] [<idxname>]
        [WHERE <where_conds...>]
 `,
 	},
-	//line sql.y: 10473
+	//line sql.y: 10483
 	`RELEASE`: {
 		ShortDescription: `complete a sub-transaction`,
-		//line sql.y: 10474
+		//line sql.y: 10484
 		Category: hTxn,
-		//line sql.y: 10475
+		//line sql.y: 10485
 		Text: `RELEASE [SAVEPOINT] <savepoint name>
 `,
-		//line sql.y: 10476
+		//line sql.y: 10486
 		SeeAlso: `SAVEPOINT, WEBDOCS/savepoint.html
 `,
 	},
-	//line sql.y: 10484
+	//line sql.y: 10494
 	`RESUME JOBS`: {
 		ShortDescription: `resume background jobs`,
-		//line sql.y: 10485
+		//line sql.y: 10495
 		Category: hMisc,
-		//line sql.y: 10486
+		//line sql.y: 10496
 		Text: `
 RESUME JOBS <selectclause>
 RESUME JOB <jobid>
 `,
-		//line sql.y: 10489
+		//line sql.y: 10499
 		SeeAlso: `SHOW JOBS, CANCEL JOBS, PAUSE JOBS
 `,
 	},
-	//line sql.y: 10511
+	//line sql.y: 10521
 	`RESUME SCHEDULES`: {
 		ShortDescription: `resume executing scheduled jobs`,
-		//line sql.y: 10512
+		//line sql.y: 10522
 		Category: hMisc,
-		//line sql.y: 10513
+		//line sql.y: 10523
 		Text: `
 RESUME SCHEDULES <selectclause>
  selectclause: select statement returning schedule IDs to resume.
@@ -1541,16 +1541,16 @@ RESUME SCHEDULES <selectclause>
 RESUME SCHEDULES <jobid>
 
 `,
-		//line sql.y: 10519
+		//line sql.y: 10529
 		SeeAlso: `PAUSE SCHEDULES, SHOW JOBS, RESUME JOBS
 `,
 	},
-	//line sql.y: 10540
+	//line sql.y: 10550
 	`DROP SCHEDULES`: {
 		ShortDescription: `destroy specified schedules`,
-		//line sql.y: 10541
+		//line sql.y: 10551
 		Category: hMisc,
-		//line sql.y: 10542
+		//line sql.y: 10552
 		Text: `
 DROP SCHEDULES <selectclause>
  selectclause: select statement returning schedule IDs to resume.
@@ -1558,28 +1558,28 @@ DROP SCHEDULES <selectclause>
 DROP SCHEDULES <jobid>
 
 `,
-		//line sql.y: 10548
+		//line sql.y: 10558
 		SeeAlso: `PAUSE SCHEDULES, SHOW JOBS, CANCEL JOBS
 `,
 	},
-	//line sql.y: 10569
+	//line sql.y: 10579
 	`SAVEPOINT`: {
 		ShortDescription: `start a sub-transaction`,
-		//line sql.y: 10570
+		//line sql.y: 10580
 		Category: hTxn,
-		//line sql.y: 10571
+		//line sql.y: 10581
 		Text: `SAVEPOINT <savepoint name>
 `,
-		//line sql.y: 10572
+		//line sql.y: 10582
 		SeeAlso: `RELEASE, WEBDOCS/savepoint.html
 `,
 	},
-	//line sql.y: 10587
+	//line sql.y: 10597
 	`BEGIN`: {
 		ShortDescription: `start a transaction`,
-		//line sql.y: 10588
+		//line sql.y: 10598
 		Category: hTxn,
-		//line sql.y: 10589
+		//line sql.y: 10599
 		Text: `
 BEGIN [TRANSACTION] [ <txnparameter> [[,] ...] ]
 START TRANSACTION [ <txnparameter> [[,] ...] ]
@@ -1589,56 +1589,56 @@ Transaction parameters:
    PRIORITY { LOW | NORMAL | HIGH }
 
 `,
-		//line sql.y: 10597
+		//line sql.y: 10607
 		SeeAlso: `COMMIT, ROLLBACK, WEBDOCS/begin-transaction.html
 `,
 	},
-	//line sql.y: 10610
+	//line sql.y: 10620
 	`COMMIT`: {
 		ShortDescription: `commit the current transaction`,
-		//line sql.y: 10611
+		//line sql.y: 10621
 		Category: hTxn,
-		//line sql.y: 10612
+		//line sql.y: 10622
 		Text: `
 COMMIT [TRANSACTION]
 END [TRANSACTION]
 `,
-		//line sql.y: 10615
+		//line sql.y: 10625
 		SeeAlso: `BEGIN, ROLLBACK, WEBDOCS/commit-transaction.html
 `,
 	},
-	//line sql.y: 10642
+	//line sql.y: 10652
 	`ROLLBACK`: {
 		ShortDescription: `abort the current (sub-)transaction`,
-		//line sql.y: 10643
+		//line sql.y: 10653
 		Category: hTxn,
-		//line sql.y: 10644
+		//line sql.y: 10654
 		Text: `
 ROLLBACK [TRANSACTION]
 ROLLBACK [TRANSACTION] TO [SAVEPOINT] <savepoint name>
 `,
-		//line sql.y: 10647
+		//line sql.y: 10657
 		SeeAlso: `BEGIN, COMMIT, SAVEPOINT, WEBDOCS/rollback-transaction.html
 `,
 	},
-	//line sql.y: 10763
+	//line sql.y: 10773
 	`CREATE DATABASE`: {
 		ShortDescription: `create a new database`,
-		//line sql.y: 10764
+		//line sql.y: 10774
 		Category: hDDL,
-		//line sql.y: 10765
+		//line sql.y: 10775
 		Text: `CREATE DATABASE [IF NOT EXISTS] <name>
 `,
-		//line sql.y: 10766
+		//line sql.y: 10776
 		SeeAlso: `WEBDOCS/create-database.html
 `,
 	},
-	//line sql.y: 10980
+	//line sql.y: 10990
 	`INSERT`: {
 		ShortDescription: `create new rows in a table`,
-		//line sql.y: 10981
+		//line sql.y: 10991
 		Category: hDML,
-		//line sql.y: 10982
+		//line sql.y: 10992
 		Text: `
 INSERT INTO <tablename> [[AS] <name>] [( <colnames...> )]
        <selectclause>
@@ -1648,31 +1648,31 @@ INSERT INTO <tablename> [[AS] <name>] [( <colnames...> )]
        }
        [RETURNING <exprs...>]
 `,
-		//line sql.y: 10990
+		//line sql.y: 11000
 		SeeAlso: `UPSERT, UPDATE, DELETE, WEBDOCS/insert.html
 `,
 	},
-	//line sql.y: 11009
+	//line sql.y: 11019
 	`UPSERT`: {
 		ShortDescription: `create or replace rows in a table`,
-		//line sql.y: 11010
+		//line sql.y: 11020
 		Category: hDML,
-		//line sql.y: 11011
+		//line sql.y: 11021
 		Text: `
 UPSERT INTO <tablename> [AS <name>] [( <colnames...> )]
        <selectclause>
        [RETURNING <exprs...>]
 `,
-		//line sql.y: 11015
+		//line sql.y: 11025
 		SeeAlso: `INSERT, UPDATE, DELETE, WEBDOCS/upsert.html
 `,
 	},
-	//line sql.y: 11131
+	//line sql.y: 11141
 	`UPDATE`: {
 		ShortDescription: `update rows of a table`,
-		//line sql.y: 11132
+		//line sql.y: 11142
 		Category: hDML,
-		//line sql.y: 11133
+		//line sql.y: 11143
 		Text: `
 UPDATE <tablename> [[AS] <name>]
        SET ...
@@ -1681,16 +1681,16 @@ UPDATE <tablename> [[AS] <name>]
        [LIMIT <expr>]
        [RETURNING <exprs...>]
 `,
-		//line sql.y: 11140
+		//line sql.y: 11150
 		SeeAlso: `INSERT, UPSERT, DELETE, WEBDOCS/update.html
 `,
 	},
-	//line sql.y: 11369
+	//line sql.y: 11379
 	`<SELECTCLAUSE>`: {
 		ShortDescription: `access tabular data`,
-		//line sql.y: 11370
+		//line sql.y: 11380
 		Category: hDML,
-		//line sql.y: 11371
+		//line sql.y: 11381
 		Text: `
 Select clause:
   TABLE <tablename>
@@ -1698,12 +1698,12 @@ Select clause:
   SELECT ... [ { INTERSECT | UNION | EXCEPT } [ ALL | DISTINCT ] <selectclause> ]
 `,
 	},
-	//line sql.y: 11406
+	//line sql.y: 11416
 	`SELECT`: {
 		ShortDescription: `retrieve rows from a data source and compute a result`,
-		//line sql.y: 11407
+		//line sql.y: 11417
 		Category: hDML,
-		//line sql.y: 11408
+		//line sql.y: 11418
 		Text: `
 SELECT [DISTINCT [ ON ( <expr> [ , ... ] ) ] ]
        { <expr> [[AS] <name>] | [ [<dbname>.] <tablename>. ] * } [, ...]
@@ -1717,40 +1717,40 @@ SELECT [DISTINCT [ ON ( <expr> [ , ... ] ) ] ]
        [ LIMIT { <expr> | ALL } ]
        [ OFFSET <expr> [ ROW | ROWS ] ]
 `,
-		//line sql.y: 11420
+		//line sql.y: 11430
 		SeeAlso: `WEBDOCS/select-clause.html
 `,
 	},
-	//line sql.y: 11506
+	//line sql.y: 11516
 	`TABLE`: {
 		ShortDescription: `select an entire table`,
-		//line sql.y: 11507
+		//line sql.y: 11517
 		Category: hDML,
-		//line sql.y: 11508
+		//line sql.y: 11518
 		Text: `TABLE <tablename>
 `,
-		//line sql.y: 11509
+		//line sql.y: 11519
 		SeeAlso: `SELECT, VALUES, WEBDOCS/table-expressions.html
 `,
 	},
-	//line sql.y: 11855
+	//line sql.y: 11865
 	`VALUES`: {
 		ShortDescription: `select a given set of values`,
-		//line sql.y: 11856
+		//line sql.y: 11866
 		Category: hDML,
-		//line sql.y: 11857
+		//line sql.y: 11867
 		Text: `VALUES ( <exprs...> ) [, ...]
 `,
-		//line sql.y: 11858
+		//line sql.y: 11868
 		SeeAlso: `SELECT, TABLE, WEBDOCS/table-expressions.html
 `,
 	},
-	//line sql.y: 11967
+	//line sql.y: 11977
 	`<SOURCE>`: {
 		ShortDescription: `define a data source for SELECT`,
-		//line sql.y: 11968
+		//line sql.y: 11978
 		Category: hDML,
-		//line sql.y: 11969
+		//line sql.y: 11979
 		Text: `
 Data sources:
   <tablename> [ @ { <idxname> | <indexflags> } ]
@@ -1774,7 +1774,7 @@ Join types:
   { INNER | { LEFT | RIGHT | FULL } [OUTER] } [ { HASH | MERGE | LOOKUP } ]
 
 `,
-		//line sql.y: 11991
+		//line sql.y: 12001
 		SeeAlso: `WEBDOCS/table-expressions.html
 `,
 	},

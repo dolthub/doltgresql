@@ -32,6 +32,7 @@ import (
 	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/core/id"
 	"github.com/dolthub/doltgresql/core/sequences"
+	"github.com/dolthub/doltgresql/postgres/parser/lex"
 	"github.com/dolthub/doltgresql/server/auth"
 	pgexprs "github.com/dolthub/doltgresql/server/expression"
 	"github.com/dolthub/doltgresql/server/functions/framework"
@@ -85,7 +86,15 @@ func (c *CreateSequence) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, erro
 		return nil, err
 	}
 	// The sequence won't have the schema filled in, so we have to do that now
-	c.sequence.Id = id.NewSequence(schema, c.sequence.Id.SequenceName())
+	sequenceName := c.sequence.Id.SequenceName()
+	if sequenceName == "" && c.sequence.OwnerTable.IsValid() {
+		// An identity column added by ALTER TABLE without a SEQUENCE NAME option is given a generated name, as in Postgres
+		sequenceName, err = core.GenerateSequenceName(ctx, schema, c.sequence.OwnerTable.TableName(), c.sequence.OwnerColumn)
+		if err != nil {
+			return nil, err
+		}
+	}
+	c.sequence.Id = id.NewSequence(schema, sequenceName)
 
 	// Check that the sequence name is free across all relation types (tables, sequences, views, indexes).
 	// GetSqlDatabaseFromContext returns a plain sqle.Database (not a PgDatabase), so we wrap it
@@ -221,9 +230,8 @@ func (c *CreateSequence) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, erro
 		if !ok {
 			return nil, errors.Errorf(`expected a Dolt table but received "%T"`, table)
 		}
-		// TODO: Do we need to convert to a TableName and then call String? Are we reliant on the specific way it's formatted?
-		//  This is how it's done in the analyzer for SERIAL types, so assuming it's for a good reason.
-		nextVal, foundFunc, err := framework.GetFunction(ctx, "nextval", pgexprs.NewTextLiteral(seqName.String()))
+		// The sequence name is quoted where needed, so that a name holding a dot or upper case is read back as written
+		nextVal, foundFunc, err := framework.GetFunction(ctx, "nextval", pgexprs.NewTextLiteral(lex.QuoteQualifiedIdentIfNeeded(seqName.Schema, seqName.Name)))
 		if err != nil {
 			return nil, err
 		}

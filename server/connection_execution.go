@@ -47,7 +47,7 @@ type ConvertedQuery struct {
 }
 
 // handleQueryOutsideEngine handles statements owned by the connection layer instead of the query engine.
-func (h *ConnectionHandler) handleQueryOutsideEngine(query ConvertedQuery, simpleQuery *simpleQueryExecution) (handled bool, endOfMessages bool, err error) {
+func (h *ConnectionHandler) handleQueryOutsideEngine(query ConvertedQuery, simpleQuery *simpleQueryExecution, formatCodes []int16) (handled bool, endOfMessages bool, err error) {
 	if handled, err := h.handleTransactionStatement(query); handled || err != nil {
 		return handled, true, err
 	}
@@ -75,6 +75,10 @@ func (h *ConnectionHandler) handleQueryOutsideEngine(query ConvertedQuery, simpl
 			return true, true, h.handleCopyFromFileQuery(injectedStmt)
 		case *node.CopyTo:
 			return true, true, h.handleCopyTo(injectedStmt)
+		case *node.Execute:
+			return true, true, h.executePreparedStatement(injectedStmt, simpleQuery, formatCodes)
+		case *node.Explain:
+			return true, true, h.explainStatement(injectedStmt, query, formatCodes, simpleQuery == nil)
 		}
 	}
 	return false, true, nil

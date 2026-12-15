@@ -15,6 +15,7 @@
 package server
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -48,6 +49,12 @@ type ConnectionHandler struct {
 	convertOptions  ast.ConvertOptions
 	// commandSession is the session on which this connection has a command open, or nil. See beginCommand.
 	commandSession sql.Session
+	// requireSecureTransport rejects the connection at startup unless it has negotiated TLS or is a Unix socket.
+	requireSecureTransport bool
+	// tlsActive is set once the connection has been upgraded to TLS through an SSLRequest.
+	tlsActive bool
+	// tlsConfig is used to upgrade the connection if the client sends an SSLRequest. If nil, SSL is refused.
+	tlsConfig *tls.Config
 	// pgBackend tracks this connection for cancellation and termination. It is nil until startup has completed.
 	pgBackend *backends.Backend
 	// sentTermination is whether the client has been sent the error that reports the connection's termination.
@@ -111,7 +118,7 @@ func init() {
 }
 
 // NewConnectionHandler returns a new ConnectionHandler for the connection provided
-func NewConnectionHandler(conn net.Conn, handler mysql.Handler, sel server.ServerEventListener) *ConnectionHandler {
+func NewConnectionHandler(conn net.Conn, handler mysql.Handler, sel server.ServerEventListener, tlsConfig *tls.Config) *ConnectionHandler {
 	mysqlConn := &mysql.Conn{
 		Conn:        conn,
 		PrepareData: make(map[uint32]*mysql.PrepareData),
@@ -143,6 +150,7 @@ func NewConnectionHandler(conn net.Conn, handler mysql.Handler, sel server.Serve
 		backend:         pgproto3.NewBackend(conn, conn),
 		state:           newConnectionState(),
 		convertOptions:  convertOptions,
+		tlsConfig:       tlsConfig,
 	}
 }
 

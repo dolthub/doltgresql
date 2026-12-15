@@ -20,7 +20,6 @@ import (
 	"strings"
 
 	"github.com/cockroachdb/errors"
-	"github.com/dolthub/dolt/go/libraries/doltcore/doltdb"
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/analyzer"
 	"github.com/dolthub/go-mysql-server/sql/expression"
@@ -31,6 +30,7 @@ import (
 	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/core/id"
 	"github.com/dolthub/doltgresql/core/sequences"
+	"github.com/dolthub/doltgresql/postgres/parser/lex"
 	"github.com/dolthub/doltgresql/server/ast"
 	"github.com/dolthub/doltgresql/server/auth"
 	pgexprs "github.com/dolthub/doltgresql/server/expression"
@@ -39,12 +39,6 @@ import (
 	pgnodes "github.com/dolthub/doltgresql/server/node"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
-
-// maxSequenceAutoNames is the maximum number of otherwise-identical sequence names that can be generated before
-// resulting in an error. Under normal operation, sequence names should be automatically cleaned up when their table
-// gets dropped, so except in extremely unusual circumstances this limit should never be reached. If it is, it's
-// probably an indicator of a bug in sequence cleanup (or an extremely large schema).
-const maxSequenceAutoNames = 10_000
 
 // ReplaceSerial replaces a CreateTable node containing a SERIAL type with a node that can create sequences alongside
 // the table.
@@ -91,7 +85,7 @@ func ReplaceSerial(ctx *sql.Context, a *analyzer.Analyzer, node sql.Node, scope 
 			return nil, false, err
 		}
 
-		sequenceName, err := generateSequenceName(ctx, createTable, col, schemaName)
+		sequenceName, err := core.GenerateSequenceName(ctx, schemaName, createTable.Name(), col.Name)
 		if err != nil {
 			return nil, transform.NewTree, err
 		}
@@ -102,7 +96,7 @@ func ReplaceSerial(ctx *sql.Context, a *analyzer.Analyzer, node sql.Node, scope 
 			return nil, transform.SameTree, err
 		}
 
-		seqName := doltdb.TableName{Name: sequenceName, Schema: schemaName}.String()
+		seqName := lex.QuoteQualifiedIdentIfNeeded(schemaName, sequenceName)
 		nextVal, isDoltgresType, err := framework.GetFunction(ctx, "nextval", pgexprs.NewTextLiteral(seqName))
 		if err != nil {
 			return nil, transform.NewTree, err
@@ -165,38 +159,21 @@ func ReplaceSerial(ctx *sql.Context, a *analyzer.Analyzer, node sql.Node, scope 
 	return pgnodes.NewCreateTable(createTable, ctSequences), transform.NewTree, nil
 }
 
-// generateSequenceName generates a unique sequence name for a SERIAL column in the table given
-func generateSequenceName(ctx *sql.Context, createTable *plan.CreateTable, col *sql.Column, schemaName string) (string, error) {
-	baseSequenceName := fmt.Sprintf("%s_%s_seq", createTable.Name(), col.Name)
-	sequenceName := baseSequenceName
-	relationType, err := core.GetRelationType(ctx, schemaName, baseSequenceName)
-	if err != nil {
-		return "", err
-	}
-	if relationType != core.RelationType_DoesNotExist {
-		seqIndex := 1
-		for ; seqIndex <= maxSequenceAutoNames; seqIndex++ {
-			sequenceName = fmt.Sprintf("%s%d", baseSequenceName, seqIndex)
-			relationType, err = core.GetRelationType(ctx, schemaName, sequenceName)
-			if err != nil {
-				return "", err
-			}
-			if relationType == core.RelationType_DoesNotExist {
-				break
-			}
-		}
-		if seqIndex > maxSequenceAutoNames {
-			return "", errors.Errorf("SERIAL sequence name reached max iterations")
-		}
-	}
-	return sequenceName, nil
-}
-
-// authCheckSequenceFromExpr checks authorization of sequence being used.
-// It parses schema and sequence names out of given expression.
-// There can be only one argument expression of string type.
+// authCheckSequenceFromExpr checks authorization of sequence being used. It parses schema and sequence names out of
+// the given argument expression when it is a string literal.
+// TODO: a sequence named by any other expression, such as pg_get_serial_sequence(...), is only known when the function
+//
+//	is evaluated, so it is not checked here. The auth handler likewise passes names it cannot resolve.
 func authCheckSequenceFromExpr(ctx *sql.Context, ah sql.AuthorizationHandler, arg sql.Expression) error {
-	schemaName, seqName, err := functions.ParseRelationName(ctx, strings.Trim(arg.String(), "'"))
+	lit, ok := arg.(*expression.Literal)
+	if !ok {
+		return nil
+	}
+	name, ok := lit.Value().(string)
+	if !ok {
+		return nil
+	}
+	schemaName, seqName, err := functions.ParseRelationName(ctx, name)
 	if err != nil {
 		return err
 	}

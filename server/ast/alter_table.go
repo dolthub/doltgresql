@@ -552,6 +552,11 @@ func nodeAlterTableComputed(ctx *Context, tableName tree.TableName, node *tree.A
 	default:
 		return NotYetSupportedError("ALTER TABLE variant is not yet supported")
 	}
+	if len(seqName.ObjectName) == 0 {
+		// Without a SEQUENCE NAME option, the sequence is created in the table's schema and given a generated name
+		seqName = tableName
+		seqName.ObjectName = ""
+	}
 	trimmedOptions = append(trimmedOptions,
 		tree.SequenceOption{
 			Name:          tree.SeqOptOwnedBy,

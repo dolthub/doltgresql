@@ -149,6 +149,9 @@ func (u *sqlSymUnion) strPtr() *string {
 func (u *sqlSymUnion) strs() []string {
     return u.val.([]string)
 }
+func (u *sqlSymUnion) explainOptions() []tree.ExplainOption {
+    return u.val.([]tree.ExplainOption)
+}
 func (u *sqlSymUnion) newTableIndexName() *tree.TableIndexName {
     tn := u.val.(tree.TableIndexName)
     return &tn
@@ -1066,6 +1069,7 @@ func (u *sqlSymUnion) vacuumTableAndColsList() tree.VacuumTableAndColsList {
 
 %type <tree.Statement> analyze_stmt
 %type <tree.Statement> explain_stmt
+%type <tree.Statement> explainable_stmt
 %type <tree.Statement> describe_table_stmt
 %type <tree.Statement> prepare_stmt
 %type <tree.Statement> preparable_stmt
@@ -1436,7 +1440,8 @@ func (u *sqlSymUnion) vacuumTableAndColsList() tree.VacuumTableAndColsList {
 
 %type <str> explain_option_name explain_option_value
 %type <str> analyze_verb
-%type <[]string> explain_option_list opt_enum_val_list enum_val_list
+%type <[]tree.ExplainOption> explain_option_list
+%type <[]string> opt_enum_val_list enum_val_list
 
 %type <tree.ResolvableTypeReference> typename simple_typename cast_target
 %type <*types.T> const_typename
@@ -5690,7 +5695,7 @@ explain_verb:
 //
 // %SeeAlso: WEBDOCS/explain.html
 explain_stmt:
-  explain_verb preparable_stmt
+  explain_verb explainable_stmt
   {
     var err error
     $$.val, err = tree.MakeExplain(nil /* options */, $2.stmt())
@@ -5699,42 +5704,42 @@ explain_stmt:
     }
   }
 | explain_verb error // SHOW HELP: EXPLAIN
-| explain_verb '(' explain_option_list ')' preparable_stmt
+| explain_verb '(' explain_option_list ')' explainable_stmt
   {
     var err error
-    $$.val, err = tree.MakeExplain($3.strs(), $5.stmt())
+    $$.val, err = tree.MakeExplain($3.explainOptions(), $5.stmt())
     if err != nil {
       return setErr(sqllex, err)
     }
   }
-| explain_verb ANALYZE preparable_stmt
+| explain_verb ANALYZE explainable_stmt
   {
     var err error
-    $$.val, err = tree.MakeExplain([]string{"DISTSQL", "ANALYZE"}, $3.stmt())
+    $$.val, err = tree.MakeExplain([]tree.ExplainOption{{Name: "DISTSQL"}, {Name: "ANALYZE"}}, $3.stmt())
     if err != nil {
       return setErr(sqllex, err)
     }
   }
-| explain_verb ANALYSE preparable_stmt
+| explain_verb ANALYSE explainable_stmt
   {
     var err error
-    $$.val, err = tree.MakeExplain([]string{"DISTSQL", "ANALYZE"}, $3.stmt())
+    $$.val, err = tree.MakeExplain([]tree.ExplainOption{{Name: "DISTSQL"}, {Name: "ANALYZE"}}, $3.stmt())
     if err != nil {
       return setErr(sqllex, err)
     }
   }
-| explain_verb ANALYZE '(' explain_option_list ')' preparable_stmt
+| explain_verb ANALYZE '(' explain_option_list ')' explainable_stmt
   {
     var err error
-    $$.val, err = tree.MakeExplain(append($4.strs(), "ANALYZE"), $6.stmt())
+    $$.val, err = tree.MakeExplain(append($4.explainOptions(), tree.ExplainOption{Name: "ANALYZE"}), $6.stmt())
     if err != nil {
       return setErr(sqllex, err)
     }
   }
-| explain_verb ANALYSE '(' explain_option_list ')' preparable_stmt
+| explain_verb ANALYSE '(' explain_option_list ')' explainable_stmt
   {
     var err error
-    $$.val, err = tree.MakeExplain(append($4.strs(), "ANALYZE"), $6.stmt())
+    $$.val, err = tree.MakeExplain(append($4.explainOptions(), tree.ExplainOption{Name: "ANALYZE"}), $6.stmt())
     if err != nil {
       return setErr(sqllex, err)
     }
@@ -5744,6 +5749,10 @@ explain_stmt:
 // cause a help text for the select clause, which will be confusing in
 // the context of EXPLAIN.
 | explain_verb '(' error // SHOW HELP: EXPLAIN
+
+explainable_stmt:
+  preparable_stmt
+| execute_stmt      // EXTEND WITH HELP: EXECUTE
 
 describe_table_stmt:
   // DELETE, UPDATE, etc. are non-reserved words in the grammar, so we can't use a table_name here, as it causes 
@@ -5795,13 +5804,13 @@ row_source_extension_stmt:
 | upsert_stmt       // EXTEND WITH HELP: UPSERT
 
 explain_option_list:
-  explain_option_name explain_option_value // boolean_opt is ignored
+  explain_option_name explain_option_value
   {
-    $$.val = []string{$1}
+    $$.val = []tree.ExplainOption{{Name: $1, Value: $2}}
   }
 | explain_option_list ',' explain_option_name explain_option_value
   {
-    $$.val = append($1.strs(), $3)
+    $$.val = append($1.explainOptions(), tree.ExplainOption{Name: $3, Value: $4})
   }
 
 explain_option_value:
@@ -5817,6 +5826,7 @@ explain_option_value:
 | XML
 | JSON
 | YAML
+| SCONST
 
 // %Help: PREPARE - prepare a statement for later execution
 // %Category: Misc
@@ -15823,6 +15833,7 @@ standalone_index_name: db_object_name
 explain_option_name:
   non_reserved_word
 | ANALYZE
+| ANALYSE
 | VERBOSE
 
 cursor_name:           name

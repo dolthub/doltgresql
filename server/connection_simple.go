@@ -71,7 +71,7 @@ func (h *ConnectionHandler) resumeSimpleQuery(execution *simpleQueryExecution) (
 			}
 		}
 
-		handled, statementComplete, err := h.handleQueryOutsideEngine(query, execution)
+		handled, statementComplete, err := h.handleQueryOutsideEngine(query, execution, nil)
 		if err != nil {
 			return true, err
 		}

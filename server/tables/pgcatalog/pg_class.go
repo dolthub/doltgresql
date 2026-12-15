@@ -19,8 +19,6 @@ import (
 	"io"
 	"math"
 
-	"github.com/dolthub/dolt/go/libraries/doltcore/sqle/dtables"
-	"github.com/dolthub/dolt/go/libraries/doltcore/sqle/index"
 	"github.com/dolthub/go-mysql-server/sql"
 
 	"github.com/dolthub/doltgresql/core"
@@ -207,18 +205,7 @@ func cachePgClasses(ctx *sql.Context, pgCatalogCache *pgCatalogCache) error {
 
 // FormatIndexName returns the name of an index for display
 func FormatIndexName(idx sql.Index) string {
-	if idx.ID() == "PRIMARY" {
-		return fmt.Sprintf("%s_pkey", idx.Table())
-	}
-
-	switch idx.(type) {
-	case *dtables.BranchNameIndex, *dtables.TagNameIndex, *index.CommitIndex:
-		return fmt.Sprintf("%s_%s_key", idx.Table(), idx.ID())
-	}
-
-	return idx.ID()
-	// TODO: Unnamed indexes should have below format
-	// return fmt.Sprintf("%s_%s_key", idx.Table(), idx.ID())
+	return functions.IndexName(idx)
 }
 
 // getIndexScanRange implements the interface RangeConverter.
