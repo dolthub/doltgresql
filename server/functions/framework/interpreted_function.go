@@ -27,8 +27,6 @@ import (
 	"github.com/dolthub/doltgresql/core/id"
 	"github.com/dolthub/doltgresql/core/procedures"
 	"github.com/dolthub/doltgresql/postgres/parser/lex"
-	"github.com/dolthub/doltgresql/postgres/parser/parser"
-	"github.com/dolthub/doltgresql/postgres/parser/sem/tree"
 	"github.com/dolthub/doltgresql/server/plpgsql"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
@@ -288,74 +286,6 @@ func (iFunc InterpretedFunction) QueryMultiReturn(ctx *sql.Context, stack plpgsq
 		return sql.RowIterToRows(subCtx, rowIter)
 	})
 	return schema, rows, err
-}
-
-// QueryCall runs a CALL statement, returning the value of each output parameter along with the name of the variable that
-// was given for it.
-func (iFunc InterpretedFunction) QueryCall(ctx *sql.Context, stack plpgsql.InterpreterStack, stmt string, bindings []string) (outVars []string, outVals sql.Row, err error) {
-	// The variables must be found before they're replaced by their values
-	_, template, err := parseCall(stmt)
-	if err != nil {
-		return nil, nil, err
-	}
-	argVars := make([]string, len(template.Procedure.Exprs))
-	outputs := &tree.CallOutputs{Writable: make([]bool, len(argVars))}
-	for i, arg := range template.Procedure.Exprs {
-		if namedArg, ok := arg.(*tree.NamedArgExpr); ok {
-			arg = namedArg.Expr
-		}
-		placeholder, ok := tree.StripParens(arg).(*tree.Placeholder)
-		if !ok || int(placeholder.Idx) >= len(bindings) || strings.HasSuffix(bindings[placeholder.Idx], ".*") {
-			continue
-		}
-		argVars[i] = bindings[placeholder.Idx]
-		outputs.Writable[i] = true
-	}
-
-	stmt, _, err = iFunc.ApplyBindings(ctx, stack, stmt, bindings, true)
-	if err != nil {
-		return nil, nil, err
-	}
-	parsed, callStmt, err := parseCall(stmt)
-	if err != nil {
-		return nil, nil, err
-	}
-	callStmt.Outputs = outputs
-	convertedAST, err := convertToVitess(ctx, parsed)
-	if err != nil {
-		return nil, nil, err
-	}
-	rows, err := sql.RunInterpreted(ctx, func(subCtx *sql.Context) ([]sql.Row, error) {
-		_, rowIter, _, err := stack.Runner().QueryWithBindings(subCtx, stmt, convertedAST, nil, nil)
-		if err != nil {
-			return nil, err
-		}
-		return sql.RowIterToRows(subCtx, rowIter)
-	})
-	if err != nil || len(outputs.ArgIdxs) == 0 {
-		return nil, nil, err
-	}
-	if len(rows) != 1 || len(rows[0]) != len(outputs.ArgIdxs) {
-		return nil, nil, errors.Errorf("expected CALL to return a single row with %d output values", len(outputs.ArgIdxs))
-	}
-	outVars = make([]string, len(outputs.ArgIdxs))
-	for i, argIdx := range outputs.ArgIdxs {
-		outVars[i] = argVars[argIdx]
-	}
-	return outVars, rows[0], nil
-}
-
-// parseCall parses the given CALL statement.
-func parseCall(stmt string) (parser.Statement, *tree.Call, error) {
-	parsed, err := parser.ParseOne(stmt)
-	if err != nil {
-		return parser.Statement{}, nil, err
-	}
-	callStmt, ok := parsed.AST.(*tree.Call)
-	if !ok {
-		return parser.Statement{}, nil, errors.Errorf("expected a CALL statement but found `%s`", parsed.AST.StatementTag())
-	}
-	return parsed, callStmt, nil
 }
 
 // ApplyBindings applies the given bindings to the statement. If `varFound` is false, then the error will state that

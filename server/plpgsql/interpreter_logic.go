@@ -42,7 +42,6 @@ type InterpretedFunction interface {
 	GetReturn() *pgtypes.DoltgresType
 	GetStatements() []InterpreterOperation
 	CastQueryValue(ctx *sql.Context, val any, columnType sql.Type, targetType *pgtypes.DoltgresType) (any, error)
-	QueryCall(ctx *sql.Context, stack InterpreterStack, stmt string, bindings []string) (outVars []string, outVals sql.Row, err error)
 	QueryMultiReturn(ctx *sql.Context, stack InterpreterStack, stmt string, bindings []string) (schema sql.Schema, rows []sql.Row, err error)
 	QueryRowReturn(ctx *sql.Context, stack InterpreterStack, stmt string, targetTypes []*pgtypes.DoltgresType, bindings []string) (row sql.Row, ok bool, err error)
 	QuerySingleReturn(ctx *sql.Context, stack InterpreterStack, stmt string, targetType *pgtypes.DoltgresType, bindings []string) (val any, err error)
@@ -223,18 +222,6 @@ func call(ctx *sql.Context, iFunc InterpretedFunction, stack InterpreterStack) (
 			// TODO: implement
 		case OpCode_Execute:
 			dynamic := operation.Options[OptionDynamicExpression] == "true"
-			if !dynamic && isCall(operation.PrimaryData) {
-				outVars, outVals, err := iFunc.QueryCall(ctx, stack, operation.PrimaryData, operation.SecondaryData)
-				if err != nil {
-					return nil, err
-				}
-				for i, outVar := range outVars {
-					if err = stack.SetVariable(ctx, outVar, outVals[i]); err != nil {
-						return nil, err
-					}
-				}
-				continue
-			}
 			if dynamic {
 				query, err := evaluateDynamicQuery(ctx, iFunc, operation, stack)
 				if err != nil {
@@ -696,13 +683,6 @@ func exitScope(ctx *sql.Context, stack InterpreterStack) error {
 	}
 	stack.PopScope()
 	return nil
-}
-
-// isCall reports whether the statement is a CALL. This checks the statement rather than relying on an option, so that
-// routines stored before CALL assigned its outputs do not need to be recreated.
-func isCall(stmt string) bool {
-	fields := strings.Fields(stmt)
-	return len(fields) > 0 && strings.EqualFold(fields[0], "CALL")
 }
 
 // setsFound reports whether the operation should update the built-in FOUND variable. Only the opcodes that

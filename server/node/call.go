@@ -23,7 +23,6 @@ import (
 	vitess "github.com/dolthub/vitess/go/vt/sqlparser"
 
 	"github.com/dolthub/doltgresql/core"
-	"github.com/dolthub/doltgresql/postgres/parser/sem/tree"
 	pgexprs "github.com/dolthub/doltgresql/server/expression"
 	"github.com/dolthub/doltgresql/server/functions/framework"
 )
@@ -34,9 +33,7 @@ type Call struct {
 	ProcedureName string
 	Exprs         []sql.Expression
 	// ArgNames holds each argument's name, or an empty string for positional arguments. Nil if all are positional.
-	ArgNames []string
-	// Outputs is updated with the arguments that receive the output parameters. Nil if they're not being assigned.
-	Outputs       *tree.CallOutputs
+	ArgNames      []string
 	Runner        pgexprs.StatementRunner
 	CachedSchema  sql.Schema
 	originalExprs vitess.Exprs

@@ -19,18 +19,6 @@ var _ Statement = &Call{}
 // Call represents a CALL statement.
 type Call struct {
 	Procedure *FuncExpr
-	// Outputs is set when the caller assigns the procedure's output parameters to variables, which is how PL/pgSQL
-	// handles CALL. Nil when the output parameters are only returned as a row.
-	Outputs *CallOutputs
-}
-
-// CallOutputs describes which arguments of a CALL receive the values of the procedure's output parameters.
-type CallOutputs struct {
-	// Writable holds whether each argument is a variable that may be assigned to. This is set by the caller.
-	Writable []bool
-	// ArgIdxs holds the index of the argument that receives each output parameter, in the order that the output
-	// parameters were declared. This is set once the procedure has been resolved.
-	ArgIdxs []int
 }
 
 // StatementType implements the interface Statement.

@@ -701,9 +701,7 @@ func substituteVariableReferences(expression string, stack *InterpreterStack) (n
 		// varMap lowercases everything, so we'll lowercase our substring to enable case-insensitivity
 		isAfterDot := i > 0 && scanResult.Tokens[i-1].Token == '.'
 
-		if isArgumentName(scanResult.Tokens, i) {
-			newExpression += substring + " "
-		} else if !isAfterDot {
+		if !isAfterDot {
 			// A variable is named by whatever the reference folds to, not by how it happens to be spelled
 			// here, so the binding is recorded under the folded name.
 			normalized := NormalizeIdentifier(substring)
@@ -740,15 +738,6 @@ func substituteVariableReferences(expression string, stack *InterpreterStack) (n
 	}
 
 	return newExpression, referencedVars, nil
-}
-
-// isArgumentName returns whether the token at the index is the name in named argument notation, such as `x` in
-// `f(x => 1)` or `f(x := 1)`. These name the routine's parameter, even if there's a variable with the same name.
-func isArgumentName(tokens []*pg_query.ScanToken, i int) bool {
-	if i == 0 || i+1 >= len(tokens) || (tokens[i-1].Token != '(' && tokens[i-1].Token != ',') {
-		return false
-	}
-	return tokens[i+1].Token == pg_query.Token_EQUALS_GREATER || tokens[i+1].Token == pg_query.Token_COLON_EQUALS
 }
 
 // shiftArgvSubscript adds one to each bound of the TG_ARGV subscript whose first bound begins at `tokens[start]`, since

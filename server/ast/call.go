@@ -92,10 +92,8 @@ func nodeCall(ctx *Context, node *tree.Call) (vitess.Statement, error) {
 	if err != nil {
 		return nil, err
 	}
-	call := pgnodes.NewCall(qualifier.String(), name.String(), exprs, argNames)
-	call.Outputs = node.Outputs
 	return vitess.InjectedStatement{
-		Statement: call,
+		Statement: pgnodes.NewCall(qualifier.String(), name.String(), exprs, argNames),
 		Children:  exprs,
 		Auth: vitess.AuthInformation{
 			AuthType:    auth.AuthType_EXECUTE,
