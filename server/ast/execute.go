@@ -18,6 +18,7 @@ import (
 	vitess "github.com/dolthub/vitess/go/vt/sqlparser"
 
 	"github.com/dolthub/doltgresql/postgres/parser/sem/tree"
+	pgnodes "github.com/dolthub/doltgresql/server/node"
 )
 
 // nodeExecute handles *tree.Execute nodes.
@@ -26,5 +27,19 @@ func nodeExecute(ctx *Context, node *tree.Execute) (vitess.Statement, error) {
 		return nil, nil
 	}
 
-	return NotYetSupportedError("EXECUTE is not yet supported")
+	if node.DiscardRows {
+		return NotYetSupportedError("EXECUTE ... DISCARD ROWS is not yet supported")
+	}
+
+	params, err := nodeExprs(ctx, node.Params)
+	if err != nil {
+		return nil, err
+	}
+
+	return vitess.InjectedStatement{
+		Statement: &pgnodes.Execute{
+			Name:   string(node.Name),
+			Params: params,
+		},
+	}, nil
 }

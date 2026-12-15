@@ -156,6 +156,95 @@ var AllQuantifierTests = []ScriptTest{
 		},
 	},
 	{
+		// ANY is the mirror image: a true comparison short-circuits true regardless of any NULL, but absent any true,
+		// a NULL forces NULL. These used to panic: https://github.com/dolthub/doltgresql/issues/4138
+		Name: "ANY quantifier over a subquery containing NULL rows",
+		SetUpScript: []string{
+			"create table t5 (id int primary key, v int);",
+			"insert into t5 values (1, 1), (2, NULL), (3, 2);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT 1 = ANY (SELECT CAST(NULL AS INT));",
+				Expected: []sql.Row{
+					{nil},
+				},
+			},
+			{
+				Query: "SELECT 1 = ANY (VALUES (2), (CAST(NULL AS INT)));",
+				Expected: []sql.Row{
+					{nil},
+				},
+			},
+			{
+				Query: "SELECT 1 = ANY (VALUES (CAST(NULL AS INT)), (1));",
+				Expected: []sql.Row{
+					{"t"},
+				},
+			},
+			{
+				Query: "SELECT 1 = ANY (VALUES (1), (CAST(NULL AS INT)));",
+				Expected: []sql.Row{
+					{"t"},
+				},
+			},
+			{
+				Query: "SELECT 3 = ANY(SELECT v FROM t5);",
+				Expected: []sql.Row{
+					{nil},
+				},
+			},
+			{
+				Query: "SELECT 2 = SOME(SELECT v FROM t5);",
+				Expected: []sql.Row{
+					{"t"},
+				},
+			},
+			{
+				Query: "SELECT 3 = ANY(SELECT v FROM t5 WHERE v IS NOT NULL);",
+				Expected: []sql.Row{
+					{"f"},
+				},
+			},
+		},
+	},
+	{
+		// A NULL array element must not hide a later match.
+		Name: "ANY quantifier over arrays containing NULL",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT 1 = ANY(ARRAY[NULL, 1]::int[]);",
+				Expected: []sql.Row{
+					{"t"},
+				},
+			},
+			{
+				Query: "SELECT 1 = ANY(ARRAY[1, NULL]::int[]);",
+				Expected: []sql.Row{
+					{"t"},
+				},
+			},
+			{
+				Query: "SELECT 1 = ANY(ARRAY[2, NULL]::int[]);",
+				Expected: []sql.Row{
+					{nil},
+				},
+			},
+			{
+				Query: "SELECT NULL = ANY(ARRAY[1, 2]::int[]);",
+				Expected: []sql.Row{
+					{nil},
+				},
+			},
+			{
+				Query: "SELECT NULL = ANY(ARRAY[]::int[]);",
+				Expected: []sql.Row{
+					{"f"},
+				},
+			},
+		},
+	},
+	{
 		// ALL should filter rows the same way any other boolean expression does, including combining with NOT, and
 		// should work per-row against a column (not just a single evaluated-once literal).
 		Name: "ALL quantifier filtering table rows",

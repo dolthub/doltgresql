@@ -19,6 +19,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"net"
 	"strings"
 
 	"github.com/cockroachdb/errors"
@@ -26,8 +27,10 @@ import (
 	"github.com/dolthub/vitess/go/vt/sqlparser"
 	"github.com/jackc/pgx/v5/pgproto3"
 
+	"github.com/dolthub/doltgresql/core"
 	psql "github.com/dolthub/doltgresql/postgres/parser/parser/sql"
 	"github.com/dolthub/doltgresql/server/auth"
+	"github.com/dolthub/doltgresql/server/backends"
 	"github.com/dolthub/doltgresql/server/settings"
 )
 
@@ -43,6 +46,9 @@ func (h *ConnectionHandler) handleStartup() (bool, error) {
 
 	switch sm := startupMessage.(type) {
 	case *pgproto3.StartupMessage:
+		if h.requireSecureTransport && !h.tlsActive && h.Conn().RemoteAddr().Network() != "unix" {
+			return false, h.rejectInsecureStartup(sm)
+		}
 		if err = h.handleAuthentication(sm); err != nil {
 			return false, err
 		}
@@ -74,18 +80,22 @@ func (h *ConnectionHandler) handleStartup() (bool, error) {
 		}
 		return true, h.send(&pgproto3.ReadyForQuery{TxStatus: byte(ReadyForQueryTransactionIndicator_Idle)})
 	case *pgproto3.SSLRequest:
-		hasCertificate := len(certificate.Certificate) > 0
 		performSSL := []byte("N")
-		if hasCertificate {
+		if h.tlsConfig != nil {
 			performSSL = []byte("S")
 		}
 		if _, err = h.Conn().Write(performSSL); err != nil {
 			return false, errors.Errorf("error sending SSL request: %w", err)
 		}
-		if hasCertificate {
-			h.setConn(tls.Server(h.Conn(), &tls.Config{Certificates: []tls.Certificate{certificate}}))
+		if h.tlsConfig != nil {
+			h.setConn(tls.Server(h.Conn(), h.tlsConfig))
+			h.tlsActive = true
 		}
 		return h.handleStartup()
+	case *pgproto3.CancelRequest:
+		// A CancelRequest arrives on its own connection, which is closed without a response once the request is handled
+		backends.HandleCancelRequest(sm.ProcessID, sm.SecretKey)
+		return false, nil
 	case *pgproto3.GSSEncRequest:
 		if _, err = h.Conn().Write([]byte("N")); err != nil {
 			return false, errors.Errorf("error sending response to GSS Enc Request: %w", err)
@@ -94,6 +104,25 @@ func (h *ConnectionHandler) handleStartup() (bool, error) {
 	default:
 		return false, errors.Errorf("terminating connection: unexpected start message: %#v", startupMessage)
 	}
+}
+
+// rejectInsecureStartup sends the error that Postgres sends when no pg_hba.conf entry allows a connection without
+// encryption, and returns an error so that the connection is closed. This happens before authentication, so the
+// client is never sent an authentication request over the unencrypted connection.
+func (h *ConnectionHandler) rejectInsecureStartup(startupMessage *pgproto3.StartupMessage) error {
+	host, _, _ := net.SplitHostPort(h.Conn().RemoteAddr().String())
+	user := startupMessage.Parameters["user"]
+	db := startupMessage.Parameters["database"]
+	if len(db) == 0 {
+		db = user
+	}
+	_ = h.send(&pgproto3.ErrorResponse{
+		Severity: string(ErrorResponseSeverity_Fatal),
+		Code:     "28000", // invalid_authorization_specification
+		Message:  fmt.Sprintf(`no pg_hba.conf entry for host "%s", user "%s", database "%s", no encryption`, host, user, db),
+		Routine:  "ClientAuthentication",
+	})
+	return errors.Errorf("rejected connection from %s without TLS: listener.require_secure_transport is enabled", host)
 }
 
 // sendClientStartupMessages sends introductory messages to the client and returns any error.
@@ -108,9 +137,20 @@ func (h *ConnectionHandler) sendClientStartupMessages() error {
 			return err
 		}
 	}
+	// The process ID is the connection ID, which matches pg_backend_pid() and pg_stat_activity, so that the key data
+	// identifies this connection for CancelRequest.
+	identity, err := core.IdentityFromSession(h.doltgresHandler.sm.GetSession(h.mysqlConn))
+	if err != nil {
+		return err
+	}
+	pgBackend, err := backends.Register(h.mysqlConn.ConnectionID, identity.AuthenticatedRole(), h.Conn())
+	if err != nil {
+		return err
+	}
+	h.pgBackend = pgBackend
 	return h.send(&pgproto3.BackendKeyData{
-		ProcessID: processID,
-		SecretKey: make([]byte, 4), // TODO: this should represent an ID that can uniquely identify this connection, so that CancelRequest will work
+		ProcessID: pgBackend.ID(),
+		SecretKey: pgBackend.SecretKey(),
 	})
 }
 

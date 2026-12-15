@@ -15,6 +15,7 @@
 package server
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -35,6 +36,7 @@ import (
 
 	psql "github.com/dolthub/doltgresql/postgres/parser/parser/sql"
 	"github.com/dolthub/doltgresql/server/ast"
+	"github.com/dolthub/doltgresql/server/backends"
 )
 
 // ConnectionHandler is responsible for the entire lifecycle of a user connection: receiving messages they send,
@@ -47,6 +49,16 @@ type ConnectionHandler struct {
 	convertOptions  ast.ConvertOptions
 	// commandSession is the session on which this connection has a command open, or nil. See beginCommand.
 	commandSession sql.Session
+	// requireSecureTransport rejects the connection at startup unless it has negotiated TLS or is a Unix socket.
+	requireSecureTransport bool
+	// tlsActive is set once the connection has been upgraded to TLS through an SSLRequest.
+	tlsActive bool
+	// tlsConfig is used to upgrade the connection if the client sends an SSLRequest. If nil, SSL is refused.
+	tlsConfig *tls.Config
+	// pgBackend tracks this connection for cancellation and termination. It is nil until startup has completed.
+	pgBackend *backends.Backend
+	// sentTermination is whether the client has been sent the error that reports the connection's termination.
+	sentTermination bool
 }
 
 // messageAction describes the connection-loop action after handling one frontend message.
@@ -106,7 +118,7 @@ func init() {
 }
 
 // NewConnectionHandler returns a new ConnectionHandler for the connection provided
-func NewConnectionHandler(conn net.Conn, handler mysql.Handler, sel server.ServerEventListener) *ConnectionHandler {
+func NewConnectionHandler(conn net.Conn, handler mysql.Handler, sel server.ServerEventListener, tlsConfig *tls.Config) *ConnectionHandler {
 	mysqlConn := &mysql.Conn{
 		Conn:        conn,
 		PrepareData: make(map[uint32]*mysql.PrepareData),
@@ -138,6 +150,7 @@ func NewConnectionHandler(conn net.Conn, handler mysql.Handler, sel server.Serve
 		backend:         pgproto3.NewBackend(conn, conn),
 		state:           newConnectionState(),
 		convertOptions:  convertOptions,
+		tlsConfig:       tlsConfig,
 	}
 }
 
@@ -145,6 +158,14 @@ func NewConnectionHandler(conn net.Conn, handler mysql.Handler, sel server.Serve
 // Expected to run in a goroutine per connection.
 func (h *ConnectionHandler) HandleConnection() {
 	var returnErr error
+	// The backend is unregistered last, as unregistering signals that the connection is gone, so every other part of
+	// the teardown (including the session cleanup and closing the socket) must have already finished. Deferred
+	// functions run in reverse order, so this must be deferred first.
+	defer func() {
+		if h.pgBackend != nil {
+			h.pgBackend.Unregister()
+		}
+	}()
 	if HandlePanics {
 		defer func() {
 			if r := recover(); r != nil {
@@ -182,7 +203,6 @@ func (h *ConnectionHandler) HandleConnection() {
 	defer func() {
 		h.doltgresHandler.ConnectionClosed(h.mysqlConn)
 	}()
-
 	if proceed, err := h.handleStartup(); err != nil || !proceed {
 		returnErr = err
 		return
@@ -235,6 +255,10 @@ func (h *ConnectionHandler) receiveMessage() (stop bool, err error) {
 
 	msg, err := h.backend.Receive()
 	if err != nil {
+		if h.terminated() {
+			h.sendTermination()
+			return true, nil
+		}
 		return false, errors.Errorf("error receiving message: %w", err)
 	}
 
@@ -257,8 +281,33 @@ func (h *ConnectionHandler) receiveMessage() (stop bool, err error) {
 	} else if result.action == sendReadyForQuery {
 		h.endOfMessages(nil)
 	}
+	if h.terminated() {
+		h.sendTermination()
+		return true, nil
+	}
 
 	return result.action == closeConnection, nil
+}
+
+// terminated returns whether this connection has been terminated by pg_terminate_backend.
+func (h *ConnectionHandler) terminated() bool {
+	return h.pgBackend != nil && h.pgBackend.Terminated()
+}
+
+// sendTermination sends the error that reports the connection's termination, unless it has already been sent.
+func (h *ConnectionHandler) sendTermination() {
+	if h.sentTermination {
+		return
+	}
+	h.sentTermination = true
+	// The connection's write deadline may have already passed while sending the terminated statement's results, so
+	// this message receives its own bounded write.
+	backends.BoundWrites(h.Conn())
+	_ = h.send(&pgproto3.ErrorResponse{
+		Severity: backends.ErrAdminShutdown.Severity,
+		Code:     backends.ErrAdminShutdown.Code,
+		Message:  backends.ErrAdminShutdown.Message,
+	})
 }
 
 // handleMessage routes a frontend message according to the exclusive mode that owns the connection.

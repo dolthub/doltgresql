@@ -1865,7 +1865,11 @@ func (node *Explain) doc(p *PrettyCfg) pretty.Doc {
 	}
 	for f := ExplainFlag(1); f <= numExplainFlags; f++ {
 		if f != ExplainFlagAnalyze && node.Flags[f] {
-			opts = append(opts, pretty.Keyword(f.String()))
+			if f == ExplainFlagFormat {
+				opts = append(opts, pretty.ConcatSpace(pretty.Keyword(f.String()), pretty.Keyword(node.OutputFormat.String())))
+			} else {
+				opts = append(opts, pretty.Keyword(f.String()))
+			}
 		}
 	}
 	if len(opts) > 0 {

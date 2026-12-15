@@ -40,12 +40,6 @@ import (
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
 
-// maxSequenceAutoNames is the maximum number of otherwise-identical sequence names that can be generated before
-// resulting in an error. Under normal operation, sequence names should be automatically cleaned up when their table
-// gets dropped, so except in extremely unusual circumstances this limit should never be reached. If it is, it's
-// probably an indicator of a bug in sequence cleanup (or an extremely large schema).
-const maxSequenceAutoNames = 10_000
-
 // ReplaceSerial replaces a CreateTable node containing a SERIAL type with a node that can create sequences alongside
 // the table.
 func ReplaceSerial(ctx *sql.Context, a *analyzer.Analyzer, node sql.Node, scope *plan.Scope, selector analyzer.RuleSelector, qFlags *sql.QueryFlags) (sql.Node, transform.TreeIdentity, error) {
@@ -91,7 +85,7 @@ func ReplaceSerial(ctx *sql.Context, a *analyzer.Analyzer, node sql.Node, scope 
 			return nil, false, err
 		}
 
-		sequenceName, err := generateSequenceName(ctx, createTable, col, schemaName)
+		sequenceName, err := core.GenerateSequenceName(ctx, schemaName, createTable.Name(), col.Name)
 		if err != nil {
 			return nil, transform.NewTree, err
 		}
@@ -163,33 +157,6 @@ func ReplaceSerial(ctx *sql.Context, a *analyzer.Analyzer, node sql.Node, scope 
 		}))
 	}
 	return pgnodes.NewCreateTable(createTable, ctSequences), transform.NewTree, nil
-}
-
-// generateSequenceName generates a unique sequence name for a SERIAL column in the table given
-func generateSequenceName(ctx *sql.Context, createTable *plan.CreateTable, col *sql.Column, schemaName string) (string, error) {
-	baseSequenceName := fmt.Sprintf("%s_%s_seq", createTable.Name(), col.Name)
-	sequenceName := baseSequenceName
-	relationType, err := core.GetRelationType(ctx, schemaName, baseSequenceName)
-	if err != nil {
-		return "", err
-	}
-	if relationType != core.RelationType_DoesNotExist {
-		seqIndex := 1
-		for ; seqIndex <= maxSequenceAutoNames; seqIndex++ {
-			sequenceName = fmt.Sprintf("%s%d", baseSequenceName, seqIndex)
-			relationType, err = core.GetRelationType(ctx, schemaName, sequenceName)
-			if err != nil {
-				return "", err
-			}
-			if relationType == core.RelationType_DoesNotExist {
-				break
-			}
-		}
-		if seqIndex > maxSequenceAutoNames {
-			return "", errors.Errorf("SERIAL sequence name reached max iterations")
-		}
-	}
-	return sequenceName, nil
 }
 
 // authCheckSequenceFromExpr checks authorization of sequence being used. It parses schema and sequence names out of

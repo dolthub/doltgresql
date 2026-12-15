@@ -69,6 +69,9 @@ func (d *DropAggregate) Resolved() bool {
 
 // RowIter implements the interface sql.ExecSourceRel.
 func (d *DropAggregate) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, error) {
+	if err := core.CheckBranchWriteAccess(ctx, ""); err != nil {
+		return nil, err
+	}
 	aggCollection, err := core.GetAggregatesCollectionFromContext(ctx, "")
 	if err != nil {
 		return nil, err

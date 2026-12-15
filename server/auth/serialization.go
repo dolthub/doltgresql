@@ -89,11 +89,11 @@ func (db *Database) deserialize(data []byte) error {
 		return err
 	}
 	db.removeInvalidRoleReferences()
-	// Advance the role ID counter past every persisted role. Without this, IDs minted after loading serialized
+	// Advance the role ID counter past every persisted ordinary role. Without this, IDs minted after loading serialized
 	// state collide with existing roles, which SetRole then silently replaces.
 	var maxID uint64
 	for id := range db.rolesByID {
-		if uint64(id) > maxID {
+		if !IsBuiltInRoleID(id) && uint64(id) > maxID {
 			maxID = uint64(id)
 		}
 	}

@@ -20,7 +20,10 @@ import (
 	"github.com/cockroachdb/errors"
 	vitess "github.com/dolthub/vitess/go/vt/sqlparser"
 
+	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
+	"github.com/dolthub/doltgresql/postgres/parser/pgerror"
 	"github.com/dolthub/doltgresql/postgres/parser/sem/tree"
+	"github.com/dolthub/doltgresql/server/auth"
 	pgnodes "github.com/dolthub/doltgresql/server/node"
 )
 
@@ -38,6 +41,10 @@ func nodeCreateRole(ctx *Context, node *tree.CreateRole) (vitess.Statement, erro
 		return nil, errors.New(`role name "public" is reserved`)
 	case `current_role`, `current_user`, `session_user`:
 		return nil, errors.Errorf(`%s cannot be used as a role name here`, strings.ToUpper(node.Name))
+	}
+	if auth.IsReservedRoleName(node.Name) {
+		return nil, errors.WithDetail(pgerror.Newf(pgcode.ReservedName, `role name "%s" is reserved`, node.Name),
+			`Role names starting with "pg_" are reserved.`)
 	}
 	createRole := &pgnodes.CreateRole{
 		Name:                      node.Name,

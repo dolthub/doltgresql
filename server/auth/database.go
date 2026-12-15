@@ -295,6 +295,10 @@ func dbInit(dEnv *env.DoltEnv, cfg Config) {
 				panic(err)
 			} else if err = globalDatabase.deserialize(authData); err != nil {
 				panic(err)
+			} else {
+				// The built-in roles are added in memory only. Loading must not rewrite the file, as that would upgrade
+				// its format and prevent older versions from reading it, so they're persisted with the next change.
+				globalDatabase.ensureBuiltInRoles()
 			}
 		} else {
 			dbInitDefault()
@@ -339,6 +343,7 @@ func dbInitDefault() {
 		panic(err)
 	}
 	SetRole(superUser)
+	globalDatabase.ensureBuiltInRoles()
 }
 
 // dbInitCreateAuthDirectory creates the directory structure pointed to by the auth file if it does not already exist.

@@ -71,6 +71,9 @@ func (c *DropType) Resolved() bool {
 
 // RowIter implements the interface sql.ExecSourceRel.
 func (c *DropType) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, error) {
+	if err := core.CheckBranchWriteAccess(ctx, ""); err != nil {
+		return nil, err
+	}
 	var roleErr error
 	auth.LockRead(func() {
 		_, roleErr = auth.CurrentRoleLocked(ctx)
