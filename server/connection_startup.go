@@ -34,16 +34,43 @@ import (
 	"github.com/dolthub/doltgresql/server/settings"
 )
 
-// handleStartup handles the entire startup routine, including SSL requests, authentication, etc. Returns false if the
-// connection has been terminated, or if we should not proceed with the message loop.
-func (h *ConnectionHandler) handleStartup() (bool, error) {
-	startupMessage, err := h.backend.ReceiveStartupMessage()
-	if err == io.EOF {
-		return false, nil
-	} else if err != nil {
-		return false, errors.Errorf("error receiving startup message: %w", err)
+// receiveStartupMessage negotiates SSL and GSS encryption, and returns the first startup message that is not a request
+// for encryption. Returns nil if the client closed the connection.
+func (h *ConnectionHandler) receiveStartupMessage() (pgproto3.FrontendMessage, error) {
+	for {
+		startupMessage, err := h.backend.ReceiveStartupMessage()
+		if err == io.EOF {
+			return nil, nil
+		} else if err != nil {
+			return nil, errors.Errorf("error receiving startup message: %w", err)
+		}
+		switch startupMessage.(type) {
+		case *pgproto3.SSLRequest:
+			performSSL := []byte("N")
+			if h.tlsConfig != nil {
+				performSSL = []byte("S")
+			}
+			if _, err = h.Conn().Write(performSSL); err != nil {
+				return nil, errors.Errorf("error sending SSL request: %w", err)
+			}
+			if h.tlsConfig != nil {
+				h.setConn(tls.Server(h.Conn(), h.tlsConfig))
+				h.tlsActive = true
+			}
+		case *pgproto3.GSSEncRequest:
+			if _, err = h.Conn().Write([]byte("N")); err != nil {
+				return nil, errors.Errorf("error sending response to GSS Enc Request: %w", err)
+			}
+		default:
+			return startupMessage, nil
+		}
 	}
+}
 
+// handleStartup handles the startup routine that follows encryption negotiation, including authentication. Returns
+// false if the connection has been terminated, or if we should not proceed with the message loop.
+func (h *ConnectionHandler) handleStartup(startupMessage pgproto3.FrontendMessage) (bool, error) {
+	var err error
 	switch sm := startupMessage.(type) {
 	case *pgproto3.StartupMessage:
 		if h.requireSecureTransport && !h.tlsActive && h.Conn().RemoteAddr().Network() != "unix" {
@@ -64,6 +91,10 @@ func (h *ConnectionHandler) handleStartup() (bool, error) {
 		if err = auth.InitializeSessionIdentity(h.doltgresHandler.sm.GetSession(h.mysqlConn), h.mysqlConn.User); err != nil {
 			return false, err
 		}
+		// The process list shows "unauthenticated user" until the connection is marked ready.
+		if err = h.doltgresHandler.sm.ConnReady(context.Background(), h.mysqlConn); err != nil {
+			return false, err
+		}
 		if err = h.sendClientStartupMessages(); err != nil {
 			return false, err
 		}
@@ -79,28 +110,6 @@ func (h *ConnectionHandler) handleStartup() (bool, error) {
 			return false, err
 		}
 		return true, h.send(&pgproto3.ReadyForQuery{TxStatus: byte(ReadyForQueryTransactionIndicator_Idle)})
-	case *pgproto3.SSLRequest:
-		performSSL := []byte("N")
-		if h.tlsConfig != nil {
-			performSSL = []byte("S")
-		}
-		if _, err = h.Conn().Write(performSSL); err != nil {
-			return false, errors.Errorf("error sending SSL request: %w", err)
-		}
-		if h.tlsConfig != nil {
-			h.setConn(tls.Server(h.Conn(), h.tlsConfig))
-			h.tlsActive = true
-		}
-		return h.handleStartup()
-	case *pgproto3.CancelRequest:
-		// A CancelRequest arrives on its own connection, which is closed without a response once the request is handled
-		backends.HandleCancelRequest(sm.ProcessID, sm.SecretKey)
-		return false, nil
-	case *pgproto3.GSSEncRequest:
-		if _, err = h.Conn().Write([]byte("N")); err != nil {
-			return false, errors.Errorf("error sending response to GSS Enc Request: %w", err)
-		}
-		return h.handleStartup()
 	default:
 		return false, errors.Errorf("terminating connection: unexpected start message: %#v", startupMessage)
 	}
@@ -186,9 +195,15 @@ func (h *ConnectionHandler) chooseInitialParameters(startupMessage *pgproto3.Sta
 	if err != nil {
 		return err
 	}
+	// As in Postgres, settings in the options parameter come first, so that the client's other parameters override them.
+	parameters := startupOptionSettings(startupMessage.Parameters["options"])
 	for name, value := range startupMessage.Parameters {
+		parameters = append(parameters, [2]string{name, value})
+	}
+	for _, parameter := range parameters {
+		name, value := parameter[0], parameter[1]
 		switch strings.ToLower(name) {
-		case "datestyle", "timezone":
+		case "datestyle", "timezone", "statement_timeout":
 			if err = h.setParameter(name, value); err != nil {
 				return err
 			}
@@ -206,6 +221,56 @@ func (h *ConnectionHandler) chooseInitialParameters(startupMessage *pgproto3.Sta
 		}
 	}
 	return nil
+}
+
+// startupOptionSettings returns the settings, as name and value, that the startup packet's options parameter makes with
+// "-c name=value" or "--name=value". Arguments are separated by whitespace, and a backslash makes the next character
+// part of the argument. Other command-line switches are ignored.
+func startupOptionSettings(options string) [][2]string {
+	var args []string
+	var arg strings.Builder
+	inArg, escaped := false, false
+	for _, r := range options {
+		switch {
+		case escaped:
+			arg.WriteRune(r)
+			escaped = false
+		case r == '\\':
+			inArg, escaped = true, true
+		case r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' || r == '\v':
+			if inArg {
+				args = append(args, arg.String())
+				arg.Reset()
+				inArg = false
+			}
+		default:
+			arg.WriteRune(r)
+			inArg = true
+		}
+	}
+	if inArg {
+		args = append(args, arg.String())
+	}
+
+	var settings [][2]string
+	for i := 0; i < len(args); i++ {
+		var setting string
+		switch {
+		case args[i] == "-c" && i+1 < len(args):
+			i++
+			setting = args[i]
+		case strings.HasPrefix(args[i], "-c"):
+			setting = args[i][2:]
+		case strings.HasPrefix(args[i], "--"):
+			setting = args[i][2:]
+		default:
+			continue
+		}
+		if name, value, ok := strings.Cut(setting, "="); ok {
+			settings = append(settings, [2]string{strings.ReplaceAll(name, "-", "_"), value})
+		}
+	}
+	return settings
 }
 
 // applyRoleSettings applies the settings from ALTER ROLE ... SET and ALTER DATABASE ... SET that target the session's

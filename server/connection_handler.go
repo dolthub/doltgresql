@@ -199,11 +199,23 @@ func (h *ConnectionHandler) HandleConnection() {
 			fmt.Printf("Failed to properly close connection:\n%v\n", err)
 		}
 	}()
+	startupMessage, err := h.receiveStartupMessage()
+	if err != nil || startupMessage == nil {
+		returnErr = err
+		return
+	}
+	if cancelRequest, ok := startupMessage.(*pgproto3.CancelRequest); ok {
+		// A CancelRequest arrives on a connection of its own, which is closed without a reply. It is not a client
+		// connection, so it is never added to the session manager.
+		backends.HandleCancelRequest(cancelRequest.ProcessID, cancelRequest.SecretKey)
+		return
+	}
+
 	h.doltgresHandler.NewConnection(h.mysqlConn)
 	defer func() {
 		h.doltgresHandler.ConnectionClosed(h.mysqlConn)
 	}()
-	if proceed, err := h.handleStartup(); err != nil || !proceed {
+	if proceed, err := h.handleStartup(startupMessage); err != nil || !proceed {
 		returnErr = err
 		return
 	}

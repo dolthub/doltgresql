@@ -7245,6 +7245,8 @@ var setStmts = []ScriptTest{
 	},
 	{
 		Name: "statement_timeout units",
+		// A statement runs under the statement_timeout in effect when it starts, so a value under a second is reset in
+		// the statement that sets it. Otherwise the next statement could time out on a slow machine.
 		Assertions: []ScriptTestAssertion{
 			{Query: `SELECT set_config('statement_timeout', '12h', false);`, Expected: []sql.Row{{"12h"}}},
 			{Query: `SELECT set_config('statement_timeout', '1d', false);`, Expected: []sql.Row{{"1d"}}},
@@ -7253,19 +7255,19 @@ var setStmts = []ScriptTest{
 			{Query: `SELECT set_config('statement_timeout', '1500ms', false);`, Expected: []sql.Row{{"1500ms"}}},
 			{Query: `SELECT set_config('statement_timeout', '1500000us', false);`, Expected: []sql.Row{{"1500ms"}}},
 			{Query: `SELECT set_config('statement_timeout', '  +2 h  ', false);`, Expected: []sql.Row{{"2h"}}},
-			{Query: `SELECT set_config('statement_timeout', '42', false);`, Expected: []sql.Row{{"42ms"}}},
+			{Query: `SELECT set_config('statement_timeout', '42', false), set_config('statement_timeout', '0', false);`, Expected: []sql.Row{{"42ms", "0"}}},
 			{Query: `SELECT set_config('statement_timeout', '0', false);`, Expected: []sql.Row{{"0"}}},
 			{Query: `SELECT set_config('statement_timeout', '0.5', false);`, Expected: []sql.Row{{"0"}}},
-			{Query: `SELECT set_config('statement_timeout', '1.5', false);`, Expected: []sql.Row{{"2ms"}}},
-			{Query: `SELECT set_config('statement_timeout', '2.5', false);`, Expected: []sql.Row{{"2ms"}}},
+			{Query: `SELECT set_config('statement_timeout', '1.5', false), set_config('statement_timeout', '0', false);`, Expected: []sql.Row{{"2ms", "0"}}},
+			{Query: `SELECT set_config('statement_timeout', '2.5', false), set_config('statement_timeout', '0', false);`, Expected: []sql.Row{{"2ms", "0"}}},
 			{Query: `SELECT set_config('statement_timeout', '500us', false);`, Expected: []sql.Row{{"0"}}},
-			{Query: `SELECT set_config('statement_timeout', '1500us', false);`, Expected: []sql.Row{{"2ms"}}},
-			{Query: `SELECT set_config('statement_timeout', '2500us', false);`, Expected: []sql.Row{{"2ms"}}},
+			{Query: `SELECT set_config('statement_timeout', '1500us', false), set_config('statement_timeout', '0', false);`, Expected: []sql.Row{{"2ms", "0"}}},
+			{Query: `SELECT set_config('statement_timeout', '2500us', false), set_config('statement_timeout', '0', false);`, Expected: []sql.Row{{"2ms", "0"}}},
 			{Query: `SELECT set_config('statement_timeout', '1.00001h', false);`, Expected: []sql.Row{{"1h"}}},
 			{Query: `SELECT set_config('statement_timeout', '1.0005s', false);`, Expected: []sql.Row{{"1s"}}},
 			{Query: `SELECT set_config('statement_timeout', '2147483647ms', false);`, Expected: []sql.Row{{"2147483647ms"}}},
-			{Query: `SELECT set_config('statement_timeout', '0x10', false);`, Expected: []sql.Row{{"16ms"}}},
-			{Query: `SELECT set_config('statement_timeout', '010', false);`, Expected: []sql.Row{{"8ms"}}},
+			{Query: `SELECT set_config('statement_timeout', '0x10', false), set_config('statement_timeout', '0', false);`, Expected: []sql.Row{{"16ms", "0"}}},
+			{Query: `SELECT set_config('statement_timeout', '010', false), set_config('statement_timeout', '0', false);`, Expected: []sql.Row{{"8ms", "0"}}},
 			{Query: `SELECT set_config('statement_timeout', '1e3ms', false);`, Expected: []sql.Row{{"1s"}}},
 			{Query: `SET statement_timeout = '-1';`, ExpectedErr: `statement_timeout`, ExpectedErrCode: "22023"},
 			{Query: `SET statement_timeout = '-1ms';`, ExpectedErr: `statement_timeout`, ExpectedErrCode: "22023"},
@@ -7316,16 +7318,16 @@ var setStmts = []ScriptTest{
 				Expected: []sql.Row{{"0"}},
 			},
 			{
-				Query:    "SET statement_timeout TO '42'",
+				Query:    "SET statement_timeout TO '42000'",
 				Expected: []sql.Row{},
 			},
 			{
 				Query:    "SHOW statement_timeout",
-				Expected: []sql.Row{{"42ms"}},
+				Expected: []sql.Row{{"42s"}},
 			},
 			{
 				Query:    "SELECT current_setting('statement_timeout')",
-				Expected: []sql.Row{{"42ms"}},
+				Expected: []sql.Row{{"42s"}},
 			},
 		},
 	},
@@ -9159,12 +9161,9 @@ var setStmts = []ScriptTest{
 				Expected: []sql.Row{{"90s"}},
 			},
 			{
-				Query:    "SET statement_timeout TO '600us'",
-				Expected: []sql.Row{},
-			},
-			{
-				Query:    "SHOW statement_timeout",
-				Expected: []sql.Row{{"1ms"}},
+				// Reset in the same statement, so that the next statement does not run under a 1ms statement_timeout
+				Query:    "SELECT set_config('statement_timeout', '600us', false), set_config('statement_timeout', '0', false)",
+				Expected: []sql.Row{{"1ms", "0"}},
 			},
 			{
 				Query:       "SET statement_timeout TO '5MB'",
