@@ -89,6 +89,78 @@ func TestAlterTable(t *testing.T) {
 			},
 		},
 		{
+			// https://github.com/dolthub/doltgresql/issues/4072
+			Name: "Add Unique Constraint USING INDEX",
+			SetUpScript: []string{
+				"CREATE TABLE t (id int PRIMARY KEY, a text NOT NULL, n text);",
+				"CREATE UNIQUE INDEX t_an ON t (a, n);",
+				"CREATE INDEX t_n ON t (n);",
+				"CREATE UNIQUE INDEX t_partial ON t (n) WHERE a = 'x';",
+				"CREATE UNIQUE INDEX t_a ON t (a);",
+				"INSERT INTO t VALUES (1, 'a', 'b');",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "ALTER TABLE t ADD CONSTRAINT t_an_key UNIQUE USING INDEX t_an;",
+					Expected: []sql.Row{},
+				},
+				{
+					// the index is renamed to the constraint name
+					Query:    "SELECT indexname FROM pg_indexes WHERE tablename = 't' AND indexname LIKE 't_an%';",
+					Expected: []sql.Row{{"t_an_key"}},
+				},
+				{
+					Query:    "SELECT conname, contype FROM pg_constraint WHERE conrelid = 't'::regclass AND conname = 't_an_key';",
+					Expected: []sql.Row{{"t_an_key", "u"}},
+				},
+				{
+					Query:       "INSERT INTO t VALUES (2, 'a', 'b');",
+					ExpectedErr: "unique",
+				},
+				{
+					// unnamed form keeps the index name
+					Query:    "ALTER TABLE t ADD UNIQUE USING INDEX t_a;",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    "SELECT conname FROM pg_constraint WHERE conrelid = 't'::regclass AND conname = 't_a';",
+					Expected: []sql.Row{{"t_a"}},
+				},
+				{
+					Query:       "ALTER TABLE t ADD CONSTRAINT c UNIQUE USING INDEX t_n;",
+					ExpectedErr: `"t_n" is not a unique index`,
+				},
+				{
+					Query:       "ALTER TABLE t ADD CONSTRAINT c UNIQUE USING INDEX t_partial;",
+					ExpectedErr: `"t_partial" is a partial index`,
+				},
+				{
+					Query:       "ALTER TABLE t ADD CONSTRAINT c UNIQUE USING INDEX does_not_exist;",
+					ExpectedErr: `index "does_not_exist" does not exist`,
+				},
+				{
+					Query:       "ALTER TABLE t ADD CONSTRAINT c UNIQUE USING INDEX t_a DEFERRABLE;",
+					ExpectedErr: "DEFERRABLE constraints are not yet supported",
+				},
+				{
+					Query:       "ALTER TABLE t ADD CONSTRAINT t_pk PRIMARY KEY USING INDEX t_a;",
+					ExpectedErr: "ADD PRIMARY KEY USING INDEX is not yet supported",
+				},
+				{
+					Query:       "ALTER TABLE t ADD CONSTRAINT c PRIMARY USING INDEX t_a;",
+					ExpectedErr: "syntax error",
+				},
+				{
+					Query:       "ALTER TABLE does_not_exist ADD CONSTRAINT c UNIQUE USING INDEX t_a;",
+					ExpectedErr: "not found",
+				},
+				{
+					Query:    "ALTER TABLE IF EXISTS does_not_exist ADD CONSTRAINT c UNIQUE USING INDEX t_a;",
+					Expected: []sql.Row{},
+				},
+			},
+		},
+		{
 			Name: "Add Check Constraint",
 			SetUpScript: []string{
 				"create table t1 (pk int primary key, c1 int);",
@@ -2188,6 +2260,44 @@ ORDER BY schema_name, table_name;`,
 				{
 					Query:    "SELECT * FROM t ORDER BY id;",
 					Expected: []sql.Row{{1, 1}, {2, 1}},
+				},
+			},
+		},
+		{
+			// https://github.com/dolthub/doltgresql/issues/4116
+			Name: "string defaults with backslashes keep their value after table rewrites",
+			SetUpScript: []string{
+				`CREATE TABLE t (id INT PRIMARY KEY, a TEXT DEFAULT 'a\b', q TEXT DEFAULT E'\\''\\', g TEXT GENERATED ALWAYS AS (a || '\x') STORED, s TEXT, k TEXT, CONSTRAINT chk_k CHECK (k <> 'a\b'));`,
+				`ALTER TABLE t ADD COLUMN e TEXT DEFAULT E'a\\b';`,
+				`ALTER TABLE t ALTER COLUMN s SET DEFAULT 'a\b';`,
+				"ALTER TABLE t ADD COLUMN b INT DEFAULT 2;",
+				"ALTER TABLE t ADD COLUMN c INT DEFAULT 3;",
+				"CREATE INDEX t_a_idx ON t (a);",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "INSERT INTO t (id) VALUES (1) RETURNING a, q, g, s, e;",
+					Expected: []sql.Row{{`a\b`, `\'\`, `a\b\x`, `a\b`, `a\b`}},
+				},
+				{
+					Query:    "SELECT column_name, column_default FROM information_schema.columns WHERE table_name = 't' AND column_name IN ('a', 's', 'e') ORDER BY ordinal_position;",
+					Expected: []sql.Row{{"a", `'a\b'::text`}, {"s", `'a\b'::text`}, {"e", `'a\b'::text`}},
+				},
+				{
+					Query:    "SELECT generation_expression FROM information_schema.columns WHERE table_name = 't' AND column_name = 'g';",
+					Expected: []sql.Row{{`("a" || '\x')`}},
+				},
+				{
+					Query:    "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'chk_k';",
+					Expected: []sql.Row{{`chk_k CHECK "k" <> 'a\b' ENFORCED`}},
+				},
+				{
+					Query:       `INSERT INTO t (id, k) VALUES (2, 'a\b');`,
+					ExpectedErr: "Check constraint",
+				},
+				{
+					Query:    `INSERT INTO t (id, k) VALUES (3, 'a\\b') RETURNING k;`,
+					Expected: []sql.Row{{`a\\b`}},
 				},
 			},
 		},

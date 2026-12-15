@@ -69,6 +69,9 @@ func (c *DropExtension) Resolved() bool {
 
 // RowIter implements the interface sql.ExecSourceRel.
 func (c *DropExtension) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, error) {
+	if err := core.CheckBranchWriteAccess(ctx, ""); err != nil {
+		return nil, err
+	}
 	extCollection, err := core.GetExtensionsCollectionFromContext(ctx, "")
 	if err != nil {
 		return nil, err

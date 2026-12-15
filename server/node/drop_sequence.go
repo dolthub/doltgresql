@@ -64,6 +64,9 @@ func (c *DropSequence) Resolved() bool {
 
 // RowIter implements the interface sql.ExecSourceRel.
 func (c *DropSequence) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, error) {
+	if err := core.CheckBranchWriteAccess(ctx, ""); err != nil {
+		return nil, err
+	}
 	schema, err := core.GetSchemaName(ctx, nil, c.schema)
 	if err != nil {
 		return nil, err

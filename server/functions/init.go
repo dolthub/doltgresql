@@ -219,6 +219,7 @@ func Init() {
 	initPgRelationIsUpdatable()
 	initPgRelationSize()
 	initPgShowAllSettings()
+	initPgSignalBackend()
 	initPgSleep()
 	initPgGetSerialSequence()
 	initPgGetStatisticsobjdefColumns()
