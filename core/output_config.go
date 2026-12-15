@@ -87,15 +87,6 @@ func GetOutputConfig(ctx *sql.Context) (*OutputConfig, error) {
 	return cv.outputConfig, nil
 }
 
-// InvalidateOutputConfig discards the session's OutputConfig, so that the next use builds a new one from the current
-// settings. Settings changes made through this package do this themselves. It is only needed by code that writes one of
-// the settings an OutputConfig is built from directly to the session.
-func InvalidateOutputConfig(ctx *sql.Context) {
-	if cv, err := getContextValues(ctx); err == nil {
-		cv.outputConfig = nil
-	}
-}
-
 // invalidateOutputConfigFor discards the session's OutputConfig if the named setting is one it is built from.
 func (cv *contextValues) invalidateOutputConfigFor(name string) {
 	if _, ok := outputConfigSettings[name]; ok {

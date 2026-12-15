@@ -281,18 +281,6 @@ func TestOutputConfigRollbackToSavepoint(t *testing.T) {
 	require.Equal(t, "Asia/Kolkata", o.timeZone())
 }
 
-func TestOutputConfigDirectWrite(t *testing.T) {
-	o := newOutputConfigTest(t)
-	// Code that writes a setting directly to the session, as COPY does with search_path, must discard the config.
-	before := o.config()
-	require.NoError(t, o.ctx.SetSessionVariable(o.ctx, "search_path", "other"))
-	core.InvalidateOutputConfig(o.ctx)
-	require.NotSame(t, before, o.config())
-	onPath, err := o.config().SchemaOnSearchPath("other", nil)
-	require.NoError(t, err)
-	require.True(t, onPath)
-}
-
 func TestOutputConfigSearchPathUser(t *testing.T) {
 	o := newOutputConfigTest(t)
 	user := "alice"

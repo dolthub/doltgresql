@@ -30,7 +30,6 @@ import (
 	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/sirupsen/logrus"
 
-	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/core/dataloader"
 	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
 	"github.com/dolthub/doltgresql/postgres/parser/pgerror"
@@ -91,24 +90,6 @@ func (h *ConnectionHandler) handleCopyTo(copyTo *node.CopyTo) (err error) {
 	sqlCtx, err := h.doltgresHandler.NewContext(context.Background(), h.mysqlConn, "COPY TO")
 	if err != nil {
 		return err
-	}
-
-	if copyTo.TableName.Schema != "" {
-		originalSchema, err := sqlCtx.GetSessionVariable(sqlCtx, "search_path")
-		if err != nil {
-			return err
-		}
-		err = sqlCtx.SetSessionVariable(sqlCtx, "search_path", copyTo.TableName.Schema)
-		// This writes the setting directly rather than through SET, so the session's OutputConfig must be discarded
-		// here and again when the setting is restored.
-		core.InvalidateOutputConfig(sqlCtx)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			_ = sqlCtx.SetSessionVariable(sqlCtx, "search_path", originalSchema)
-			core.InvalidateOutputConfig(sqlCtx)
-		}()
 	}
 
 	// Build and analyze the plan for the SELECT statement underlying this COPY TO statement.
@@ -288,24 +269,6 @@ func (h *ConnectionHandler) loadCopyFromData(state *copyFromState, data io.Reade
 	}
 	if err = startTransactionIfNecessary(sqlCtx); err != nil {
 		return err
-	}
-
-	if state.statement.TableName.Schema != "" {
-		originalSchema, err := sqlCtx.GetSessionVariable(sqlCtx, "search_path")
-		if err != nil {
-			return err
-		}
-		err = sqlCtx.SetSessionVariable(sqlCtx, "search_path", state.statement.TableName.Schema)
-		// This writes the setting directly rather than through SET, so the session's OutputConfig must be discarded
-		// here and again when the setting is restored.
-		core.InvalidateOutputConfig(sqlCtx)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			_ = sqlCtx.SetSessionVariable(sqlCtx, "search_path", originalSchema)
-			core.InvalidateOutputConfig(sqlCtx)
-		}()
 	}
 
 	dataLoader := state.dataLoader
