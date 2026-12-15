@@ -63,16 +63,3 @@ func GetCurrentSchemas(ctx *sql.Context) ([]string, error) {
 
 	return path, nil
 }
-
-// GetCurrentSchemasAsMap returns the schemas from GetCurrentSchemas as a map for easy lookup.
-func GetCurrentSchemasAsMap(ctx *sql.Context) (map[string]struct{}, error) {
-	schemas, err := GetCurrentSchemas(ctx)
-	if err != nil {
-		return nil, err
-	}
-	schemaMap := make(map[string]struct{}, len(schemas))
-	for _, schema := range schemas {
-		schemaMap[schema] = struct{}{}
-	}
-	return schemaMap, nil
-}

@@ -142,7 +142,7 @@ func setSetting(ctx *sql.Context, name string, value any, local, postgres bool) 
 		if err := ctx.SetSessionVariable(ctx, name, value); err != nil {
 			return err
 		}
-		cv.dateOutputFormat = ""
+		cv.invalidateOutputConfigFor(name)
 	}
 	next := settingValue{value: value, exists: true}
 	if local {
@@ -156,17 +156,39 @@ func setSetting(ctx *sql.Context, name string, value any, local, postgres bool) 
 // restoreSettings projects restored built-in values back into the session.
 // Lifecycle callbacks cannot return errors, so retain any restoration error
 // and report it at the next access to the session payload.
+//
+// This runs at the end of every transaction, including each implicit one, so
+// the OutputConfig is only discarded when a setting it is built from has a
+// different value afterward.
 func (cv *contextValues) restoreSettings() {
 	ctx := sql.NewContext(context.Background(), sql.WithSession(cv.session))
 	for name, setting := range cv.settings {
 		if setting.postgres {
-			if err := cv.session.SetSessionVariable(ctx, name, setting.journal.Current().value); err != nil {
+			value := setting.journal.Current().value
+			if _, ok := outputConfigSettings[name]; ok && cv.outputConfig != nil {
+				if prev, err := cv.session.GetSessionVariable(ctx, name); err != nil || !sameSettingValue(prev, value) {
+					cv.outputConfig = nil
+				}
+			}
+			if err := cv.session.SetSessionVariable(ctx, name, value); err != nil {
+				cv.outputConfig = nil
 				cv.settingsRestoreErr = err
 				return
 			}
 		}
 	}
-	cv.dateOutputFormat = ""
+}
+
+// sameSettingValue returns whether two values of a setting are the same. It
+// only recognizes strings, the type of every setting an OutputConfig is built
+// from, and reports any other values as different.
+func sameSettingValue(a, b any) bool {
+	as, ok := a.(string)
+	if !ok {
+		return false
+	}
+	bs, ok := b.(string)
+	return ok && as == bs
 }
 
 // trimSettingsSavepoints mirrors PostgreSQL's savepoint shadowing and release
