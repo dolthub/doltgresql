@@ -30,7 +30,7 @@ type TablePrivilegeKey struct {
 	Role RoleID
 	// Database is the database containing the table, as returned by NormalizeDatabaseName. An empty Database only
 	// exists for privileges read from an auth database written before privileges were scoped to a database, which never
-	// match any table.
+	// match any table until MigrateLegacyPrivileges assigns them to databases.
 	Database string
 	Table    doltdb.TableName
 }
