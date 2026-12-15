@@ -170,10 +170,10 @@ func (o *Overloads) ExactMatchForTypes(types ...*pgtypes.DoltgresType) (Function
 }
 
 // BestMatchesForCallOrder returns the indexes of the functions that best match the given arguments, for calls where each
-// function may receive the arguments in a different order. For every function, paramIdxs holds the index of the input
+// function may receive the arguments in a different order. For every function, callOrderTypes holds the type of the
 // parameter that receives each argument. Parameters that do not receive an argument are not considered. An empty result
 // means that no function accepts the arguments, while multiple results mean that the call is ambiguous.
-func BestMatchesForCallOrder(ctx *sql.Context, name string, args []sql.Expression, functions []FunctionInterface, paramIdxs [][]int) ([]int, error) {
+func BestMatchesForCallOrder(ctx *sql.Context, name string, args []sql.Expression, functions []FunctionInterface, callOrderTypes [][]*pgtypes.DoltgresType) ([]int, error) {
 	c := &CompiledFunction{Name: name, Arguments: args}
 	argTypes, err := c.analyzeParameters(ctx)
 	if err != nil {
@@ -182,20 +182,18 @@ func BestMatchesForCallOrder(ctx *sql.Context, name string, args []sql.Expressio
 	overloads := make([]Overload, len(functions))
 	functionIdxs := make(map[id.Id]int, len(functions))
 	for i, function := range functions {
-		params := function.GetInputParameterTypes()
-		callOrderTypes := make([]*pgtypes.DoltgresType, len(args))
-		for argIdx, paramIdx := range paramIdxs[i] {
-			callOrderTypes[argIdx] = params[paramIdx]
-		}
 		overloads[i] = Overload{
 			function:   function,
-			paramTypes: callOrderTypes,
-			argTypes:   callOrderTypes,
+			paramTypes: callOrderTypes[i],
+			argTypes:   callOrderTypes[i],
 			variadic:   -1,
 		}
 		functionIdxs[function.InternalID()] = i
 	}
-	matches, err := c.bestOverloads(ctx, argTypes, overloads)
+	// Postgres does not count `unknown` arguments as exact matches for any type. This matters for OUT parameters, as their
+	// placeholders are usually an untyped NULL, which should not favor overloads that output text.
+	// TODO: function and operator resolution should do the same
+	matches, err := c.bestOverloads(ctx, argTypes, overloads, false)
 	if err != nil {
 		return nil, err
 	}

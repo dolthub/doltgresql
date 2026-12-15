@@ -65,10 +65,10 @@ func ResolveProcedureDefaults(ctx *sql.Context, a *analyzer.Analyzer, node sql.N
 		}
 
 		var compiledFunction *framework.CompiledFunction
-		if n.ArgNames == nil {
+		if n.ArgNames == nil && !slices.ContainsFunc(overloads, hasOutOnlyParam) {
 			overloadTree := framework.NewOverloads()
 			for _, overload := range overloads {
-				fn, err := procedureOverloadFunction(ctx, typesCollection, overload)
+				fn, _, err := procedureOverloadFunction(ctx, typesCollection, overload)
 				if err != nil {
 					return nil, transform.SameTree, err
 				}
@@ -78,7 +78,7 @@ func ResolveProcedureDefaults(ctx *sql.Context, a *analyzer.Analyzer, node sql.N
 			}
 			compiledFunction = framework.NewCompiledFunction(ctx, n.ProcedureName, n.Exprs, overloadTree, false)
 		} else {
-			compiledFunction, err = compileNamedArgCall(ctx, a, typesCollection, n, overloads)
+			compiledFunction, err = compileDeclaredParamCall(ctx, a, typesCollection, n, overloads)
 			if err != nil {
 				return nil, transform.SameTree, err
 			}
@@ -98,32 +98,38 @@ func ResolveProcedureDefaults(ctx *sql.Context, a *analyzer.Analyzer, node sql.N
 }
 
 // procedureOverloadFunction converts the given procedure overload into a function, so that it may be resolved and
-// called using a framework.CompiledFunction.
-func procedureOverloadFunction(ctx *sql.Context, typesCollection *typecollection.TypeCollection, overload procedures.Procedure) (framework.FunctionInterface, error) {
+// called using a framework.CompiledFunction. Also returns the types of all declared parameters, including OUT parameters.
+func procedureOverloadFunction(ctx *sql.Context, typesCollection *typecollection.TypeCollection, overload procedures.Procedure) (framework.FunctionInterface, []*pgtypes.DoltgresType, error) {
 	paramTypes := make([]*pgtypes.DoltgresType, len(overload.AllParams))
 	for i, param := range overload.AllParams {
 		var err error
 		paramTypes[i], err = typesCollection.GetType(ctx, param.Type)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if paramTypes[i] == nil {
-			return nil, pgtypes.ErrTypeDoesNotExist.New(param.Type.TypeName())
+			return nil, nil, pgtypes.ErrTypeDoesNotExist.New(param.Type.TypeName())
 		}
 	}
 	// TODO: we should probably have procedure equivalents instead of converting these to functions
 	//  probably fine for now since we don't implement/support the differing functionality between the two just yet
 	if len(overload.ExtensionName) > 0 {
+		var inputTypes []*pgtypes.DoltgresType
+		for i, param := range overload.AllParams {
+			if param.Mode != procedures.ParameterMode_OUT {
+				inputTypes = append(inputTypes, paramTypes[i])
+			}
+		}
 		return framework.ExtensionFunction{
 			ID:                 id.Function(overload.ID),
 			ReturnType:         pgtypes.Void,
-			ParameterTypes:     paramTypes,
+			ParameterTypes:     inputTypes,
 			Variadic:           false,
 			IsNonDeterministic: true,
 			Strict:             false,
 			ExtensionName:      overload.ExtensionName,
 			ExtensionSymbol:    overload.ExtensionSymbol,
-		}, nil
+		}, paramTypes, nil
 	} else if len(overload.SQLDefinition) > 0 {
 		return framework.SQLFunction{
 			ID:                 id.Function(overload.ID),
@@ -135,7 +141,7 @@ func procedureOverloadFunction(ctx *sql.Context, typesCollection *typecollection
 			Strict:             false,
 			SqlStatement:       overload.SQLDefinition,
 			SetOf:              false,
-		}, nil
+		}, paramTypes, nil
 	}
 	return framework.InterpretedFunction{
 		ID:                 id.Function(overload.ID),
@@ -147,13 +153,21 @@ func procedureOverloadFunction(ctx *sql.Context, typesCollection *typecollection
 		Strict:             false,
 		SRF:                false,
 		Statements:         overload.Operations,
-	}, nil
+	}, paramTypes, nil
 }
 
-// compileNamedArgCall resolves a CALL that uses named arguments. Overloads may receive the arguments in different
-// orders, so they're all compared using the order that the arguments were given in, and only the chosen overload has its
-// arguments rearranged into a positional call.
-func compileNamedArgCall(
+// hasOutOnlyParam returns whether the procedure has a parameter that is only used for output.
+func hasOutOnlyParam(overload procedures.Procedure) bool {
+	return slices.ContainsFunc(overload.AllParams, func(param procedures.Parameter) bool {
+		return param.Mode == procedures.ParameterMode_OUT
+	})
+}
+
+// compileDeclaredParamCall resolves a CALL by matching its arguments against every declared parameter, including OUT
+// parameters, which must be given a placeholder argument. Overloads may receive the arguments in different orders, so
+// they're all compared using the order that the arguments were given in. Only the chosen overload has its arguments
+// rearranged into a positional call, which contains just the input parameters as placeholders are never evaluated.
+func compileDeclaredParamCall(
 	ctx *sql.Context,
 	a *analyzer.Analyzer,
 	typesCollection *typecollection.TypeCollection,
@@ -166,104 +180,96 @@ func compileNamedArgCall(
 	}
 	var candidates []candidate
 	var candidateFuncs []framework.FunctionInterface
-	var candidateParamIdxs [][]int
+	var candidateTypes [][]*pgtypes.DoltgresType
 	for _, overload := range overloads {
-		params, argIdxs, ok := namedArgsToPositional(overload, n.ArgNames)
+		argIdxs, ok := mapArgsToParams(overload.AllParams, n.ArgNames, len(n.Exprs))
 		if !ok {
 			continue
 		}
-		fn, err := procedureOverloadFunction(ctx, typesCollection, overload)
+		fn, paramTypes, err := procedureOverloadFunction(ctx, typesCollection, overload)
 		if err != nil {
 			return nil, err
 		}
-		paramIdxs := make([]int, len(n.Exprs))
+		callOrderTypes := make([]*pgtypes.DoltgresType, len(n.Exprs))
 		for paramIdx, argIdx := range argIdxs {
 			if argIdx >= 0 {
-				paramIdxs[argIdx] = paramIdx
+				callOrderTypes[argIdx] = paramTypes[paramIdx]
 			}
 		}
-		candidates = append(candidates, candidate{params: params, argIdxs: argIdxs})
+		candidates = append(candidates, candidate{params: overload.AllParams, argIdxs: argIdxs})
 		candidateFuncs = append(candidateFuncs, fn)
-		candidateParamIdxs = append(candidateParamIdxs, paramIdxs)
+		candidateTypes = append(candidateTypes, callOrderTypes)
 	}
 
-	chosenIdx := 0
-	// A lone candidate does not need to be ranked, and compiling it gives a more descriptive error if it doesn't match
-	if len(candidates) != 1 {
-		matches, err := framework.BestMatchesForCallOrder(ctx, n.ProcedureName, n.Exprs, candidateFuncs, candidateParamIdxs)
-		if err != nil {
-			return nil, err
-		}
-		switch len(matches) {
-		case 0:
-			return nil, pgerror.Newf(pgcode.UndefinedFunction, "procedure %s does not exist", namedArgCallString(ctx, n))
-		case 1:
-			chosenIdx = matches[0]
-		default:
-			return nil, pgerror.Newf(pgcode.AmbiguousFunction, "procedure %s is not unique", namedArgCallString(ctx, n))
-		}
+	matches, err := framework.BestMatchesForCallOrder(ctx, n.ProcedureName, n.Exprs, candidateFuncs, candidateTypes)
+	if err != nil {
+		return nil, err
+	}
+	switch len(matches) {
+	case 0:
+		return nil, pgerror.Newf(pgcode.UndefinedFunction, "procedure %s does not exist", callString(ctx, n))
+	case 1:
+	default:
+		return nil, pgerror.Newf(pgcode.AmbiguousFunction, "procedure %s is not unique", callString(ctx, n))
 	}
 
-	chosen := candidates[chosenIdx]
-	args := make([]sql.Expression, len(chosen.argIdxs))
+	chosen := candidates[matches[0]]
+	var args []sql.Expression
 	for i, argIdx := range chosen.argIdxs {
+		if chosen.params[i].Mode == procedures.ParameterMode_OUT {
+			continue
+		}
 		if argIdx >= 0 {
-			args[i] = n.Exprs[argIdx]
+			args = append(args, n.Exprs[argIdx])
 			continue
 		}
 		defExpr, err := getDefaultExpr(ctx, a.Catalog, chosen.params[i].Default)
 		if err != nil {
 			return nil, err
 		}
-		args[i] = defExpr
+		args = append(args, defExpr)
 	}
 	overloadTree := framework.NewOverloads()
-	if err := overloadTree.Add(candidateFuncs[chosenIdx]); err != nil {
+	if err := overloadTree.Add(candidateFuncs[matches[0]]); err != nil {
 		return nil, err
 	}
 	return framework.NewCompiledFunction(ctx, n.ProcedureName, args, overloadTree, false), nil
 }
 
-// namedArgsToPositional maps the call's arguments onto the overload's input parameters. It returns the input
-// parameters, along with the index of the argument given for each one, or -1 when the parameter's default is used.
-// Returns false if the arguments do not fit the overload's parameters.
-func namedArgsToPositional(overload procedures.Procedure, argNames []string) ([]procedures.Parameter, []int, bool) {
-	var params []procedures.Parameter
-	for _, param := range overload.AllParams {
-		switch param.Mode {
-		case procedures.ParameterMode_IN, procedures.ParameterMode_INOUT, procedures.ParameterMode_VARIADIC:
-			params = append(params, param)
-		}
-	}
-	if len(argNames) > len(params) {
-		return nil, nil, false
+// mapArgsToParams returns the index of the argument given for each declared parameter, or -1 when the parameter's
+// default is used. The names are nil if all arguments are positional. Returns false if the arguments do not fit the
+// parameters.
+func mapArgsToParams(params []procedures.Parameter, argNames []string, argCount int) ([]int, bool) {
+	if argCount > len(params) {
+		return nil, false
 	}
 	argIdxs := make([]int, len(params))
 	for i := range argIdxs {
 		argIdxs[i] = -1
 	}
-	for argIdx, argName := range argNames {
+	for argIdx := 0; argIdx < argCount; argIdx++ {
 		paramIdx := argIdx
-		if len(argName) > 0 {
+		if argNames != nil && len(argNames[argIdx]) > 0 {
 			paramIdx = slices.IndexFunc(params, func(param procedures.Parameter) bool {
-				return param.Name == argName
+				return param.Name == argNames[argIdx]
 			})
 			if paramIdx == -1 || argIdxs[paramIdx] != -1 {
-				return nil, nil, false
+				return nil, false
 			}
 		}
 		argIdxs[paramIdx] = argIdx
 	}
 	for i, argIdx := range argIdxs {
-		if argIdx == -1 && len(params[i].Default) == 0 {
-			return nil, nil, false
+		// OUT parameters cannot have defaults, so they must always be given
+		if argIdx == -1 && (params[i].Mode == procedures.ParameterMode_OUT || len(params[i].Default) == 0) {
+			return nil, false
 		}
 	}
-	return params, argIdxs, true
+	return argIdxs, true
 }
 
-// namedArgCallString returns the procedure call as a string, using the argument names and types, for error messages.
-func namedArgCallString(ctx *sql.Context, n *pgnodes.Call) string {
+// callString returns the procedure call as a string, using any argument names and the argument types, for error messages.
+func callString(ctx *sql.Context, n *pgnodes.Call) string {
 	sb := strings.Builder{}
 	sb.WriteString(n.ProcedureName)
 	sb.WriteString("(")
@@ -271,7 +277,7 @@ func namedArgCallString(ctx *sql.Context, n *pgnodes.Call) string {
 		if i > 0 {
 			sb.WriteString(", ")
 		}
-		if len(n.ArgNames[i]) > 0 {
+		if n.ArgNames != nil && len(n.ArgNames[i]) > 0 {
 			sb.WriteString(n.ArgNames[i])
 			sb.WriteString(" => ")
 		}

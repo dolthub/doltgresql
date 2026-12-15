@@ -985,7 +985,7 @@ func (c *CompiledFunction) resolveOperator(ctx *sql.Context, argTypes []*pgtypes
 // resolveFunction resolves a function according to the rules defined by Postgres.
 // https://www.postgresql.org/docs/15/typeconv-func.html
 func (c *CompiledFunction) resolveFunction(ctx *sql.Context, argTypes []*pgtypes.DoltgresType, overloads []Overload) (overloadMatch, error) {
-	matches, err := c.bestOverloads(ctx, argTypes, overloads)
+	matches, err := c.bestOverloads(ctx, argTypes, overloads, true)
 	if err != nil || len(matches) != 1 {
 		// Either no overload matches, or the call is ambiguous
 		return overloadMatch{}, err
@@ -994,8 +994,9 @@ func (c *CompiledFunction) resolveFunction(ctx *sql.Context, argTypes []*pgtypes
 }
 
 // bestOverloads returns the overloads that best match the given argument types. An empty result means that no overload
-// accepts the arguments, while multiple results mean that the call is ambiguous.
-func (c *CompiledFunction) bestOverloads(ctx *sql.Context, argTypes []*pgtypes.DoltgresType, overloads []Overload) ([]overloadMatch, error) {
+// accepts the arguments, while multiple results mean that the call is ambiguous. When unknownMatchesText is true, then
+// `unknown` arguments are ranked as exact matches for `text` parameters.
+func (c *CompiledFunction) bestOverloads(ctx *sql.Context, argTypes []*pgtypes.DoltgresType, overloads []Overload, unknownMatchesText bool) ([]overloadMatch, error) {
 	// First we'll discard all overloads that do not have implicitly-convertible param types
 	compatibleOverloads, err := c.typeCompatibleOverloads(ctx, overloads, argTypes)
 	if err != nil {
@@ -1010,7 +1011,7 @@ func (c *CompiledFunction) bestOverloads(ctx *sql.Context, argTypes []*pgtypes.D
 	}
 
 	// Next rank the candidates by the number of params whose types match exactly
-	closestMatches := c.closestTypeMatches(argTypes, compatibleOverloads)
+	closestMatches := c.closestTypeMatches(argTypes, compatibleOverloads, unknownMatchesText)
 
 	// Now check again for exactly one match
 	if len(closestMatches) == 1 {
@@ -1089,14 +1090,14 @@ func (c *CompiledFunction) typeCompatibleOverloads(ctx *sql.Context, fnOverloads
 
 // closestTypeMatches returns the set of overload candidates that have the most exact type matches for the arg types
 // provided.
-func (*CompiledFunction) closestTypeMatches(argTypes []*pgtypes.DoltgresType, candidates []overloadMatch) []overloadMatch {
+func (*CompiledFunction) closestTypeMatches(argTypes []*pgtypes.DoltgresType, candidates []overloadMatch, unknownMatchesText bool) []overloadMatch {
 	matchCount := 0
 	var matches []overloadMatch
 	for _, cand := range candidates {
 		currentMatchCount := 0
 		for argIdx := range argTypes {
 			argType := cand.params.argTypes[argIdx]
-			if argTypes[argIdx].ID == argType.ID || (argTypes[argIdx].ID == pgtypes.Unknown.ID && argType.ID == pgtypes.Text.ID) {
+			if argTypes[argIdx].ID == argType.ID || (unknownMatchesText && argTypes[argIdx].ID == pgtypes.Unknown.ID && argType.ID == pgtypes.Text.ID) {
 				currentMatchCount++
 			}
 		}

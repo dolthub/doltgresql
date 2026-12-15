@@ -307,6 +307,107 @@ $$ LANGUAGE plpgsql;`,
 			},
 		},
 		{
+			Name: "CALL with placeholders for OUT parameters",
+			SetUpScript: []string{
+				`CREATE PROCEDURE p(x INT4, OUT answer INT4) LANGUAGE plpgsql AS $$ BEGIN answer := x + 1; END; $$;`,
+				`CREATE PROCEDURE lead(OUT answer INT4, x INT4) LANGUAGE plpgsql AS $$ BEGIN answer := COALESCE(answer, 0) + x + 1; END; $$;`,
+				`CREATE PROCEDURE s(x INT4, OUT answer INT4) LANGUAGE SQL AS $$ SELECT x + 1; $$;`,
+				`CREATE PROCEDURE m(x INT4, OUT a INT4, INOUT b TEXT, OUT c TEXT) LANGUAGE plpgsql AS $$ BEGIN a := x; b := b || '!'; c := 'c'; END; $$;`,
+				`CREATE PROCEDURE only_out(OUT answer INT4) LANGUAGE plpgsql AS $$ BEGIN answer := 3; END; $$;`,
+				`CREATE PROCEDURE df(x INT4, OUT answer INT4, y INT4 DEFAULT 5) LANGUAGE plpgsql AS $$ BEGIN answer := x + y; END; $$;`,
+				`CREATE PROCEDURE df(OUT answer INT4, x INT4 DEFAULT 5) LANGUAGE plpgsql AS $$ BEGIN answer := x; END; $$;`,
+				`CREATE PROCEDURE ov(x INT4, OUT a INT4) LANGUAGE plpgsql AS $$ BEGIN a := 1; END; $$;`,
+				`CREATE PROCEDURE ov(x INT8, OUT a TEXT) LANGUAGE plpgsql AS $$ BEGIN a := 'big'; END; $$;`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `CALL p(41, NULL);`,
+					Expected: []sql.Row{{42}},
+				},
+				{
+					Query:    `CALL p(answer => NULL, x => 41);`,
+					Expected: []sql.Row{{42}},
+				},
+				{
+					Query:    `CALL p(41, answer => NULL);`,
+					Expected: []sql.Row{{42}},
+				},
+				{
+					Query:    `CALL p($1::int, $2);`,
+					BindVars: []any{41, nil},
+					Expected: []sql.Row{{42}},
+				},
+				{ // Placeholders are never evaluated
+					Query:    `CALL p(41, 1/0);`,
+					Expected: []sql.Row{{42}},
+				},
+				{
+					Query:    `CALL lead(100, 41);`,
+					Expected: []sql.Row{{42}},
+				},
+				{
+					Query:    `CALL s(41, NULL);`,
+					Expected: []sql.Row{{42}},
+				},
+				{
+					Query:    `CALL s(answer => NULL, x => 41);`,
+					Expected: []sql.Row{{42}},
+				},
+				{
+					Query:    `CALL m(1, NULL, 'b', NULL);`,
+					Expected: []sql.Row{{1, "b!", "c"}},
+				},
+				{
+					Query:    `CALL m(c => NULL, b => 'b', a => NULL, x => 1);`,
+					Expected: []sql.Row{{1, "b!", "c"}},
+				},
+				{
+					Query:    `CALL only_out(NULL);`,
+					Expected: []sql.Row{{3}},
+				},
+				{
+					Query:    `CALL df(x => 1, answer => NULL, y => 3);`,
+					Expected: []sql.Row{{4}},
+				},
+				{
+					Query:    `CALL df(NULL);`,
+					Expected: []sql.Row{{5}},
+				},
+				{
+					Query:    `CALL ov(1, NULL);`,
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    `CALL ov(1, NULL::text);`,
+					Expected: []sql.Row{{"big"}},
+				},
+				{
+					Query:    `CALL ov(a => NULL, x => 1::bigint);`,
+					Expected: []sql.Row{{"big"}},
+				},
+				{
+					Query:       `CALL df(1, NULL);`,
+					ExpectedErr: `is not unique`,
+				},
+				{
+					Query:       `CALL p(41);`,
+					ExpectedErr: `procedure p(integer) does not exist`,
+				},
+				{
+					Query:       `CALL p(x => 41);`,
+					ExpectedErr: `procedure p(x => integer) does not exist`,
+				},
+				{
+					Query:       `CALL only_out();`,
+					ExpectedErr: `procedure only_out() does not exist`,
+				},
+				{
+					Query:       `CALL p(41, 'abc'::text);`,
+					ExpectedErr: `procedure p(integer, text) does not exist`,
+				},
+			},
+		},
+		{
 			Name: "named notation is not yet supported for function calls",
 			SetUpScript: []string{
 				`CREATE FUNCTION add_one(x INT4) RETURNS INT4 LANGUAGE SQL AS $$ SELECT x + 1; $$;`,

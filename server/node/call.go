@@ -93,6 +93,10 @@ func (c *Call) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(c.CachedSchema) > 1 {
+		// Multiple output parameters are returned as a single record, which has a column for each parameter
+		return sql.RowsToRowIter(cf.Unwrap(res)), nil
+	}
 	if c.CachedSchema != nil {
 		return sql.RowsToRowIter(sql.Row{res}), nil
 	}
