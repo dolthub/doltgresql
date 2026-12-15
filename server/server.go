@@ -48,7 +48,7 @@ import (
 // Version should have a new line that follows, else the formatter will fail the PR created by the release GH action
 
 const (
-	Version = "1.5.2"
+	Version = "1.5.5"
 
 	DefUserName         = "postres"
 	DefUserEmail        = "postgres@somewhere.com"
@@ -115,15 +115,6 @@ func runServer(ctx context.Context, cfg *servercfg.DoltgresConfig, dEnv *env.Dol
 	err = doltservercfg.ApplySystemVariables(sql.NewContextWithVariables(ctx, engineVars), ssCfg, engineVars.System)
 	if err != nil {
 		return nil, err
-	}
-
-	tlsConfig, err := doltservercfg.LoadTLSConfig(ssCfg)
-	if err != nil {
-		return nil, err
-	}
-
-	if tlsConfig != nil && len(tlsConfig.Certificates) > 0 {
-		certificate = tlsConfig.Certificates[0]
 	}
 
 	// We need a username and password for many SQL commands, so set defaults if they don't exist

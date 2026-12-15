@@ -17,12 +17,10 @@ package server
 import (
 	"context"
 	"encoding/base64"
-	goerrors "errors"
 	"fmt"
 	"io"
 	"os"
 	"regexp"
-	"runtime/debug"
 	"runtime/trace"
 	"strings"
 	"sync"
@@ -47,6 +45,7 @@ import (
 	"github.com/dolthub/doltgresql/core/typecollection"
 	"github.com/dolthub/doltgresql/server/ast"
 	"github.com/dolthub/doltgresql/server/auth"
+	"github.com/dolthub/doltgresql/server/backends"
 	pgexprs "github.com/dolthub/doltgresql/server/expression"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
@@ -189,12 +188,12 @@ func (h *DoltgresHandler) ComExecuteBound(ctx context.Context, conn *mysql.Conn,
 	}
 
 	err := h.doQuery(ctx, conn, query, nil, analyzedPlan, h.executeBoundPlan, callback, formatCodes)
-	if err != nil {
-		err = castSQLError(err)
-	}
-
 	if h.sel != nil {
 		h.sel.QueryCompleted(err == nil, time.Since(start))
+	}
+	if err != nil {
+		raisePanicError(err)
+		err = castSQLError(err)
 	}
 
 	return err
@@ -273,12 +272,12 @@ func (h *DoltgresHandler) ComQuery(ctx context.Context, c *mysql.Conn, query str
 	}
 
 	err := h.doQuery(ctx, c, query, parsed, nil, h.executeQuery, callback, nil)
-	if err != nil {
-		err = castSQLError(err)
-	}
-
 	if h.sel != nil {
 		h.sel.QueryCompleted(err == nil, time.Since(start))
+	}
+	if err != nil {
+		raisePanicError(err)
+		err = castSQLError(err)
 	}
 
 	return err
@@ -413,7 +412,7 @@ func (h *DoltgresHandler) convertBindParameters(ctx *sql.Context, types []uint32
 
 var queryLoggingRegex = regexp.MustCompile(`[\r\n\t ]+`)
 
-func (h *DoltgresHandler) doQuery(ctx context.Context, c *mysql.Conn, query string, parsed sqlparser.Statement, analyzedPlan sql.Node, queryExec QueryExecutor, callback func(*sql.Context, *Result) error, formatCodes []int16) error {
+func (h *DoltgresHandler) doQuery(ctx context.Context, c *mysql.Conn, query string, parsed sqlparser.Statement, analyzedPlan sql.Node, queryExec QueryExecutor, callback func(*sql.Context, *Result) error, formatCodes []int16) (err error) {
 	sqlCtx, err := h.NewContext(ctx, c, query)
 	if err != nil {
 		return err
@@ -446,6 +445,20 @@ func (h *DoltgresHandler) doQuery(ctx context.Context, c *mysql.Conn, query stri
 		return err
 	}
 	defer sqlCtx.ProcessList.EndQuery(sqlCtx)
+
+	// The statement may be canceled by the client, by another session, or by statement_timeout. In those cases, the
+	// statement's error is replaced with the reason for its cancellation.
+	timeout, err := statementTimeout(sqlCtx)
+	if err != nil {
+		return err
+	}
+	backend, _ := backends.Get(c.ConnectionID)
+	stmtCtx, endStatement := backend.BeginStatement(sqlCtx, timeout)
+	defer endStatement()
+	sqlCtx = sqlCtx.WithContext(stmtCtx)
+	defer func() {
+		err = backends.StatementError(stmtCtx, err)
+	}()
 
 	schema, rowIter, qFlags, err := queryExec(sqlCtx, query, parsed, analyzedPlan)
 	if err != nil {
@@ -502,6 +515,34 @@ func (h *DoltgresHandler) doQuery(ctx context.Context, c *mysql.Conn, query stri
 	}
 
 	return callback(sqlCtx, r)
+}
+
+// statementTimeout returns the session's statement_timeout, where zero means that there is no timeout.
+func statementTimeout(ctx *sql.Context) (time.Duration, error) {
+	val, err := ctx.GetSessionVariable(ctx, "statement_timeout")
+	if err != nil {
+		return 0, err
+	}
+	var ms int64
+	switch val := val.(type) {
+	case int64:
+		ms = val
+	case int32:
+		ms = int64(val)
+	case int:
+		ms = int64(val)
+	case int8:
+		ms = int64(val)
+	case int16:
+		ms = int64(val)
+	case uint64:
+		ms = int64(val)
+	case uint32:
+		ms = int64(val)
+	default:
+		return 0, errors.Errorf("unexpected type for statement_timeout: %T", val)
+	}
+	return time.Duration(ms) * time.Millisecond, nil
 }
 
 // QueryExecutor is a function that executes a query and returns the result as a schema and iterator. Either of
@@ -731,16 +772,11 @@ func closeResultIter(ctx *sql.Context, iter sql.RowIter, err *error) {
 func (h *DoltgresHandler) resultForDefaultIter(ctx *sql.Context, schema sql.Schema, iter sql.RowIter, callback func(*sql.Context, *Result) error, resultFields []pgproto3.FieldDescription, formatCodes []int16) (*Result, bool, error) {
 	defer trace.StartRegion(ctx, "DoltgresHandler.resultForDefaultIter").End()
 
-	// TODO: use errguard.Go instead?
+	// A recovered panic is reported to the client like an escaped panic; see raisePanicError.
 	pan2err := func(err *error) {
 		if HandlePanics {
-			if recoveredPanic := recover(); recoveredPanic != nil {
-				if err == nil {
-					*err = errors.Errorf("DoltgresHandler caught panic with nil error: %v: %s", recoveredPanic, debug.Stack())
-				} else {
-					// debug.Stack() here prints the stack trace of the original panic, not the lexical stack of this defer function
-					*err = goerrors.Join(*err, errors.Errorf("DoltgresHandler caught panic: %v: %s", recoveredPanic, debug.Stack()))
-				}
+			if r := recover(); r != nil {
+				*err = newRecoveredPanic(r)
 			}
 		}
 	}

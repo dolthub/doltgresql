@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/dolthub/doltgresql/postgres/parser/lex"
 	"github.com/dolthub/doltgresql/postgres/parser/parser"
 	"github.com/dolthub/doltgresql/server/ast"
 
@@ -110,7 +111,7 @@ func (p *PostgresParser) ParseOneWithOptions(ctx context.Context, query string, 
 }
 
 func (p *PostgresParser) QuoteIdentifier(identifier string) string {
-	return fmt.Sprintf(`"%s"`, strings.ReplaceAll(identifier, `"`, `""`))
+	return lex.QuoteIdent(identifier)
 }
 
 // PostgresFormatter is the sql.SchemaFormatter for the Postgres dialect.
@@ -225,7 +226,7 @@ func (p PostgresFormatter) FormatColumnDefault(ctx *sql.Context, def *sql.Column
 }
 
 func (p PostgresFormatter) QuoteIdentifier(identifier string) string {
-	return fmt.Sprintf(`"%s"`, strings.ReplaceAll(identifier, `"`, `""`))
+	return lex.QuoteIdent(identifier)
 }
 
 func (p PostgresFormatter) QuoteIdentifiers(ids []string) []string {

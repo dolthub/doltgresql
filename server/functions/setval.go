@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/cockroachdb/errors"
+	"github.com/dolthub/dolt/go/libraries/doltcore/branch_control"
 	"github.com/dolthub/dolt/go/libraries/doltcore/doltdb"
 	"github.com/dolthub/dolt/go/libraries/doltcore/sqle"
 	"github.com/dolthub/dolt/go/libraries/doltcore/sqle/dsess"
@@ -29,6 +30,7 @@ import (
 	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/core/id"
 	"github.com/dolthub/doltgresql/core/sequences"
+	"github.com/dolthub/doltgresql/postgres/parser/lex"
 	"github.com/dolthub/doltgresql/server/functions/framework"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
@@ -67,11 +69,16 @@ var setval_text_int64_boolean = framework.Function3{
 		}
 		newVal := val2.(int64)
 		autoAdvance := val3.(bool)
-		collection, err := core.GetSequencesCollectionFromContext(ctx, ctx.GetCurrentDatabase())
+		db, err := getDb(ctx)
 		if err != nil {
 			return nil, err
 		}
-		db, err := getDb(ctx)
+		// setval changes the sequence in the branch's working set, as well as the sequence tracker that's shared with
+		// other sessions, so it requires write permission on the branch before either is touched.
+		if err = dsess.CheckAccessForDb(ctx, db, branch_control.Permissions_Write); err != nil {
+			return nil, err
+		}
+		collection, err := core.GetSequencesCollectionFromContext(ctx, ctx.GetCurrentDatabase())
 		if err != nil {
 			return nil, err
 		}
@@ -143,21 +150,11 @@ var setval_text_int64_boolean = framework.Function3{
 	},
 }
 
+// ParseRelationBaseName returns the relation name from a possibly qualified relation name string, without any
+// identifier quotes. For example, passing in 'public."My.Table"' would return 'My.Table'.
 func ParseRelationBaseName(ctx *sql.Context, name string) (string, error) {
-	pathElems := strings.Split(name, ".")
-	var relation string
-	switch len(pathElems) {
-	case 1:
-		relation = pathElems[0]
-	case 2:
-		relation = pathElems[1]
-	case 3:
-		// database is not used atm
-		relation = pathElems[2]
-	default:
-		return "", errors.Errorf(`cannot parse relation: %s`, relation)
-	}
-	return strings.Trim(relation, `"`), nil
+	_, relation, err := ParseRelationName(ctx, name)
+	return relation, err
 }
 
 // sequenceFunctionNames are the functions whose first argument names a sequence. Postgres declares that argument as a
@@ -174,38 +171,41 @@ func IsSequenceFunction(name string) bool {
 	return ok
 }
 
-// ParseRelationName parses the schema and relation name from a relation name string, including trimming any
-// identifier quotes used in the name. If the schema is not specified, an empty string is returned.
-// For example, passing in 'public."MyTable"' would return 'public' and 'MyTable'.
+// ParseRelationName parses the schema and relation name from a relation name string, which may be qualified by a
+// schema and database. Quoted parts may contain dots, and are returned without their quotes. If the schema is not
+// specified, an empty string is returned. For example, passing in 'public."My.Table"' would return 'public' and
+// 'My.Table'.
 func ParseRelationName(ctx *sql.Context, name string) (schema string, relation string, err error) {
-	pathElems := strings.Split(name, ".")
-	switch len(pathElems) {
+	parts, err := lex.SplitQualifiedIdent(name)
+	if err != nil {
+		return "", "", err
+	}
+	switch len(parts) {
 	case 1:
-		schema = ""
-		relation = pathElems[0]
+		return "", parts[0], nil
 	case 2:
-		schema = pathElems[0]
-		relation = pathElems[1]
+		return parts[0], parts[1], nil
 	case 3:
 		// database is not used atm
-		schema = pathElems[1]
-		relation = pathElems[2]
+		return parts[1], parts[2], nil
 	default:
 		return "", "", errors.Errorf(`cannot parse relation: %s`, name)
 	}
-
-	// Trim any quotes from the schema and the relation name
-	schema = strings.Trim(schema, `"`)
-	relation = strings.Trim(relation, `"`)
-
-	return schema, relation, nil
 }
 
-func getSequenceTracker(ctx *sql.Context) (*sequences.SequenceTracker, error) {
+// getWritableSequenceTracker returns the sequence tracker for the current database, after checking that the user has
+// write permission on its branch. Advancing a sequence changes both the branch's working set and the tracker that's
+// shared with other sessions, so the check must come before either is touched.
+func getWritableSequenceTracker(ctx *sql.Context) (*sequences.SequenceTracker, error) {
 	sess := dsess.DSessFromSess(ctx.Session)
 	db, err := sess.Provider().Database(ctx, sess.GetCurrentDatabase())
 	if err != nil {
 		return nil, err
+	}
+	if sqlDb, ok := db.(dsess.SqlDatabase); ok {
+		if err = dsess.CheckAccessForDb(ctx, sqlDb, branch_control.Permissions_Write); err != nil {
+			return nil, err
+		}
 	}
 	globalStateProvider, ok := db.(globalstate.GlobalStateProvider)
 	if !ok {

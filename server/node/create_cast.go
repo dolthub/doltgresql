@@ -78,6 +78,9 @@ func (c *CreateCast) Resolved() bool {
 
 // RowIter implements the interface sql.ExecSourceRel.
 func (c *CreateCast) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, error) {
+	if err := core.CheckBranchWriteAccess(ctx, ""); err != nil {
+		return nil, err
+	}
 	castCollection, err := core.GetCastsCollectionFromContext(ctx, "")
 	if err != nil {
 		return nil, err

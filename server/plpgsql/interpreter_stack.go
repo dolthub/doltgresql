@@ -21,6 +21,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"gopkg.in/src-d/go-errors.v1"
 
+	"github.com/dolthub/doltgresql/postgres/parser/lex"
 	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
 	"github.com/dolthub/doltgresql/postgres/parser/pgerror"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
@@ -44,8 +45,8 @@ var ErrVariableNotFound = errors.NewKind("variable `%s` could not be found")
 // one. pg_query already stores declared names in this form, so normalizing every name we take from raw
 // source text is what puts both sides in the same alphabet.
 func NormalizeIdentifier(ident string) string {
-	if len(ident) >= 2 && strings.HasPrefix(ident, `"`) && strings.HasSuffix(ident, `"`) {
-		return strings.ReplaceAll(ident[1:len(ident)-1], `""`, `"`)
+	if unquoted, ok := lex.UnquoteIdent(ident); ok {
+		return unquoted
 	}
 	return strings.ToLower(ident)
 }
@@ -86,13 +87,6 @@ func isIdentifier(s string) bool {
 		}
 	}
 	return true
-}
-
-// QuoteIdentifier renders |name| so that it survives NormalizeIdentifier unchanged. Use it when building SQL
-// that refers to a variable whose declared name is already known, since that name may hold capitals that an
-// unquoted mention would fold away.
-func QuoteIdentifier(name string) string {
-	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
 // TriggerNewRecordName and TriggerOldRecordName are the names a trigger invocation supplies its row records
@@ -236,7 +230,7 @@ func (is *InterpreterStack) GetVariableWithError(name string) (InterpreterVariab
 		name = splitName[0]
 		// A field may be written as a quoted identifier (`blocker."id"`), which reaches us with its quotes
 		// still attached. Field lookup is case-insensitive here, so the quotes are all that need removing.
-		fieldName = strings.Trim(splitName[1], `"`)
+		fieldName, _ = lex.UnquoteIdent(splitName[1])
 	}
 	if iv := is.findVariable(name); iv != nil {
 		if len(fieldName) == 0 {

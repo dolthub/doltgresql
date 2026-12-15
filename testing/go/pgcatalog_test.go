@@ -424,6 +424,7 @@ func TestPgAuthid(t *testing.T) {
 					Expected: []sql.Row{
 						{"authid_role", "f", "t", "t", "f", "f", "f", "f", 10, nil},
 						{"authid_user", "f", "t", "f", "t", "t", "f", "f", -1, nil},
+						{"pg_signal_backend", "f", "t", "f", "f", "f", "f", "f", -1, nil},
 						{"postgres", "t", "t", "t", "t", "t", "f", "f", -1, nil},
 						{"public", "f", "t", "f", "f", "f", "f", "f", -1, nil},
 					},
@@ -434,7 +435,7 @@ func TestPgAuthid(t *testing.T) {
 				},
 				{ // Roles without a password store NULL
 					Query:    `SELECT rolname FROM pg_catalog.pg_authid WHERE rolpassword IS NULL ORDER BY rolname;`,
-					Expected: []sql.Row{{"authid_role"}, {"public"}},
+					Expected: []sql.Row{{"authid_role"}, {"pg_signal_backend"}, {"public"}},
 				},
 				{ // Different cases and quoted, so it fails
 					Query:       `SELECT * FROM "PG_catalog"."pg_authid";`,
@@ -446,7 +447,7 @@ func TestPgAuthid(t *testing.T) {
 				},
 				{ // Different cases but non-quoted, so it works
 					Query:    "SELECT rolname FROM PG_catalog.pg_AUTHID ORDER BY rolname;",
-					Expected: []sql.Row{{"authid_role"}, {"authid_user"}, {"postgres"}, {"public"}},
+					Expected: []sql.Row{{"authid_role"}, {"authid_user"}, {"pg_signal_backend"}, {"postgres"}, {"public"}},
 				},
 			},
 		},
@@ -1725,7 +1726,7 @@ func TestPgGroup(t *testing.T) {
 			Assertions: []ScriptTestAssertion{
 				{ // Roles that cannot log in are considered groups
 					Query:    `SELECT groname FROM "pg_catalog"."pg_group" ORDER BY groname;`,
-					Expected: []sql.Row{{"group_role"}, {"public"}},
+					Expected: []sql.Row{{"group_role"}, {"pg_signal_backend"}, {"public"}},
 				},
 				{ // grolist contains the OIDs of the group's members
 					Query:    `SELECT usename FROM pg_catalog.pg_user u JOIN pg_catalog.pg_group g ON g.groname = 'group_role' AND u.usesysid = ANY(g.grolist);`,
@@ -1733,7 +1734,7 @@ func TestPgGroup(t *testing.T) {
 				},
 				{ // grosysid matches the role's oid in pg_authid
 					Query:    `SELECT a.rolname FROM pg_catalog.pg_group g JOIN pg_catalog.pg_authid a ON g.grosysid = a.oid ORDER BY a.rolname;`,
-					Expected: []sql.Row{{"group_role"}, {"public"}},
+					Expected: []sql.Row{{"group_role"}, {"pg_signal_backend"}, {"public"}},
 				},
 				{ // Different cases and quoted, so it fails
 					Query:       `SELECT * FROM "PG_catalog"."pg_group";`,
@@ -1745,7 +1746,7 @@ func TestPgGroup(t *testing.T) {
 				},
 				{ // Different cases but non-quoted, so it works
 					Query:    "SELECT groname FROM PG_catalog.pg_GROUP ORDER BY groname;",
-					Expected: []sql.Row{{"group_role"}, {"public"}},
+					Expected: []sql.Row{{"group_role"}, {"pg_signal_backend"}, {"public"}},
 				},
 			},
 		},
@@ -2038,6 +2039,69 @@ func TestPgIndexes(t *testing.T) {
 				{ // Different cases but non-quoted, so it works
 					Query:    "SELECT indexname FROM PG_catalog.pg_INDEXES where schemaname='testschema' ORDER BY indexname;",
 					Expected: []sql.Row{{"my_index"}, {"testing2_pkey"}, {"testing_pkey"}, {"testing_v1_key"}},
+				},
+			},
+		},
+		{
+			// https://github.com/dolthub/doltgresql/issues/4074
+			Name: "index definitions quote identifiers and handle table names containing a dot",
+			SetUpScript: []string{
+				`CREATE TABLE public."w934.dot" (id integer PRIMARY KEY, a integer, n integer);`,
+				`CREATE UNIQUE INDEX u_idx ON public."w934.dot" (n);`,
+				`CREATE INDEX a_n_idx ON public."w934.dot" (a, n DESC);`,
+				`CREATE TABLE "W934Mixed" ("Id" integer PRIMARY KEY, "select" integer, "q""uote" integer);`,
+				`CREATE INDEX "Mixed_Idx" ON "W934Mixed" ("select", "q""uote");`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: `SELECT idx.relname, pg_catalog.pg_get_indexdef(i.indexrelid)
+  FROM pg_catalog.pg_index i
+  JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
+  JOIN pg_catalog.pg_class idx ON idx.oid = i.indexrelid
+  WHERE c.relname = 'w934.dot' ORDER BY 1;`,
+					Expected: []sql.Row{
+						{"a_n_idx", `CREATE INDEX a_n_idx ON public."w934.dot" USING btree (a, n DESC)`},
+						{"u_idx", `CREATE UNIQUE INDEX u_idx ON public."w934.dot" USING btree (n)`},
+						{"w934.dot_pkey", `CREATE UNIQUE INDEX "w934.dot_pkey" ON public."w934.dot" USING btree (id)`},
+					},
+				},
+				{
+					Query: `SELECT indexname, indexdef FROM pg_catalog.pg_indexes WHERE tablename = 'w934.dot' ORDER BY 1;`,
+					Expected: []sql.Row{
+						{"a_n_idx", `CREATE INDEX a_n_idx ON public."w934.dot" USING btree (a, n DESC)`},
+						{"u_idx", `CREATE UNIQUE INDEX u_idx ON public."w934.dot" USING btree (n)`},
+						{"w934.dot_pkey", `CREATE UNIQUE INDEX "w934.dot_pkey" ON public."w934.dot" USING btree (id)`},
+					},
+				},
+				{
+					Query:    `SELECT pg_get_indexdef('a_n_idx'::regclass::oid, 2, false);`,
+					Expected: []sql.Row{{"n"}},
+				},
+				{
+					Query: `SELECT indexname, indexdef FROM pg_catalog.pg_indexes WHERE tablename = 'W934Mixed' ORDER BY 1;`,
+					Expected: []sql.Row{
+						{"Mixed_Idx", `CREATE INDEX "Mixed_Idx" ON public."W934Mixed" USING btree ("select", "q""uote")`},
+						{"W934Mixed_pkey", `CREATE UNIQUE INDEX "W934Mixed_pkey" ON public."W934Mixed" USING btree ("Id")`},
+					},
+				},
+				{
+					Query: `SELECT pg_get_indexdef('"Mixed_Idx"'::regclass::oid);`,
+					Expected: []sql.Row{
+						{`CREATE INDEX "Mixed_Idx" ON public."W934Mixed" USING btree ("select", "q""uote")`},
+					},
+				},
+				{
+					// The rendered definition can be run again
+					Query:    `DROP INDEX "Mixed_Idx";`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CREATE INDEX "Mixed_Idx" ON public."W934Mixed" USING btree ("select", "q""uote");`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CREATE UNIQUE INDEX "w934.dot_n2" ON public."w934.dot" USING btree (n);`,
+					Expected: []sql.Row{},
 				},
 			},
 		},
@@ -3311,6 +3375,7 @@ func TestPgRoles(t *testing.T) {
 				{ // rolpassword is always masked, unlike pg_authid
 					Query: `SELECT rolname, rolsuper, rolinherit, rolcreaterole, rolcreatedb, rolcanlogin, rolreplication, rolconnlimit, rolpassword, rolvaliduntil, rolbypassrls, rolconfig FROM "pg_catalog"."pg_roles" ORDER BY rolname;`,
 					Expected: []sql.Row{
+						{"pg_signal_backend", "f", "t", "f", "f", "f", "f", -1, "********", nil, "f", nil},
 						{"postgres", "t", "t", "t", "t", "t", "f", -1, "********", nil, "f", nil},
 						{"public", "f", "t", "f", "f", "f", "f", -1, "********", nil, "f", nil},
 						{"roles_role", "f", "t", "f", "f", "f", "f", -1, "********", nil, "f", nil},
@@ -3331,7 +3396,7 @@ func TestPgRoles(t *testing.T) {
 				},
 				{ // Different cases but non-quoted, so it works
 					Query:    "SELECT rolname FROM PG_catalog.pg_ROLES ORDER BY rolname;",
-					Expected: []sql.Row{{"postgres"}, {"public"}, {"roles_role"}, {"roles_user"}},
+					Expected: []sql.Row{{"pg_signal_backend"}, {"postgres"}, {"public"}, {"roles_role"}, {"roles_user"}},
 				},
 			},
 		},
