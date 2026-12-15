@@ -25,9 +25,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/planbuilder"
 	"github.com/dolthub/go-mysql-server/sql/transform"
 
-	pgexpression "github.com/dolthub/doltgresql/server/expression"
 	"github.com/dolthub/doltgresql/server/functions/framework"
-	pgnode "github.com/dolthub/doltgresql/server/node"
 	pgtransform "github.com/dolthub/doltgresql/server/transform"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
@@ -131,10 +129,6 @@ func OptimizeFunctions(ctx *sql.Context, a *analyzer.Analyzer, node sql.Node, sc
 			// Under some conditions, there will be no quick-function replacement, but changing the Project node to include
 			// nested iterators is still a change we need to tell the transform functions about.
 			sameExprs = transform.NewTree
-			projectNode, err = splitNestedSRFs(ctx, projectNode)
-			if err != nil {
-				return nil, transform.SameTree, err
-			}
 			projectNode = projectNode.WithIncludesNestedIters(true)
 		}
 
@@ -189,43 +183,39 @@ func getDefaultExpr(ctx *sql.Context, c sql.Catalog, defExpr string) (sql.Expres
 	return parsedExpr, nil
 }
 
-// splitNestedSRFs handles set-returning functions nested inside the arguments of other set-returning functions, such
+// SplitNestedSRFs handles set-returning functions nested inside the arguments of other set-returning functions, such
 // as generate_series(1, generate_series(1, 3)). The Project's nested iterators only expand a single level, so every
-// level except the outermost is moved into a node.ProjectSet beneath the Project.
-func splitNestedSRFs(ctx *sql.Context, project *plan.Project) (*plan.Project, error) {
-	var levelCounts []int
+// level except the outermost is moved into its own Project beneath it. This must run before exec indexes are assigned.
+func SplitNestedSRFs(ctx *sql.Context, a *analyzer.Analyzer, node sql.Node, scope *plan.Scope, selector analyzer.RuleSelector, qFlags *sql.QueryFlags) (sql.Node, transform.TreeIdentity, error) {
+	return pgtransform.NodeWithOpaque(ctx, node, func(ctx *sql.Context, n sql.Node) (sql.Node, transform.TreeIdentity, error) {
+		project, ok := n.(*plan.Project)
+		if !ok {
+			return n, transform.SameTree, nil
+		}
+		return splitNestedSRFs(ctx, project)
+	})
+}
+
+// splitNestedSRFs splits a single Project for SplitNestedSRFs. Each lower level becomes a Project that passes through
+// the fields referenced above it, along with its set-returning functions, which the levels above read by name.
+func splitNestedSRFs(ctx *sql.Context, project *plan.Project) (sql.Node, transform.TreeIdentity, error) {
 	maxLevel := 0
 	for _, proj := range project.Projections {
-		maxLevel = max(maxLevel, countSRFLevels(proj, &levelCounts))
+		maxLevel = max(maxLevel, srfLevel(proj))
 	}
 	if maxLevel <= 1 {
-		return project, nil
-	}
-
-	// Rows evaluated above a ProjectSet have the values of every level up to and including it appended, in level order
-	offsetFromEnd := func(level int, idx int, evalLevel int) int {
-		offset := levelCounts[level] - idx
-		for l := level + 1; l < evalLevel; l++ {
-			offset += levelCounts[l]
-		}
-		return offset
+		return project, transform.SameTree, nil
 	}
 
 	levels := make([][]sql.Expression, maxLevel)
-	var rewrite func(expr sql.Expression, evalLevel int) (sql.Expression, error)
-	rewrite = func(expr sql.Expression, evalLevel int) (sql.Expression, error) {
+	var rewrite func(expr sql.Expression) (sql.Expression, error)
+	rewrite = func(expr sql.Expression) (sql.Expression, error) {
 		level := srfLevel(expr)
-		isSRF := isSetReturningExpr(expr)
-		childEvalLevel := evalLevel
-		if isSRF {
-			childEvalLevel = level
-		}
-		children := expr.Children()
-		if len(children) > 0 {
+		if children := expr.Children(); len(children) > 0 {
 			newChildren := make([]sql.Expression, len(children))
 			for i, child := range children {
 				var err error
-				if newChildren[i], err = rewrite(child, childEvalLevel); err != nil {
+				if newChildren[i], err = rewrite(child); err != nil {
 					return nil, err
 				}
 			}
@@ -234,52 +224,65 @@ func splitNestedSRFs(ctx *sql.Context, project *plan.Project) (*plan.Project, er
 				return nil, err
 			}
 		}
-		if !isSRF || level == maxLevel {
+		if !isSetReturningExpr(expr) || level == maxLevel {
 			return expr, nil
 		}
-		idx := len(levels[level])
-		levels[level] = append(levels[level], expr)
-		return pgexpression.NewProjectSetField(offsetFromEnd(level, idx, evalLevel), expr.Type(ctx), expr.String()), nil
+		name := expr.String()
+		levels[level] = append(levels[level], expression.NewAlias(ctx, name, expr))
+		return expression.NewGetField(0, expr.Type(ctx), name, true), nil
 	}
 
 	newProjections := make([]sql.Expression, len(project.Projections))
 	for i, proj := range project.Projections {
 		var err error
-		if newProjections[i], err = rewrite(proj, maxLevel); err != nil {
-			return nil, err
+		if newProjections[i], err = rewrite(proj); err != nil {
+			return nil, transform.SameTree, err
 		}
+	}
+
+	// Each level passes through every field referenced by the levels above it, other than those created at or above it
+	inners := make([]*plan.Project, maxLevel)
+	referenced := newProjections
+	created := make(map[string]struct{})
+	for level := maxLevel - 1; level >= 1; level-- {
+		for _, srf := range levels[level] {
+			created[srf.(*expression.Alias).Name()] = struct{}{}
+		}
+		var passthrough []sql.Expression
+		seen := make(map[string]struct{})
+		for _, expr := range referenced {
+			transform.InspectExpr(ctx, expr, func(ctx *sql.Context, e sql.Expression) bool {
+				if gf, ok := e.(*expression.GetField); ok {
+					if _, ok = created[gf.Name()]; !ok {
+						if _, ok = seen[gf.String()]; !ok {
+							seen[gf.String()] = struct{}{}
+							passthrough = append(passthrough, gf)
+						}
+					}
+				}
+				return false
+			})
+		}
+		inners[level] = plan.NewProject(ctx, append(passthrough, levels[level]...), nil)
+		referenced = append(referenced, levels[level]...)
 	}
 
 	child := project.Child
 	for level := 1; level < maxLevel; level++ {
-		child = pgnode.NewProjectSet(child, levels[level])
+		var err error
+		if child, err = inners[level].WithChildren(ctx, child); err != nil {
+			return nil, transform.SameTree, err
+		}
 	}
 	newProject, err := project.WithExpressions(ctx, newProjections...)
 	if err != nil {
-		return nil, err
+		return nil, transform.SameTree, err
 	}
 	newProject, err = newProject.WithChildren(ctx, child)
 	if err != nil {
-		return nil, err
+		return nil, transform.SameTree, err
 	}
-	return newProject.(*plan.Project), nil
-}
-
-// countSRFLevels returns srfLevel for the expression, while counting the set-returning functions found at each level.
-func countSRFLevels(expr sql.Expression, levelCounts *[]int) int {
-	childLevel := 0
-	for _, child := range expr.Children() {
-		childLevel = max(childLevel, countSRFLevels(child, levelCounts))
-	}
-	if !isSetReturningExpr(expr) {
-		return childLevel
-	}
-	level := childLevel + 1
-	for len(*levelCounts) <= level {
-		*levelCounts = append(*levelCounts, 0)
-	}
-	(*levelCounts)[level]++
-	return level
+	return newProject, transform.NewTree, nil
 }
 
 // srfLevel returns one more than the deepest level within the arguments of a set-returning function, or the deepest
