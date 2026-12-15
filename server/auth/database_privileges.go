@@ -15,6 +15,10 @@
 package auth
 
 import (
+	"strings"
+
+	"github.com/dolthub/dolt/go/libraries/doltcore/doltdb"
+
 	"github.com/dolthub/doltgresql/utils"
 )
 
@@ -40,8 +44,17 @@ func NewDatabasePrivileges() *DatabasePrivileges {
 	return &DatabasePrivileges{make(map[DatabasePrivilegeKey]DatabasePrivilegeValue)}
 }
 
+// NormalizeDatabaseName returns the name under which privileges on the given database are stored. Privileges belong to
+// a database rather than to one of its revisions, so any revision is removed. Database names are case-insensitive, so
+// the name is also lowercased.
+func NormalizeDatabaseName(name string) string {
+	baseName, _ := doltdb.SplitRevisionDbName(name)
+	return strings.ToLower(baseName)
+}
+
 // AddDatabasePrivilege adds the given database privilege to the global database.
 func AddDatabasePrivilege(key DatabasePrivilegeKey, privilege GrantedPrivilege, withGrantOption bool) {
+	key.Name = NormalizeDatabaseName(key.Name)
 	databasePrivilegeValue, ok := globalDatabase.databasePrivileges.Data[key]
 	if !ok {
 		databasePrivilegeValue = DatabasePrivilegeValue{
@@ -61,6 +74,7 @@ func AddDatabasePrivilege(key DatabasePrivilegeKey, privilege GrantedPrivilege, 
 
 // HasDatabasePrivilege checks whether the user has the given privilege on the associated database.
 func HasDatabasePrivilege(key DatabasePrivilegeKey, privilege Privilege) bool {
+	key.Name = NormalizeDatabaseName(key.Name)
 	return hasDatabasePrivilege(key, privilege, true)
 }
 
@@ -87,6 +101,7 @@ func hasDatabasePrivilege(key DatabasePrivilegeKey, privilege Privilege, allowSu
 // HasDatabasePrivilegeGrantOption checks whether the user has WITH GRANT OPTION for the given privilege on the associated
 // database. Returns the role that has WITH GRANT OPTION, or an invalid role if WITH GRANT OPTION is not available.
 func HasDatabasePrivilegeGrantOption(key DatabasePrivilegeKey, privilege Privilege) RoleID {
+	key.Name = NormalizeDatabaseName(key.Name)
 	return hasDatabasePrivilegeGrantOption(key, privilege, true)
 }
 
@@ -119,6 +134,7 @@ func hasDatabasePrivilegeGrantOption(key DatabasePrivilegeKey, privilege Privile
 // field contains a valid RoleID, then only the privilege associated with that granter is removed. Otherwise, the
 // privilege is completely removed for the grantee.
 func RemoveDatabasePrivilege(key DatabasePrivilegeKey, privilege GrantedPrivilege, grantOptionOnly bool) {
+	key.Name = NormalizeDatabaseName(key.Name)
 	if databasePrivilegeValue, ok := globalDatabase.databasePrivileges.Data[key]; ok {
 		if privilegeMap, ok := databasePrivilegeValue.Privileges[privilege.Privilege]; ok {
 			if grantOptionOnly {
@@ -203,9 +219,31 @@ func (sp *DatabasePrivileges) deserialize(version uint32, reader *utils.Reader) 
 				}
 				spv.Privileges[privilege] = grantedMap
 			}
+			// Names were stored as written in GRANT, so names that differ only by case or revision refer to the same
+			// database and are merged.
+			spv.Key.Name = NormalizeDatabaseName(spv.Key.Name)
+			if existing, ok := sp.Data[spv.Key]; ok {
+				mergePrivilegeMaps(existing.Privileges, spv.Privileges)
+				continue
+			}
 			sp.Data[spv.Key] = spv
 		}
 	default:
 		panic("unexpected version in DatabasePrivileges")
+	}
+}
+
+// mergePrivilegeMaps copies every granted privilege in |src| into |dst|. A privilege granted in both keeps its grant
+// option if either has it.
+func mergePrivilegeMaps(dst, src map[Privilege]map[GrantedPrivilege]bool) {
+	for privilege, grants := range src {
+		dstGrants, ok := dst[privilege]
+		if !ok {
+			dstGrants = make(map[GrantedPrivilege]bool, len(grants))
+			dst[privilege] = dstGrants
+		}
+		for grant, withGrantOption := range grants {
+			dstGrants[grant] = dstGrants[grant] || withGrantOption
+		}
 	}
 }
