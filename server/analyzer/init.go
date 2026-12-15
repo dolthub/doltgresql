@@ -61,7 +61,6 @@ const (
 	ruleId_SplitRowComparisons                                           // splitRowComparisons
 	ruleId_RemoveIdentityUpdates                                         // removeIdentityUpdates
 	ruleId_ValidateWhereBoolean                                          // validateWhereBoolean
-	ruleId_SplitNestedSRFs                                               // splitNestedSRFs
 )
 
 // Init adds additional rules to the analyzer to handle Doltgres-specific functionality.
@@ -115,7 +114,6 @@ func Init() {
 
 	analyzer.OnceAfterDefault = append(analyzer.OnceAfterDefault,
 		analyzer.Rule{Id: ruleId_ReplaceSerial, Apply: ReplaceSerial},
-		analyzer.Rule{Id: ruleId_SplitNestedSRFs, Apply: SplitNestedSRFs},
 		analyzer.Rule{Id: ruleId_ReplaceArithmeticExpressions, Apply: ReplaceArithmeticExpressions},
 		// Must run after GMS's unnestExistsSubqueries rule, so decorrelation gets a chance to see
 		// a bare *plan.ExistsSubquery before it's cast-wrapped.
