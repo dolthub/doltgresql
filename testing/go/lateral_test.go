@@ -197,3 +197,31 @@ ORDER BY sametable DESC, conname;`,
 		},
 	})
 }
+
+func TestRightJoinToSetReturningFunction(t *testing.T) {
+	RunScripts(t, []ScriptTest{
+		{
+			// https://github.com/dolthub/doltgresql/issues/4171
+			Name: "right join of a view or subquery to a set-returning function",
+			SetUpScript: []string{
+				`CREATE TABLE b (f1 BOOLEAN);`,
+				`CREATE VIEW v AS SELECT f1 AS vc0 FROM b;`,
+				`INSERT INTO b VALUES (FALSE);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT BOOL_AND(q0.vc0), BOOL_OR(q0.vc0) FROM (v AS q0 RIGHT JOIN GENERATE_SERIES(1, 2) AS q1(c0) ON TRUE);`,
+					Expected: []sql.Row{{"f", "f"}},
+				},
+				{
+					Query:    `SELECT * FROM (v AS q0 RIGHT JOIN GENERATE_SERIES(1, 2) AS q1(c0) ON TRUE) ORDER BY c0;`,
+					Expected: []sql.Row{{"f", 1}, {"f", 2}},
+				},
+				{
+					Query:    `SELECT q0.n, q1.c0 FROM (SELECT 7 AS n) AS q0 RIGHT JOIN GENERATE_SERIES(1, 2) AS q1(c0) ON q0.n = q1.c0 + 5 ORDER BY q1.c0;`,
+					Expected: []sql.Row{{nil, 1}, {7, 2}},
+				},
+			},
+		},
+	})
+}
