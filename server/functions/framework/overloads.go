@@ -18,8 +18,10 @@ import (
 	"strings"
 
 	"github.com/cockroachdb/errors"
+	"github.com/dolthub/go-mysql-server/sql"
 
 	"github.com/dolthub/doltgresql/core/casts"
+	"github.com/dolthub/doltgresql/core/id"
 	"github.com/dolthub/doltgresql/core/procedures"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
@@ -165,6 +167,43 @@ func (o *Overloads) ExactMatchForTypes(types ...*pgtypes.DoltgresType) (Function
 	key := keyForParamTypes(types)
 	fn, ok := o.ByParamType[key]
 	return fn, ok
+}
+
+// BestMatchesForCallOrder returns the indexes of the functions that best match the given arguments, for calls where each
+// function may receive the arguments in a different order. For every function, paramIdxs holds the index of the input
+// parameter that receives each argument. Parameters that do not receive an argument are not considered. An empty result
+// means that no function accepts the arguments, while multiple results mean that the call is ambiguous.
+func BestMatchesForCallOrder(ctx *sql.Context, name string, args []sql.Expression, functions []FunctionInterface, paramIdxs [][]int) ([]int, error) {
+	c := &CompiledFunction{Name: name, Arguments: args}
+	argTypes, err := c.analyzeParameters(ctx)
+	if err != nil {
+		return nil, err
+	}
+	overloads := make([]Overload, len(functions))
+	functionIdxs := make(map[id.Id]int, len(functions))
+	for i, function := range functions {
+		params := function.GetInputParameterTypes()
+		callOrderTypes := make([]*pgtypes.DoltgresType, len(args))
+		for argIdx, paramIdx := range paramIdxs[i] {
+			callOrderTypes[argIdx] = params[paramIdx]
+		}
+		overloads[i] = Overload{
+			function:   function,
+			paramTypes: callOrderTypes,
+			argTypes:   callOrderTypes,
+			variadic:   -1,
+		}
+		functionIdxs[function.InternalID()] = i
+	}
+	matches, err := c.bestOverloads(ctx, argTypes, overloads)
+	if err != nil {
+		return nil, err
+	}
+	matchIdxs := make([]int, len(matches))
+	for i, match := range matches {
+		matchIdxs[i] = functionIdxs[match.Function().InternalID()]
+	}
+	return matchIdxs, nil
 }
 
 // Overload is a single overload of a given function, used during evaluation to match the arguments provided

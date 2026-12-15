@@ -15,7 +15,6 @@
 package analyzer
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -151,8 +150,9 @@ func procedureOverloadFunction(ctx *sql.Context, typesCollection *typecollection
 	}, nil
 }
 
-// compileNamedArgCall resolves a CALL that uses named arguments. Overloads are grouped by how the arguments map onto
-// their parameters, and each group is resolved by argument type like a positional call.
+// compileNamedArgCall resolves a CALL that uses named arguments. Overloads may receive the arguments in different
+// orders, so they're all compared using the order that the arguments were given in, and only the chosen overload has its
+// arguments rearranged into a positional call.
 func compileNamedArgCall(
 	ctx *sql.Context,
 	a *analyzer.Analyzer,
@@ -160,74 +160,68 @@ func compileNamedArgCall(
 	n *pgnodes.Call,
 	overloads []procedures.Procedure,
 ) (*framework.CompiledFunction, error) {
-	type overloadGroup struct {
-		params    []procedures.Parameter
-		argIdxs   []int
-		overloads []procedures.Procedure
+	type candidate struct {
+		params  []procedures.Parameter
+		argIdxs []int
 	}
-	var groups []*overloadGroup
-	groupsByKey := make(map[string]*overloadGroup)
+	var candidates []candidate
+	var candidateFuncs []framework.FunctionInterface
+	var candidateParamIdxs [][]int
 	for _, overload := range overloads {
 		params, argIdxs, ok := namedArgsToPositional(overload, n.ArgNames)
 		if !ok {
 			continue
 		}
-		key := argMappingKey(params, argIdxs)
-		group, ok := groupsByKey[key]
-		if !ok {
-			group = &overloadGroup{params: params, argIdxs: argIdxs}
-			groupsByKey[key] = group
-			groups = append(groups, group)
+		fn, err := procedureOverloadFunction(ctx, typesCollection, overload)
+		if err != nil {
+			return nil, err
 		}
-		group.overloads = append(group.overloads, overload)
-	}
-
-	var resolved []*framework.CompiledFunction
-	var firstCandidate *framework.CompiledFunction
-	for _, group := range groups {
-		args := make([]sql.Expression, len(group.argIdxs))
-		for i, argIdx := range group.argIdxs {
+		paramIdxs := make([]int, len(n.Exprs))
+		for paramIdx, argIdx := range argIdxs {
 			if argIdx >= 0 {
-				args[i] = n.Exprs[argIdx]
-				continue
-			}
-			defExpr, err := getDefaultExpr(ctx, a.Catalog, group.params[i].Default)
-			if err != nil {
-				return nil, err
-			}
-			args[i] = defExpr
-		}
-		overloadTree := framework.NewOverloads()
-		for _, overload := range group.overloads {
-			fn, err := procedureOverloadFunction(ctx, typesCollection, overload)
-			if err != nil {
-				return nil, err
-			}
-			if err = overloadTree.Add(fn); err != nil {
-				return nil, err
+				paramIdxs[argIdx] = paramIdx
 			}
 		}
-		compiledFunction := framework.NewCompiledFunction(ctx, n.ProcedureName, args, overloadTree, false)
-		if firstCandidate == nil {
-			firstCandidate = compiledFunction
+		candidates = append(candidates, candidate{params: params, argIdxs: argIdxs})
+		candidateFuncs = append(candidateFuncs, fn)
+		candidateParamIdxs = append(candidateParamIdxs, paramIdxs)
+	}
+
+	chosenIdx := 0
+	// A lone candidate does not need to be ranked, and compiling it gives a more descriptive error if it doesn't match
+	if len(candidates) != 1 {
+		matches, err := framework.BestMatchesForCallOrder(ctx, n.ProcedureName, n.Exprs, candidateFuncs, candidateParamIdxs)
+		if err != nil {
+			return nil, err
 		}
-		if compiledFunction.StashedError() == nil {
-			resolved = append(resolved, compiledFunction)
+		switch len(matches) {
+		case 0:
+			return nil, pgerror.Newf(pgcode.UndefinedFunction, "procedure %s does not exist", namedArgCallString(ctx, n))
+		case 1:
+			chosenIdx = matches[0]
+		default:
+			return nil, pgerror.Newf(pgcode.AmbiguousFunction, "procedure %s is not unique", namedArgCallString(ctx, n))
 		}
 	}
 
-	switch len(resolved) {
-	case 0:
-		if len(groups) == 1 {
-			// The stashed error from the only candidate group is more descriptive than a generic one
-			return firstCandidate, nil
+	chosen := candidates[chosenIdx]
+	args := make([]sql.Expression, len(chosen.argIdxs))
+	for i, argIdx := range chosen.argIdxs {
+		if argIdx >= 0 {
+			args[i] = n.Exprs[argIdx]
+			continue
 		}
-		return nil, pgerror.Newf(pgcode.UndefinedFunction, "procedure %s does not exist", namedArgCallString(ctx, n))
-	case 1:
-		return resolved[0], nil
-	default:
-		return nil, pgerror.Newf(pgcode.AmbiguousFunction, "procedure %s is not unique", namedArgCallString(ctx, n))
+		defExpr, err := getDefaultExpr(ctx, a.Catalog, chosen.params[i].Default)
+		if err != nil {
+			return nil, err
+		}
+		args[i] = defExpr
 	}
+	overloadTree := framework.NewOverloads()
+	if err := overloadTree.Add(candidateFuncs[chosenIdx]); err != nil {
+		return nil, err
+	}
+	return framework.NewCompiledFunction(ctx, n.ProcedureName, args, overloadTree, false), nil
 }
 
 // namedArgsToPositional maps the call's arguments onto the overload's input parameters. It returns the input
@@ -266,19 +260,6 @@ func namedArgsToPositional(overload procedures.Procedure, argNames []string) ([]
 		}
 	}
 	return params, argIdxs, true
-}
-
-// argMappingKey returns a key that is equal for overloads that receive the same arguments in the same positions.
-func argMappingKey(params []procedures.Parameter, argIdxs []int) string {
-	sb := strings.Builder{}
-	for i, argIdx := range argIdxs {
-		if argIdx >= 0 {
-			fmt.Fprintf(&sb, "%d,", argIdx)
-		} else {
-			fmt.Fprintf(&sb, "%q,", params[i].Default)
-		}
-	}
-	return sb.String()
 }
 
 // namedArgCallString returns the procedure call as a string, using the argument names and types, for error messages.

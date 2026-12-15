@@ -245,6 +245,68 @@ $$ LANGUAGE plpgsql;`,
 			},
 		},
 		{
+			Name: "named notation ranks overloads with different parameter orders",
+			SetUpScript: []string{
+				`CREATE TABLE t (id SERIAL PRIMARY KEY, v TEXT);`,
+				`CREATE PROCEDURE p(a INT4, b INT4) LANGUAGE SQL AS $$ INSERT INTO t (v) VALUES ('p int ' || a::text || ' ' || b::text); $$;`,
+				`CREATE PROCEDURE p(b INT8, a INT8) LANGUAGE SQL AS $$ INSERT INTO t (v) VALUES ('p bigint ' || a::text || ' ' || b::text); $$;`,
+				// Same as above, but declared in the opposite order
+				`CREATE PROCEDURE q(b INT8, a INT8) LANGUAGE SQL AS $$ INSERT INTO t (v) VALUES ('q bigint ' || a::text || ' ' || b::text); $$;`,
+				`CREATE PROCEDURE q(a INT4, b INT4) LANGUAGE SQL AS $$ INSERT INTO t (v) VALUES ('q int ' || a::text || ' ' || b::text); $$;`,
+				// Parameters that use their defaults do not affect which overload is chosen
+				`CREATE PROCEDURE d(a INT4, x INT4 DEFAULT 7) LANGUAGE SQL AS $$ INSERT INTO t (v) VALUES ('d int ' || a::text || ' ' || x::text); $$;`,
+				`CREATE PROCEDURE d(y TEXT DEFAULT 'y', a INT8 DEFAULT 0) LANGUAGE SQL AS $$ INSERT INTO t (v) VALUES ('d bigint ' || a::text || ' ' || y); $$;`,
+				// Each overload is an exact match for one of the arguments
+				`CREATE PROCEDURE tie(a INT4, b INT8) LANGUAGE SQL AS $$ INSERT INTO t (v) VALUES ('tie 1'); $$;`,
+				`CREATE PROCEDURE tie(b INT4, c TEXT DEFAULT 'c', a INT8 DEFAULT 0) LANGUAGE SQL AS $$ INSERT INTO t (v) VALUES ('tie 2'); $$;`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `CALL p(a => 1::int, b => 2::int);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL p(b => 4::int, a => 3::int);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL p(a => 5::bigint, b => 6::bigint);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL p(a => 7::bigint, b => 8::int);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL q(a => 1::int, b => 2::int);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL d(a => 1::int);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CALL d(a => 2::bigint);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:       `CALL tie(a => 1::int, b => 2::int);`,
+					ExpectedErr: "procedure tie(a => integer, b => integer) is not unique",
+				},
+				{
+					Query:       `CALL p(a => true, b => false);`,
+					ExpectedErr: "procedure p(a => boolean, b => boolean) does not exist",
+				},
+				{
+					Query: `SELECT v FROM t ORDER BY id;`,
+					Expected: []sql.Row{
+						{"p int 1 2"}, {"p int 3 4"}, {"p bigint 5 6"}, {"p bigint 7 8"},
+						{"q int 1 2"}, {"d int 1 7"}, {"d bigint 2 y"},
+					},
+				},
+			},
+		},
+		{
 			Name: "named notation is not yet supported for function calls",
 			SetUpScript: []string{
 				`CREATE FUNCTION add_one(x INT4) RETURNS INT4 LANGUAGE SQL AS $$ SELECT x + 1; $$;`,
