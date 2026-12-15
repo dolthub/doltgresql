@@ -26,9 +26,14 @@ type DefaultPrivileges struct {
 }
 
 // DefaultPrivilegeKey identifies the context for a set of default privileges:
-// the owner role, the optional schema scope, and the object type.
+// the owner role, the database, the optional schema scope, and the object type.
 type DefaultPrivilegeKey struct {
-	OwnerRole  RoleID
+	OwnerRole RoleID
+	// Database is the database whose new objects receive the default privileges, as returned by
+	// NormalizeDatabaseName. As in Postgres, ALTER DEFAULT PRIVILEGES applies only to the current database. An empty
+	// Database only exists for default privileges read from an auth database written before they were scoped to a
+	// database, which never apply.
+	Database   string
 	Schema     string          // empty = applicable to any schema
 	ObjectType PrivilegeObject // TABLE, SEQUENCE, FUNCTION, SCHEMA, TYPE
 }
@@ -52,6 +57,7 @@ func NewDefaultPrivileges() *DefaultPrivileges {
 
 // AddDefaultPrivilege adds a default privilege entry to the global database.
 func AddDefaultPrivilege(key DefaultPrivilegeKey, grantee RoleID, privilege GrantedPrivilege, withGrantOption bool) {
+	key.Database = NormalizeDatabaseName(key.Database)
 	dpv, ok := globalDatabase.defaultPrivileges.Data[key]
 	if !ok {
 		dpv = DefaultPrivilegeValue{
@@ -80,6 +86,7 @@ func AddDefaultPrivilege(key DefaultPrivilegeKey, grantee RoleID, privilege Gran
 // RemoveDefaultPrivilege removes a default privilege entry from the global database.
 // If grantOptionOnly is true, only the WITH GRANT OPTION flag is revoked.
 func RemoveDefaultPrivilege(key DefaultPrivilegeKey, grantee RoleID, privilege GrantedPrivilege, grantOptionOnly bool) {
+	key.Database = NormalizeDatabaseName(key.Database)
 	dpv, ok := globalDatabase.defaultPrivileges.Data[key]
 	if !ok {
 		builtIn := builtInDefaultGrantees(key)
@@ -239,10 +246,14 @@ func GetAllDefaultPrivileges() []DefaultPrivilegeValue {
 
 // ApplyDefaultPrivilegesForNewTable applies any matching default privileges to a newly created table.
 // Returns whether any privileges were added. Must be called under LockWrite.
-func ApplyDefaultPrivilegesForNewTable(ownerRoleID RoleID, schemaName, tableName string) bool {
+func ApplyDefaultPrivilegesForNewTable(ownerRoleID RoleID, database, schemaName, tableName string) bool {
+	database = NormalizeDatabaseName(database)
+	if len(database) == 0 {
+		return false
+	}
 	applied := false
 	for key, dpv := range globalDatabase.defaultPrivileges.Data {
-		if key.OwnerRole != ownerRoleID || key.ObjectType != PrivilegeObject_TABLE {
+		if key.OwnerRole != ownerRoleID || key.Database != database || key.ObjectType != PrivilegeObject_TABLE {
 			continue
 		}
 		if key.Schema != "" && key.Schema != schemaName {
@@ -253,8 +264,9 @@ func ApplyDefaultPrivilegesForNewTable(ownerRoleID RoleID, schemaName, tableName
 				for grantedPriv, withGrantOption := range privilegeMap {
 					applied = true
 					AddTablePrivilege(TablePrivilegeKey{
-						Role:  granteeID,
-						Table: doltdb.TableName{Name: tableName, Schema: schemaName},
+						Role:     granteeID,
+						Database: database,
+						Table:    doltdb.TableName{Name: tableName, Schema: schemaName},
 					}, grantedPriv, withGrantOption)
 				}
 			}
@@ -265,10 +277,14 @@ func ApplyDefaultPrivilegesForNewTable(ownerRoleID RoleID, schemaName, tableName
 
 // ApplyDefaultPrivilegesForNewSequence applies any matching default privileges to a newly created sequence.
 // Returns whether any privileges were added. Must be called under LockWrite.
-func ApplyDefaultPrivilegesForNewSequence(ownerRoleID RoleID, schemaName, seqName string) bool {
+func ApplyDefaultPrivilegesForNewSequence(ownerRoleID RoleID, database, schemaName, seqName string) bool {
+	database = NormalizeDatabaseName(database)
+	if len(database) == 0 {
+		return false
+	}
 	applied := false
 	for key, dpv := range globalDatabase.defaultPrivileges.Data {
-		if key.OwnerRole != ownerRoleID || key.ObjectType != PrivilegeObject_SEQUENCE {
+		if key.OwnerRole != ownerRoleID || key.Database != database || key.ObjectType != PrivilegeObject_SEQUENCE {
 			continue
 		}
 		if key.Schema != "" && key.Schema != schemaName {
@@ -279,9 +295,10 @@ func ApplyDefaultPrivilegesForNewSequence(ownerRoleID RoleID, schemaName, seqNam
 				for grantedPriv, withGrantOption := range privilegeMap {
 					applied = true
 					AddSequencePrivilege(SequencePrivilegeKey{
-						Role:   granteeID,
-						Schema: schemaName,
-						Name:   seqName,
+						Role:     granteeID,
+						Database: database,
+						Schema:   schemaName,
+						Name:     seqName,
 					}, grantedPriv, withGrantOption)
 				}
 			}
@@ -292,25 +309,30 @@ func ApplyDefaultPrivilegesForNewSequence(ownerRoleID RoleID, schemaName, seqNam
 
 // ApplyDefaultPrivilegesForNewRoutine applies any matching default privileges to a newly created function or procedure.
 // Returns whether any privileges were added. Must be called under LockWrite.
-func ApplyDefaultPrivilegesForNewRoutine(ownerRoleID RoleID, schemaName, routineName string) bool {
+func ApplyDefaultPrivilegesForNewRoutine(ownerRoleID RoleID, database, schemaName, routineName string) bool {
+	database = NormalizeDatabaseName(database)
+	if len(database) == 0 {
+		return false
+	}
 	applied := false
-	globalKey := DefaultPrivilegeKey{OwnerRole: ownerRoleID, ObjectType: PrivilegeObject_FUNCTION}
+	globalKey := DefaultPrivilegeKey{OwnerRole: ownerRoleID, Database: database, ObjectType: PrivilegeObject_FUNCTION}
 	if _, ok := globalDatabase.defaultPrivileges.Data[globalKey]; !ok {
 		for granteeID, granteeValue := range builtInDefaultGrantees(globalKey) {
 			for _, privilegeMap := range granteeValue.Privileges {
 				for grantedPriv, withGrantOption := range privilegeMap {
 					applied = true
 					AddRoutinePrivilege(RoutinePrivilegeKey{
-						Role:   granteeID,
-						Schema: schemaName,
-						Name:   routineName,
+						Role:     granteeID,
+						Database: database,
+						Schema:   schemaName,
+						Name:     routineName,
 					}, grantedPriv, withGrantOption)
 				}
 			}
 		}
 	}
 	for key, dpv := range globalDatabase.defaultPrivileges.Data {
-		if key.OwnerRole != ownerRoleID || key.ObjectType != PrivilegeObject_FUNCTION {
+		if key.OwnerRole != ownerRoleID || key.Database != database || key.ObjectType != PrivilegeObject_FUNCTION {
 			continue
 		}
 		if key.Schema != "" && key.Schema != schemaName {
@@ -321,9 +343,10 @@ func ApplyDefaultPrivilegesForNewRoutine(ownerRoleID RoleID, schemaName, routine
 				for grantedPriv, withGrantOption := range privilegeMap {
 					applied = true
 					AddRoutinePrivilege(RoutinePrivilegeKey{
-						Role:   granteeID,
-						Schema: schemaName,
-						Name:   routineName,
+						Role:     granteeID,
+						Database: database,
+						Schema:   schemaName,
+						Name:     routineName,
 					}, grantedPriv, withGrantOption)
 				}
 			}
@@ -359,6 +382,8 @@ func (dp *DefaultPrivileges) serialize(writer *utils.Writer) {
 		writer.Uint64(uint64(value.Key.OwnerRole))
 		writer.String(value.Key.Schema)
 		writer.Uint8(uint8(value.Key.ObjectType))
+		// Version 4
+		writer.String(value.Key.Database)
 		writer.Uint64(uint64(len(value.Grantees)))
 		for _, granteeValue := range value.Grantees {
 			writer.Uint64(uint64(granteeValue.Grantee))
@@ -381,7 +406,7 @@ func (dp *DefaultPrivileges) deserialize(version uint32, reader *utils.Reader) {
 	switch version {
 	case 0:
 	case 1:
-	case 2, 3:
+	case 2, 3, 4:
 		dataCount := reader.Uint64()
 		for i := uint64(0); i < dataCount; i++ {
 			dpv := DefaultPrivilegeValue{
@@ -390,6 +415,9 @@ func (dp *DefaultPrivileges) deserialize(version uint32, reader *utils.Reader) {
 			dpv.Key.OwnerRole = RoleID(reader.Uint64())
 			dpv.Key.Schema = reader.String()
 			dpv.Key.ObjectType = PrivilegeObject(reader.Uint8())
+			if version >= 4 {
+				dpv.Key.Database = reader.String()
+			}
 			granteeCount := reader.Uint64()
 			for j := uint64(0); j < granteeCount; j++ {
 				granteeValue := DefaultPrivilegeGranteeValue{
@@ -415,6 +443,6 @@ func (dp *DefaultPrivileges) deserialize(version uint32, reader *utils.Reader) {
 			dp.Data[dpv.Key] = dpv
 		}
 	default:
-		panic("unexpected version in SequencePrivileges")
+		panic("unexpected version in DefaultPrivileges")
 	}
 }

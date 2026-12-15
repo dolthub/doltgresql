@@ -25,8 +25,12 @@ type SchemaPrivileges struct {
 
 // SchemaPrivilegeKey points to a specific schema object.
 type SchemaPrivilegeKey struct {
-	Role   RoleID
-	Schema string
+	Role RoleID
+	// Database is the database containing the schema, as returned by NormalizeDatabaseName. An empty Database only
+	// exists for privileges read from an auth database written before privileges were scoped to a database, which never
+	// match any schema.
+	Database string
+	Schema   string
 }
 
 // SchemaPrivilegeValue is the value associated with the SchemaPrivilegeKey.
@@ -42,6 +46,7 @@ func NewSchemaPrivileges() *SchemaPrivileges {
 
 // AddSchemaPrivilege adds the given schema privilege to the global database.
 func AddSchemaPrivilege(key SchemaPrivilegeKey, privilege GrantedPrivilege, withGrantOption bool) {
+	key.Database = NormalizeDatabaseName(key.Database)
 	schemaPrivilegeValue, ok := globalDatabase.schemaPrivileges.Data[key]
 	if !ok {
 		schemaPrivilegeValue = SchemaPrivilegeValue{
@@ -61,12 +66,17 @@ func AddSchemaPrivilege(key SchemaPrivilegeKey, privilege GrantedPrivilege, with
 
 // HasSchemaPrivilege checks whether the user has the given privilege on the associated schema.
 func HasSchemaPrivilege(key SchemaPrivilegeKey, privilege Privilege) bool {
+	key.Database = NormalizeDatabaseName(key.Database)
 	return hasSchemaPrivilege(key, privilege, true)
 }
 
 func hasSchemaPrivilege(key SchemaPrivilegeKey, privilege Privilege, allowSuperuser bool) bool {
 	if allowSuperuser && IsSuperUser(key.Role) {
 		return true
+	}
+	if len(key.Database) == 0 {
+		// Legacy privileges, which have no database, grant nothing until they're migrated
+		return false
 	}
 	if schemaPrivilegeValue, ok := globalDatabase.schemaPrivileges.Data[key]; ok {
 		if privilegeMap, ok := schemaPrivilegeValue.Privileges[privilege]; ok && len(privilegeMap) > 0 {
@@ -75,8 +85,9 @@ func hasSchemaPrivilege(key SchemaPrivilegeKey, privilege Privilege, allowSuperu
 	}
 	for _, group := range GetAllGroupsWithMember(key.Role, true) {
 		if hasSchemaPrivilege(SchemaPrivilegeKey{
-			Role:   group,
-			Schema: key.Schema,
+			Role:     group,
+			Database: key.Database,
+			Schema:   key.Schema,
 		}, privilege, false) {
 			return true
 		}
@@ -87,12 +98,17 @@ func hasSchemaPrivilege(key SchemaPrivilegeKey, privilege Privilege, allowSuperu
 // HasSchemaPrivilegeGrantOption checks whether the user has WITH GRANT OPTION for the given privilege on the associated
 // schema. Returns the role that has WITH GRANT OPTION, or an invalid role if WITH GRANT OPTION is not available.
 func HasSchemaPrivilegeGrantOption(key SchemaPrivilegeKey, privilege Privilege) RoleID {
+	key.Database = NormalizeDatabaseName(key.Database)
 	return hasSchemaPrivilegeGrantOption(key, privilege, true)
 }
 
 func hasSchemaPrivilegeGrantOption(key SchemaPrivilegeKey, privilege Privilege, allowSuperuser bool) RoleID {
 	if allowSuperuser && IsSuperUser(key.Role) {
 		return key.Role
+	}
+	if len(key.Database) == 0 {
+		// Legacy privileges, which have no database, grant nothing until they're migrated
+		return 0
 	}
 	if schemaPrivilegeValue, ok := globalDatabase.schemaPrivileges.Data[key]; ok {
 		if privilegeMap, ok := schemaPrivilegeValue.Privileges[privilege]; ok {
@@ -105,8 +121,9 @@ func hasSchemaPrivilegeGrantOption(key SchemaPrivilegeKey, privilege Privilege, 
 	}
 	for _, group := range GetAllGroupsWithMember(key.Role, true) {
 		if returnedID := hasSchemaPrivilegeGrantOption(SchemaPrivilegeKey{
-			Role:   group,
-			Schema: key.Schema,
+			Role:     group,
+			Database: key.Database,
+			Schema:   key.Schema,
 		}, privilege, false); returnedID.IsValid() {
 			return returnedID
 		}
@@ -119,6 +136,7 @@ func hasSchemaPrivilegeGrantOption(key SchemaPrivilegeKey, privilege Privilege, 
 // field contains a valid RoleID, then only the privilege associated with that granter is removed. Otherwise, the
 // privilege is completely removed for the grantee.
 func RemoveSchemaPrivilege(key SchemaPrivilegeKey, privilege GrantedPrivilege, grantOptionOnly bool) {
+	key.Database = NormalizeDatabaseName(key.Database)
 	if schemaPrivilegeValue, ok := globalDatabase.schemaPrivileges.Data[key]; ok {
 		if privilegeMap, ok := schemaPrivilegeValue.Privileges[privilege.Privilege]; ok {
 			if grantOptionOnly {
@@ -162,6 +180,8 @@ func (sp *SchemaPrivileges) serialize(writer *utils.Writer) {
 		// Write the key
 		writer.Uint64(uint64(value.Key.Role))
 		writer.String(value.Key.Schema)
+		// Version 4
+		writer.String(value.Key.Database)
 		// Write the total number of privileges
 		writer.Uint64(uint64(len(value.Privileges)))
 		for privilege, privilegeMap := range value.Privileges {
@@ -180,7 +200,7 @@ func (sp *SchemaPrivileges) serialize(writer *utils.Writer) {
 func (sp *SchemaPrivileges) deserialize(version uint32, reader *utils.Reader) {
 	sp.Data = make(map[SchemaPrivilegeKey]SchemaPrivilegeValue)
 	switch version {
-	case 0, 1, 2, 3:
+	case 0, 1, 2, 3, 4:
 		// Read the total number of values
 		dataCount := reader.Uint64()
 		for dataIdx := uint64(0); dataIdx < dataCount; dataIdx++ {
@@ -188,6 +208,9 @@ func (sp *SchemaPrivileges) deserialize(version uint32, reader *utils.Reader) {
 			spv := SchemaPrivilegeValue{Privileges: make(map[Privilege]map[GrantedPrivilege]bool)}
 			spv.Key.Role = RoleID(reader.Uint64())
 			spv.Key.Schema = reader.String()
+			if version >= 4 {
+				spv.Key.Database = reader.String()
+			}
 			// Read the total number of privileges
 			privilegeCount := reader.Uint64()
 			for privilegeIdx := uint64(0); privilegeIdx < privilegeCount; privilegeIdx++ {

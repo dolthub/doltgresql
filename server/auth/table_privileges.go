@@ -25,10 +25,14 @@ type TablePrivileges struct {
 	Data map[TablePrivilegeKey]TablePrivilegeValue
 }
 
-// TablePrivilegeKey points to a specific table object.
+// TablePrivilegeKey points to a specific table object. An empty Table.Name represents all tables in the schema.
 type TablePrivilegeKey struct {
-	Role  RoleID
-	Table doltdb.TableName
+	Role RoleID
+	// Database is the database containing the table, as returned by NormalizeDatabaseName. An empty Database only
+	// exists for privileges read from an auth database written before privileges were scoped to a database, which never
+	// match any table.
+	Database string
+	Table    doltdb.TableName
 }
 
 // TablePrivilegeValue is the value associated with the TablePrivilegeKey.
@@ -44,6 +48,7 @@ func NewTablePrivileges() *TablePrivileges {
 
 // AddTablePrivilege adds the given table privilege to the global database.
 func AddTablePrivilege(key TablePrivilegeKey, privilege GrantedPrivilege, withGrantOption bool) {
+	key.Database = NormalizeDatabaseName(key.Database)
 	tablePrivilegeValue, ok := globalDatabase.tablePrivileges.Data[key]
 	if !ok {
 		tablePrivilegeValue = TablePrivilegeValue{
@@ -63,6 +68,7 @@ func AddTablePrivilege(key TablePrivilegeKey, privilege GrantedPrivilege, withGr
 
 // HasTablePrivilege checks whether the user has the given privilege on the associated table.
 func HasTablePrivilege(key TablePrivilegeKey, privilege Privilege) bool {
+	key.Database = NormalizeDatabaseName(key.Database)
 	return hasTablePrivilege(key, privilege, true)
 }
 
@@ -70,12 +76,17 @@ func hasTablePrivilege(key TablePrivilegeKey, privilege Privilege, allowSuperuse
 	if allowSuperuser && IsSuperUser(key.Role) {
 		return true
 	}
+	if len(key.Database) == 0 {
+		// Legacy privileges, which have no database, grant nothing until they're migrated
+		return false
+	}
 	// If a table name was provided, then we also want to search for privileges provided to all tables in the schema
 	// space. Since those are saved with an empty table name, we can easily do another search by removing the table.
 	if len(key.Table.Name) > 0 {
 		if ok := hasTablePrivilege(TablePrivilegeKey{
-			Role:  key.Role,
-			Table: doltdb.TableName{Name: "", Schema: key.Table.Schema},
+			Role:     key.Role,
+			Database: key.Database,
+			Table:    doltdb.TableName{Name: "", Schema: key.Table.Schema},
 		}, privilege, allowSuperuser); ok {
 			return true
 		}
@@ -87,8 +98,9 @@ func hasTablePrivilege(key TablePrivilegeKey, privilege Privilege, allowSuperuse
 	}
 	for _, group := range GetAllGroupsWithMember(key.Role, true) {
 		if hasTablePrivilege(TablePrivilegeKey{
-			Role:  group,
-			Table: key.Table,
+			Role:     group,
+			Database: key.Database,
+			Table:    key.Table,
 		}, privilege, false) {
 			return true
 		}
@@ -99,6 +111,7 @@ func hasTablePrivilege(key TablePrivilegeKey, privilege Privilege, allowSuperuse
 // HasTablePrivilegeGrantOption checks whether the user has WITH GRANT OPTION for the given privilege on the associated
 // table. Returns the role that has WITH GRANT OPTION, or an invalid role if WITH GRANT OPTION is not available.
 func HasTablePrivilegeGrantOption(key TablePrivilegeKey, privilege Privilege) RoleID {
+	key.Database = NormalizeDatabaseName(key.Database)
 	return hasTablePrivilegeGrantOption(key, privilege, true)
 }
 
@@ -106,12 +119,17 @@ func hasTablePrivilegeGrantOption(key TablePrivilegeKey, privilege Privilege, al
 	if allowSuperuser && IsSuperUser(key.Role) {
 		return key.Role
 	}
+	if len(key.Database) == 0 {
+		// Legacy privileges, which have no database, grant nothing until they're migrated
+		return 0
+	}
 	// If a table name was provided, then we also want to search for privileges provided to all tables in the schema
 	// space. Since those are saved with an empty table name, we can easily do another search by removing the table.
 	if len(key.Table.Name) > 0 {
 		if returnedID := hasTablePrivilegeGrantOption(TablePrivilegeKey{
-			Role:  key.Role,
-			Table: doltdb.TableName{Name: "", Schema: key.Table.Schema},
+			Role:     key.Role,
+			Database: key.Database,
+			Table:    doltdb.TableName{Name: "", Schema: key.Table.Schema},
 		}, privilege, allowSuperuser); returnedID.IsValid() {
 			return returnedID
 		}
@@ -127,8 +145,9 @@ func hasTablePrivilegeGrantOption(key TablePrivilegeKey, privilege Privilege, al
 	}
 	for _, group := range GetAllGroupsWithMember(key.Role, true) {
 		if returnedID := hasTablePrivilegeGrantOption(TablePrivilegeKey{
-			Role:  group,
-			Table: key.Table,
+			Role:     group,
+			Database: key.Database,
+			Table:    key.Table,
 		}, privilege, false); returnedID.IsValid() {
 			return returnedID
 		}
@@ -141,6 +160,7 @@ func hasTablePrivilegeGrantOption(key TablePrivilegeKey, privilege Privilege, al
 // field contains a valid RoleID, then only the privilege associated with that granter is removed. Otherwise, the
 // privilege is completely removed for the grantee.
 func RemoveTablePrivilege(key TablePrivilegeKey, privilege GrantedPrivilege, grantOptionOnly bool) {
+	key.Database = NormalizeDatabaseName(key.Database)
 	if tablePrivilegeValue, ok := globalDatabase.tablePrivileges.Data[key]; ok {
 		if privilegeMap, ok := tablePrivilegeValue.Privileges[privilege.Privilege]; ok {
 			if grantOptionOnly {
@@ -185,6 +205,8 @@ func (tp *TablePrivileges) serialize(writer *utils.Writer) {
 		writer.Uint64(uint64(value.Key.Role))
 		writer.String(value.Key.Table.Name)
 		writer.String(value.Key.Table.Schema)
+		// Version 4
+		writer.String(value.Key.Database)
 		// Write the total number of privileges
 		writer.Uint64(uint64(len(value.Privileges)))
 		for privilege, privilegeMap := range value.Privileges {
@@ -203,7 +225,7 @@ func (tp *TablePrivileges) serialize(writer *utils.Writer) {
 func (tp *TablePrivileges) deserialize(version uint32, reader *utils.Reader) {
 	tp.Data = make(map[TablePrivilegeKey]TablePrivilegeValue)
 	switch version {
-	case 0, 1, 2, 3:
+	case 0, 1, 2, 3, 4:
 		// Read the total number of values
 		dataCount := reader.Uint64()
 		for dataIdx := uint64(0); dataIdx < dataCount; dataIdx++ {
@@ -212,6 +234,9 @@ func (tp *TablePrivileges) deserialize(version uint32, reader *utils.Reader) {
 			tpv.Key.Role = RoleID(reader.Uint64())
 			tpv.Key.Table.Name = reader.String()
 			tpv.Key.Table.Schema = reader.String()
+			if version >= 4 {
+				tpv.Key.Database = reader.String()
+			}
 			// Read the total number of privileges
 			privilegeCount := reader.Uint64()
 			for privilegeIdx := uint64(0); privilegeIdx < privilegeCount; privilegeIdx++ {

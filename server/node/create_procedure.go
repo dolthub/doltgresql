@@ -163,7 +163,7 @@ func (c *CreateProcedure) RowIter(ctx *sql.Context, _ sql.Row) (sql.RowIter, err
 	}
 	if !replaced {
 		err = applyDefaultPrivilegesForNewObject(ctx, func(owner auth.RoleID) bool {
-			return auth.ApplyDefaultPrivilegesForNewRoutine(owner, schemaName, c.ProcedureName)
+			return auth.ApplyDefaultPrivilegesForNewRoutine(owner, ctx.GetCurrentDatabase(), schemaName, c.ProcedureName)
 		})
 		if err != nil {
 			return nil, err

@@ -122,6 +122,7 @@ func (c *CreateTable) BuildRowIter(ctx *sql.Context, b sql.NodeExecBuilder, r sq
 
 	return &createTableDefaultPrivsIter{
 		inner:      createTableIter,
+		database:   c.gmsCreateTable.Db.Name(),
 		schemaName: schemaName,
 		tableName:  c.gmsCreateTable.Name(),
 	}, nil
@@ -130,6 +131,7 @@ func (c *CreateTable) BuildRowIter(ctx *sql.Context, b sql.NodeExecBuilder, r sq
 // createTableDefaultPrivsIter wraps the create table iter to apply default privileges after creation.
 type createTableDefaultPrivsIter struct {
 	inner      sql.RowIter
+	database   string
 	schemaName string
 	tableName  string
 	applied    bool
@@ -140,7 +142,7 @@ func (i *createTableDefaultPrivsIter) Next(ctx *sql.Context) (sql.Row, error) {
 	if err == io.EOF && !i.applied {
 		i.applied = true
 		applyErr := applyDefaultPrivilegesForNewObject(ctx, func(owner auth.RoleID) bool {
-			return auth.ApplyDefaultPrivilegesForNewTable(owner, i.schemaName, i.tableName)
+			return auth.ApplyDefaultPrivilegesForNewTable(owner, i.database, i.schemaName, i.tableName)
 		})
 		if applyErr != nil {
 			return nil, applyErr

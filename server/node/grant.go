@@ -239,12 +239,15 @@ func (g *Grant) grantTable(ctx *sql.Context) error {
 	if err != nil {
 		return err
 	}
+	// Targets are resolved in the current database, as cross-database targets are rejected
+	database := ctx.GetCurrentDatabase()
 	for _, role := range roles {
 		for _, table := range g.GrantTable.Tables {
 			schemaName := table.Schema
 			key := auth.TablePrivilegeKey{
-				Role:  userRole.ID(),
-				Table: doltdb.TableName{Name: table.Name, Schema: schemaName},
+				Role:     userRole.ID(),
+				Database: database,
+				Table:    doltdb.TableName{Name: table.Name, Schema: schemaName},
 			}
 			for _, privilege := range g.GrantTable.Privileges {
 				grantedBy := auth.HasTablePrivilegeGrantOption(key, privilege)
@@ -253,8 +256,9 @@ func (g *Grant) grantTable(ctx *sql.Context) error {
 					return errors.Errorf(`role "%s" does not have permission to grant this privilege`, userRole.Name)
 				}
 				auth.AddTablePrivilege(auth.TablePrivilegeKey{
-					Role:  role.ID(),
-					Table: doltdb.TableName{Name: table.Name, Schema: schemaName},
+					Role:     role.ID(),
+					Database: database,
+					Table:    doltdb.TableName{Name: table.Name, Schema: schemaName},
 				}, auth.GrantedPrivilege{
 					Privilege: privilege,
 					GrantedBy: grantedBy,
@@ -271,11 +275,14 @@ func (g *Grant) grantSchema(ctx *sql.Context) error {
 	if err != nil {
 		return err
 	}
+	// Targets are resolved in the current database, as cross-database targets are rejected
+	database := ctx.GetCurrentDatabase()
 	for _, role := range roles {
 		for _, schema := range g.GrantSchema.Schemas {
 			key := auth.SchemaPrivilegeKey{
-				Role:   userRole.ID(),
-				Schema: schema,
+				Role:     userRole.ID(),
+				Database: database,
+				Schema:   schema,
 			}
 			for _, privilege := range g.GrantSchema.Privileges {
 				grantedBy := auth.HasSchemaPrivilegeGrantOption(key, privilege)
@@ -284,8 +291,9 @@ func (g *Grant) grantSchema(ctx *sql.Context) error {
 					return errors.Errorf(`role "%s" does not have permission to grant this privilege`, userRole.Name)
 				}
 				auth.AddSchemaPrivilege(auth.SchemaPrivilegeKey{
-					Role:   role.ID(),
-					Schema: schema,
+					Role:     role.ID(),
+					Database: database,
+					Schema:   schema,
 				}, auth.GrantedPrivilege{
 					Privilege: privilege,
 					GrantedBy: grantedBy,
@@ -333,13 +341,16 @@ func (g *Grant) grantSequence(ctx *sql.Context) error {
 	if err != nil {
 		return err
 	}
+	// Targets are resolved in the current database, as cross-database targets are rejected
+	database := ctx.GetCurrentDatabase()
 	for _, role := range roles {
 		for _, seq := range g.GrantSequence.Sequences {
 			schemaName := seq.Schema
 			key := auth.SequencePrivilegeKey{
-				Role:   userRole.ID(),
-				Schema: schemaName,
-				Name:   seq.Name,
+				Role:     userRole.ID(),
+				Database: database,
+				Schema:   schemaName,
+				Name:     seq.Name,
 			}
 			for _, privilege := range g.GrantSequence.Privileges {
 				grantedBy := auth.HasSequencePrivilegeGrantOption(key, privilege)
@@ -348,9 +359,10 @@ func (g *Grant) grantSequence(ctx *sql.Context) error {
 					return errors.Errorf(`role "%s" does not have permission to grant this privilege`, userRole.Name)
 				}
 				auth.AddSequencePrivilege(auth.SequencePrivilegeKey{
-					Role:   role.ID(),
-					Schema: schemaName,
-					Name:   seq.Name,
+					Role:     role.ID(),
+					Database: database,
+					Schema:   schemaName,
+					Name:     seq.Name,
 				}, auth.GrantedPrivilege{
 					Privilege: privilege,
 					GrantedBy: grantedBy,
@@ -367,11 +379,14 @@ func (g *Grant) grantRoutine(ctx *sql.Context) error {
 	if err != nil {
 		return err
 	}
+	// Targets are resolved in the current database, as cross-database targets are rejected
+	database := ctx.GetCurrentDatabase()
 	for _, role := range roles {
 		for _, routine := range g.GrantRoutine.Routines {
 			schemaName := routine.Schema
 			key := auth.RoutinePrivilegeKey{
 				Role:     userRole.ID(),
+				Database: database,
 				Schema:   schemaName,
 				Name:     routine.Name,
 				ArgTypes: routine.ArgTypes,
@@ -384,6 +399,7 @@ func (g *Grant) grantRoutine(ctx *sql.Context) error {
 				}
 				auth.AddRoutinePrivilege(auth.RoutinePrivilegeKey{
 					Role:     role.ID(),
+					Database: database,
 					Schema:   schemaName,
 					Name:     routine.Name,
 					ArgTypes: routine.ArgTypes,
