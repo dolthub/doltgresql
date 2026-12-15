@@ -401,26 +401,66 @@ func TestOutputConfig(t *testing.T) {
 			},
 		},
 		{
-			Name: "COPY of a schema-qualified table leaves the output search_path as it was",
+			Name: "COPY of a schema-qualified table does not change search_path",
 			SetUpScript: []string{
-				"CREATE SCHEMA s3",
-				"CREATE TABLE s3.c (id int primary key, ts timestamptz)",
-				"SET TimeZone = 'UTC'",
-				"INSERT INTO s3.c VALUES (1, '2024-01-15 12:34:56.789+00')",
+				"CREATE SCHEMA app2",
+				"CREATE TABLE app2.lookup (id int primary key)",
+				"INSERT INTO app2.lookup VALUES (10), (20)",
+				"CREATE TABLE app2.s2 (id int primary key, v text, r regclass)",
+				"INSERT INTO app2.s2 VALUES (1, 'a', 'app2.lookup')",
+				"CREATE TABLE app2.t (id int primary key, n int)",
+				`CREATE FUNCTION app2.trig() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN SELECT count(*) INTO NEW.n FROM lookup; RETURN NEW; END $$`,
+				"CREATE TRIGGER tr BEFORE INSERT ON app2.t FOR EACH ROW EXECUTE FUNCTION app2.trig()",
 			},
 			Assertions: []ScriptTestAssertion{
 				{
-					Query:    "SELECT 's3.c'::regclass::text",
-					Expected: []sql.Row{{"s3.c"}},
+					Query:            "SET search_path = public",
+					SkipResultsCheck: true,
 				},
 				{
-					// COPY sets the search_path to the table's schema while it runs, and formats the timestamp
-					Query:            "COPY s3.c TO STDOUT",
+					// app2 is not on the search path while the COPY runs, so the regclass is written with its schema
+					Query:            "COPY app2.s2 (id, v, r) TO STDOUT",
 					CopyToStdOutFile: "copy-to-output-config.txt",
 				},
 				{
-					Query:    "SELECT 's3.c'::regclass::text",
-					Expected: []sql.Row{{"s3.c"}},
+					Query:    "SELECT current_setting('search_path'), 'app2.lookup'::regclass::text",
+					Expected: []sql.Row{{"public", "app2.lookup"}},
+				},
+				{
+					Query:            "SET search_path = ''",
+					SkipResultsCheck: true,
+				},
+				{
+					// The trigger's unqualified table name is resolved with the session's search_path, which doesn't
+					// include the schema of the table being copied into. Postgres reports relation "lookup" does not
+					// exist, with the same SQLSTATE.
+					Query:             "COPY app2.t (id) FROM STDIN",
+					CopyFromStdInFile: "copy-from-output-config.txt",
+					ExpectedErr:       "lookup (SQLSTATE 42P01)",
+				},
+				{
+					Query:    "SELECT current_setting('search_path')",
+					Expected: []sql.Row{{`""`}},
+				},
+				{
+					Query:    "SELECT count(*) FROM app2.t",
+					Expected: []sql.Row{{0}},
+				},
+				{
+					Query:            "SET search_path = app2",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:             "COPY app2.t (id) FROM STDIN",
+					CopyFromStdInFile: "copy-from-output-config.txt",
+				},
+				{
+					Query:    "SELECT id, n FROM app2.t",
+					Expected: []sql.Row{{1, 2}},
+				},
+				{
+					Query:    "SELECT current_setting('search_path')",
+					Expected: []sql.Row{{"app2"}},
 				},
 			},
 		},
