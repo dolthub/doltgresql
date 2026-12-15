@@ -180,17 +180,25 @@ func (a *subqueryAnyExpr) eval(ctx *sql.Context, subOperator string, row sql.Row
 		return true, nil
 	}
 
-	// Now we can loop over all comparison functions, as they'll reference their respective values
+	// Now we can loop over all comparison functions, as they'll reference their respective values. A match
+	// short-circuits true; otherwise, any unknown (NULL) comparison makes the overall result NULL rather than false.
+	foundNull := false
 	for _, compFunc := range a.compFuncs {
 		result, err := compFunc.Eval(ctx, row)
 		if err != nil {
 			return nil, err
 		}
+		if result == nil {
+			foundNull = true
+			continue
+		}
 		if result.(bool) {
 			return true, nil
 		}
 	}
-
+	if foundNull {
+		return nil, nil
+	}
 	return false, nil
 }
 
@@ -260,6 +268,8 @@ func (a *expressionAnyExpr) eval(ctx *sql.Context, row sql.Row, left interface{}
 		return true, nil
 	}
 
+	// A NULL element must not hide a later match, so keep looking and only return NULL once nothing matched.
+	foundNull := false
 	for _, rightValue := range rightValues {
 		a.arrayLiteral.Val = rightValue
 		result, err := a.compFunc.Eval(ctx, row)
@@ -267,13 +277,16 @@ func (a *expressionAnyExpr) eval(ctx *sql.Context, row sql.Row, left interface{}
 			return nil, err
 		}
 		if result == nil {
-			return nil, nil
+			foundNull = true
+			continue
 		}
 		if result.(bool) {
 			return true, nil
 		}
 	}
-
+	if foundNull {
+		return nil, nil
+	}
 	return false, nil
 }
 

@@ -19,6 +19,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"net"
 	"strings"
 
 	"github.com/cockroachdb/errors"
@@ -43,6 +44,9 @@ func (h *ConnectionHandler) handleStartup() (bool, error) {
 
 	switch sm := startupMessage.(type) {
 	case *pgproto3.StartupMessage:
+		if h.requireSecureTransport && !h.tlsActive && h.Conn().RemoteAddr().Network() != "unix" {
+			return false, h.rejectInsecureStartup(sm)
+		}
 		if err = h.handleAuthentication(sm); err != nil {
 			return false, err
 		}
@@ -74,16 +78,16 @@ func (h *ConnectionHandler) handleStartup() (bool, error) {
 		}
 		return true, h.send(&pgproto3.ReadyForQuery{TxStatus: byte(ReadyForQueryTransactionIndicator_Idle)})
 	case *pgproto3.SSLRequest:
-		hasCertificate := len(certificate.Certificate) > 0
 		performSSL := []byte("N")
-		if hasCertificate {
+		if h.tlsConfig != nil {
 			performSSL = []byte("S")
 		}
 		if _, err = h.Conn().Write(performSSL); err != nil {
 			return false, errors.Errorf("error sending SSL request: %w", err)
 		}
-		if hasCertificate {
-			h.setConn(tls.Server(h.Conn(), &tls.Config{Certificates: []tls.Certificate{certificate}}))
+		if h.tlsConfig != nil {
+			h.setConn(tls.Server(h.Conn(), h.tlsConfig))
+			h.tlsActive = true
 		}
 		return h.handleStartup()
 	case *pgproto3.GSSEncRequest:
@@ -94,6 +98,25 @@ func (h *ConnectionHandler) handleStartup() (bool, error) {
 	default:
 		return false, errors.Errorf("terminating connection: unexpected start message: %#v", startupMessage)
 	}
+}
+
+// rejectInsecureStartup sends the error that Postgres sends when no pg_hba.conf entry allows a connection without
+// encryption, and returns an error so that the connection is closed. This happens before authentication, so the
+// client is never sent an authentication request over the unencrypted connection.
+func (h *ConnectionHandler) rejectInsecureStartup(startupMessage *pgproto3.StartupMessage) error {
+	host, _, _ := net.SplitHostPort(h.Conn().RemoteAddr().String())
+	user := startupMessage.Parameters["user"]
+	db := startupMessage.Parameters["database"]
+	if len(db) == 0 {
+		db = user
+	}
+	_ = h.send(&pgproto3.ErrorResponse{
+		Severity: string(ErrorResponseSeverity_Fatal),
+		Code:     "28000", // invalid_authorization_specification
+		Message:  fmt.Sprintf(`no pg_hba.conf entry for host "%s", user "%s", database "%s", no encryption`, host, user, db),
+		Routine:  "ClientAuthentication",
+	})
+	return errors.Errorf("rejected connection from %s without TLS: listener.require_secure_transport is enabled", host)
 }
 
 // sendClientStartupMessages sends introductory messages to the client and returns any error.

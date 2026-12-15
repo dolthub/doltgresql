@@ -86,7 +86,15 @@ func (c *CreateSequence) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, erro
 		return nil, err
 	}
 	// The sequence won't have the schema filled in, so we have to do that now
-	c.sequence.Id = id.NewSequence(schema, c.sequence.Id.SequenceName())
+	sequenceName := c.sequence.Id.SequenceName()
+	if sequenceName == "" && c.sequence.OwnerTable.IsValid() {
+		// An identity column added by ALTER TABLE without a SEQUENCE NAME option is given a generated name, as in Postgres
+		sequenceName, err = core.GenerateSequenceName(ctx, schema, c.sequence.OwnerTable.TableName(), c.sequence.OwnerColumn)
+		if err != nil {
+			return nil, err
+		}
+	}
+	c.sequence.Id = id.NewSequence(schema, sequenceName)
 
 	// Check that the sequence name is free across all relation types (tables, sequences, views, indexes).
 	// GetSqlDatabaseFromContext returns a plain sqle.Database (not a PgDatabase), so we wrap it
