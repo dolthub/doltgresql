@@ -29,14 +29,31 @@ import (
 
 	"github.com/dolthub/doltgresql/core"
 	psql "github.com/dolthub/doltgresql/postgres/parser/parser/sql"
+	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
 	"github.com/dolthub/doltgresql/server/auth"
 	"github.com/dolthub/doltgresql/server/backends"
 	"github.com/dolthub/doltgresql/server/settings"
 )
 
+// These are the protocol version numbers carried by SSLRequest and GSSEncRequest, which Postgres reports in the error
+// for an encryption request that it does not accept.
+const (
+	sslRequestCode    = 1234<<16 | 5679
+	gssEncRequestCode = 1234<<16 | 5680
+)
+
 // handleStartup handles the entire startup routine, including SSL requests, authentication, etc. Returns false if the
 // connection has been terminated, or if we should not proceed with the message loop.
 func (h *ConnectionHandler) handleStartup() (bool, error) {
+	return h.processStartupMessage(false, false)
+}
+
+// processStartupMessage handles a single startup message, recursing after an encryption request to handle the message
+// that follows it. Matching Postgres, sslDone and gssDone record whether an SSLRequest or GSSEncRequest may no longer
+// be accepted. Each request may be made at most once, and once either one establishes encryption, neither may follow.
+// A rejected request marks only its own kind as done, since clients may negotiate in either order. Once set, neither
+// flag is cleared, so a client cannot keep negotiating indefinitely before authenticating.
+func (h *ConnectionHandler) processStartupMessage(sslDone bool, gssDone bool) (bool, error) {
 	startupMessage, err := h.backend.ReceiveStartupMessage()
 	if err == io.EOF {
 		return false, nil
@@ -80,6 +97,9 @@ func (h *ConnectionHandler) handleStartup() (bool, error) {
 		}
 		return true, h.send(&pgproto3.ReadyForQuery{TxStatus: byte(ReadyForQueryTransactionIndicator_Idle)})
 	case *pgproto3.SSLRequest:
+		if sslDone {
+			return false, h.rejectEncryptionRequest(sslRequestCode)
+		}
 		performSSL := []byte("N")
 		if h.tlsConfig != nil {
 			performSSL = []byte("S")
@@ -91,16 +111,21 @@ func (h *ConnectionHandler) handleStartup() (bool, error) {
 			h.setConn(tls.Server(h.Conn(), h.tlsConfig))
 			h.tlsActive = true
 		}
-		return h.handleStartup()
+		// An SSLRequest may not follow, and once TLS is established neither may a GSSEncRequest.
+		return h.processStartupMessage(true, gssDone || h.tlsConfig != nil)
 	case *pgproto3.CancelRequest:
 		// A CancelRequest arrives on its own connection, which is closed without a response once the request is handled
 		backends.HandleCancelRequest(sm.ProcessID, sm.SecretKey)
 		return false, nil
 	case *pgproto3.GSSEncRequest:
+		if gssDone {
+			return false, h.rejectEncryptionRequest(gssEncRequestCode)
+		}
 		if _, err = h.Conn().Write([]byte("N")); err != nil {
 			return false, errors.Errorf("error sending response to GSS Enc Request: %w", err)
 		}
-		return h.handleStartup()
+		// GSS encryption is never accepted, so an SSLRequest may follow unless one was already made.
+		return h.processStartupMessage(sslDone, true)
 	default:
 		return false, errors.Errorf("terminating connection: unexpected start message: %#v", startupMessage)
 	}
@@ -123,6 +148,19 @@ func (h *ConnectionHandler) rejectInsecureStartup(startupMessage *pgproto3.Start
 		Routine:  "ClientAuthentication",
 	})
 	return errors.Errorf("rejected connection from %s without TLS: listener.require_secure_transport is enabled", host)
+}
+
+// rejectEncryptionRequest sends the error that Postgres returns for an encryption request that it does not accept.
+// Postgres does not treat such a request specially, and instead rejects it as a startup message whose protocol version
+// is unsupported. Returns the error that terminates the connection.
+func (h *ConnectionHandler) rejectEncryptionRequest(code uint32) error {
+	_ = h.send(&pgproto3.ErrorResponse{
+		Severity: string(ErrorResponseSeverity_Fatal),
+		Code:     "0A000", // feature_not_supported
+		Message:  fmt.Sprintf("unsupported frontend protocol %d.%d: server supports 3.0 to 3.0", code>>16, code&0xFFFF),
+		Routine:  "ProcessStartupPacket",
+	})
+	return errors.Errorf("terminating connection: received an encryption request (protocol %d.%d) that cannot be accepted", code>>16, code&0xFFFF)
 }
 
 // sendClientStartupMessages sends introductory messages to the client and returns any error.
@@ -172,6 +210,16 @@ func (h *ConnectionHandler) chooseInitialParameters(startupMessage *pgproto3.Sta
 		return err
 	}
 	if err = h.doltgresHandler.ComQuery(context.Background(), h.mysqlConn, useStmt, parsed, func(_ *sql.Context, _ *Result) error { return nil }); err != nil {
+		if pgErr := castSQLError(err); pgErr != nil && pgErr.Code == pgcode.InsufficientPrivilege.String() {
+			_ = h.send(&pgproto3.ErrorResponse{
+				Severity: string(ErrorResponseSeverity_Fatal),
+				Code:     pgcode.InsufficientPrivilege.String(),
+				Message:  fmt.Sprintf(`permission denied for database "%s"`, db),
+				Detail:   "User does not have CONNECT privilege.",
+				Routine:  "CheckMyDatabase",
+			})
+			return err
+		}
 		_ = h.send(&pgproto3.ErrorResponse{
 			Severity: string(ErrorResponseSeverity_Fatal),
 			Code:     "3D000",

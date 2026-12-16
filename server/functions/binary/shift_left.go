@@ -38,7 +38,7 @@ var int2shl = framework.Function2{
 	Parameters: [2]*pgtypes.DoltgresType{pgtypes.Int16, pgtypes.Int32},
 	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [3]*pgtypes.DoltgresType, val1 any, val2 any) (any, error) {
-		return int16(int32(val1.(int16)) << val2.(int32)), nil
+		return int16(int32(val1.(int16)) << maskShiftCount32(val2.(int32))), nil
 	},
 }
 
@@ -49,7 +49,7 @@ var int4shl = framework.Function2{
 	Parameters: [2]*pgtypes.DoltgresType{pgtypes.Int32, pgtypes.Int32},
 	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [3]*pgtypes.DoltgresType, val1 any, val2 any) (any, error) {
-		return int32(val1.(int32) << val2.(int32)), nil
+		return val1.(int32) << maskShiftCount32(val2.(int32)), nil
 	},
 }
 
@@ -60,6 +60,16 @@ var int8shl = framework.Function2{
 	Parameters: [2]*pgtypes.DoltgresType{pgtypes.Int64, pgtypes.Int32},
 	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [3]*pgtypes.DoltgresType, val1 any, val2 any) (any, error) {
-		return int64(val1.(int64) << int64(val2.(int32))), nil
+		return val1.(int64) << maskShiftCount64(val2.(int32)), nil
 	},
+}
+
+// maskShiftCount32 wraps |count| to [0, 32), matching the hardware shift that Postgres relies on for int2 and int4.
+func maskShiftCount32(count int32) uint32 {
+	return uint32(count) & 31
+}
+
+// maskShiftCount64 wraps |count| to [0, 64), matching the hardware shift that Postgres relies on for int8.
+func maskShiftCount64(count int32) uint32 {
+	return uint32(count) & 63
 }

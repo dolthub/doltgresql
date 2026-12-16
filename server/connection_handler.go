@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"runtime/debug"
 	"strings"
 	"sync/atomic"
 
@@ -166,43 +165,37 @@ func (h *ConnectionHandler) HandleConnection() {
 			h.pgBackend.Unregister()
 		}
 	}()
-	if HandlePanics {
-		defer func() {
-			if r := recover(); r != nil {
-				// debug.Stack() here prints the stack trace of the original panic, not the lexical stack of this defer function
-				stackTrace := string(debug.Stack())
-				logrus.Errorf("Listener recovered panic: %v: %s", r, stackTrace)
-
-				var eomErr error
-				if returnErr != nil {
-					eomErr = returnErr
-				} else {
-					eomErr = errors.Errorf("Listener recovered panic: %v: %s", r, stackTrace)
-				}
-
-				// Sending eom can panic, which means we must recover again
-				defer func() {
-					if r := recover(); r != nil {
-						logrus.Errorf("Listener recovered panic: %v: %s", r, string(debug.Stack()))
-					}
-				}()
-				h.endOfMessages(eomErr)
-			}
-
-			if returnErr != nil {
-				fmt.Println(returnErr.Error())
-			}
-		}()
-	}
 	defer func() {
 		if err := h.Conn().Close(); err != nil {
 			fmt.Printf("Failed to properly close connection:\n%v\n", err)
 		}
 	}()
+	// A panic here comes from connection setup or teardown; one from startup or a message is recovered below. Both
+	// run before the connection is closed, so the client can be sent its error.
+	panicked := false
+	if HandlePanics {
+		defer func() {
+			if r := recover(); r != nil {
+				h.handlePanic(r, !panicked)
+			}
+			if returnErr != nil {
+				fmt.Println(returnErr.Error())
+			}
+		}()
+	}
 	h.doltgresHandler.NewConnection(h.mysqlConn)
 	defer func() {
 		h.doltgresHandler.ConnectionClosed(h.mysqlConn)
 	}()
+	if HandlePanics {
+		defer func() {
+			if r := recover(); r != nil {
+				panicked = true
+				h.handlePanic(r, true)
+			}
+		}()
+	}
+
 	if proceed, err := h.handleStartup(); err != nil || !proceed {
 		returnErr = err
 		return
@@ -236,19 +229,12 @@ func (h *ConnectionHandler) receiveMessage() (stop bool, err error) {
 	// The message's command begins once the message is received. It is deferred first so that it ends only after the
 	// panic handler below, whose error handling may access the session, has finished.
 	defer h.endCommand()
-	// For the time being, we handle panics in this function and treat them the same as errors so that they don't
-	// forcibly close the connection. Contrast this with the panic handling logic in HandleConnection, where we treat any
-	// panic as unrecoverable to the connection. As we fill out the implementation, we can revisit this decision and
-	// rethink our posture over whether panics should terminate a connection.
+	// A panic that escapes a message ends the connection: the session's state can't be trusted afterwards.
 	if HandlePanics {
 		defer func() {
 			if r := recover(); r != nil {
-				stackTrace := string(debug.Stack())
-				logrus.Errorf("Listener recovered panic: %v: %s", r, stackTrace)
-
-				h.handleMessageError(errors.Errorf("receiveMessage recovered panic: %v: %s",
-					r, stackTrace))
-				stop = h.state.mode == closingConnectionMode
+				h.handlePanic(r, true)
+				stop, err = true, nil
 			}
 		}()
 	}
