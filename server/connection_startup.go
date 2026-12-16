@@ -236,7 +236,8 @@ func (h *ConnectionHandler) chooseInitialParameters(startupMessage *pgproto3.Sta
 	}
 	// Settings from ALTER ROLE and ALTER DATABASE are applied before the client's parameters, so that the client's
 	// parameters take precedence, which matches Postgres. Applying them requires the database to have been chosen.
-	applied, err := h.applyRoleSettings(db)
+	// statement_timeout is applied last of all, so that the statements that apply the other settings don't run under it.
+	applied, roleTimeout, err := h.applyRoleSettings(db)
 	if err != nil {
 		return err
 	}
@@ -245,14 +246,31 @@ func (h *ConnectionHandler) chooseInitialParameters(startupMessage *pgproto3.Sta
 	for name, value := range startupMessage.Parameters {
 		parameters = append(parameters, [2]string{name, value})
 	}
+	var clientTimeout *string
 	for _, parameter := range parameters {
 		name, value := parameter[0], parameter[1]
 		switch strings.ToLower(name) {
-		case "datestyle", "timezone", "statement_timeout":
+		case "datestyle", "timezone":
 			if err = h.setParameter(name, value); err != nil {
 				return err
 			}
 			applied = append(applied, name)
+		case "statement_timeout":
+			clientTimeout = &value
+		}
+	}
+	if clientTimeout != nil {
+		if err = h.setParameter("statement_timeout", *clientTimeout); err != nil {
+			return err
+		}
+		applied = append(applied, "statement_timeout")
+	} else if roleTimeout != nil {
+		ok, err := h.applyRoleSetting("statement_timeout", *roleTimeout)
+		if err != nil {
+			return err
+		}
+		if ok {
+			applied = append(applied, "statement_timeout")
 		}
 	}
 	// RESET restores the values that were applied when the connection started, rather than the parameters' defaults
@@ -319,24 +337,38 @@ func startupOptionSettings(options string) [][2]string {
 }
 
 // applyRoleSettings applies the settings from ALTER ROLE ... SET and ALTER DATABASE ... SET that target the session's
-// user and database, returning the names of the settings that were applied. As in Postgres, a setting that cannot be
-// applied results in a warning rather than a failure to connect, since otherwise a bad setting could prevent the role
-// from ever connecting to fix it.
-func (h *ConnectionHandler) applyRoleSettings(db string) ([]string, error) {
-	var applied []string
+// user and database, returning the names of the settings that were applied. statement_timeout is not applied, so
+// that it can be applied after the startup's other settings; its value is returned instead, if one is set.
+func (h *ConnectionHandler) applyRoleSettings(db string) (applied []string, statementTimeout *string, err error) {
 	for _, setting := range auth.SessionRoleSettings(h.mysqlConn.User, db) {
-		if err := h.setParameter(setting.Name, setting.Value); err != nil {
-			if err = h.send(&pgproto3.NoticeResponse{
-				Severity: string(ErrorResponseSeverity_Warning),
-				Message:  fmt.Sprintf(`could not apply setting "%s": %s`, setting.Name, err.Error()),
-			}); err != nil {
-				return nil, err
-			}
+		if strings.EqualFold(setting.Name, "statement_timeout") {
+			// The settings are in order of precedence, so a later value overrides an earlier one
+			value := setting.Value
+			statementTimeout = &value
 			continue
 		}
-		applied = append(applied, setting.Name)
+		ok, err := h.applyRoleSetting(setting.Name, setting.Value)
+		if err != nil {
+			return nil, nil, err
+		}
+		if ok {
+			applied = append(applied, setting.Name)
+		}
 	}
-	return applied, nil
+	return applied, statementTimeout, nil
+}
+
+// applyRoleSetting applies a setting from ALTER ROLE ... SET or ALTER DATABASE ... SET, returning whether it was
+// applied. As in Postgres, a setting that cannot be applied results in a warning rather than a failure to connect,
+// since otherwise a bad setting could prevent the role from ever connecting to fix it.
+func (h *ConnectionHandler) applyRoleSetting(name, value string) (bool, error) {
+	if err := h.setParameter(name, value); err != nil {
+		return false, h.send(&pgproto3.NoticeResponse{
+			Severity: string(ErrorResponseSeverity_Warning),
+			Message:  fmt.Sprintf(`could not apply setting "%s": %s`, name, err.Error()),
+		})
+	}
+	return true, nil
 }
 
 // setParameter sets the session's value of the parameter, in the same way as set_config.

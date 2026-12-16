@@ -17,6 +17,7 @@ package _go
 import (
 	"context"
 	"fmt"
+	"net"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -59,6 +60,7 @@ func signalTestServer(t *testing.T) (context.Context, *pgx.Conn, func(user strin
 type activityRow struct {
 	usename    *string
 	clientAddr *string
+	clientPort *int32
 	state      *string
 	query      *string
 }
@@ -67,8 +69,8 @@ type activityRow struct {
 func activity(t *testing.T, ctx context.Context, viewer *pgx.Conn, pid uint32) activityRow {
 	t.Helper()
 	var row activityRow
-	err := viewer.QueryRow(ctx, "SELECT usename, client_addr, state, query FROM pg_stat_activity WHERE pid = $1", int32(pid)).
-		Scan(&row.usename, &row.clientAddr, &row.state, &row.query)
+	err := viewer.QueryRow(ctx, "SELECT usename, client_addr, client_port, state, query FROM pg_stat_activity WHERE pid = $1", int32(pid)).
+		Scan(&row.usename, &row.clientAddr, &row.clientPort, &row.state, &row.query)
 	require.NoError(t, err)
 	return row
 }
@@ -87,12 +89,15 @@ func TestPgStatActivityVisibility(t *testing.T) {
 	row := activity(t, ctx, alice, bob.PgConn().PID())
 	require.Equal(t, "bob", *row.usename)
 	require.Nil(t, row.clientAddr)
+	require.Nil(t, row.clientPort)
 	require.Nil(t, row.state)
 	require.Equal(t, "<insufficient privilege>", *row.query)
 	// alice sees her own backends in full
 	row = activity(t, ctx, alice, alice2.PgConn().PID())
 	require.Equal(t, "alice", *row.usename)
-	require.NotNil(t, row.clientAddr)
+	require.Equal(t, "127.0.0.1", *row.clientAddr)
+	require.NotNil(t, row.clientPort)
+	require.EqualValues(t, alice2.PgConn().Conn().LocalAddr().(*net.TCPAddr).Port, *row.clientPort)
 	require.Equal(t, "idle", *row.state)
 	// carol has bob's privileges, and the superuser has everyone's
 	for _, viewer := range []*pgx.Conn{carol, admin} {

@@ -18,6 +18,7 @@ import (
 	"context"
 	gosql "database/sql"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"net"
 	"testing"
@@ -126,6 +127,25 @@ func sendCancelRequest(t *testing.T, conn *pgx.Conn, pid uint32, secretKey []byt
 	n, err := c.Read(make([]byte, 1))
 	require.Zero(t, n)
 	require.Error(t, err)
+}
+
+// TestShutdownClosesStartingConnections verifies that shutting down closes a connection that has not yet sent its
+// startup message, since such a connection is not in the session manager, so shutdown does not wait for it.
+func TestShutdownClosesStartingConnections(t *testing.T) {
+	ctx, conn, controller := CreateServer(t, "postgres")
+	c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", conn.Default.Config().Port))
+	require.NoError(t, err)
+	defer c.Close()
+	conn.Close(ctx)
+	controller.Stop()
+	require.NoError(t, controller.WaitForStop())
+	// The connection is closed (or reset, if the server never accepted it) rather than left waiting for a message.
+	_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	n, err := c.Read(make([]byte, 1))
+	require.Zero(t, n)
+	require.Error(t, err)
+	var netErr net.Error
+	require.False(t, errors.As(err, &netErr) && netErr.Timeout(), "connection was left open: %v", err)
 }
 
 func TestCancelRequest(t *testing.T) {

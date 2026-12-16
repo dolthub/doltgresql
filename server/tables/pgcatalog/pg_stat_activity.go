@@ -62,6 +62,7 @@ func (p PgStatActivityHandler) RowIter(ctx *sql.Context, partition sql.Partition
 	// to superusers. Others see that the backend exists and whose it is.
 	// TODO: also show everything to members of pg_read_all_stats.
 	users := make([]string, len(processes))
+	addrs := make([]net.Addr, len(processes))
 	visible := make([]bool, len(processes))
 	var err error
 	auth.LockRead(func() {
@@ -75,6 +76,7 @@ func (p PgStatActivityHandler) RowIter(ctx *sql.Context, partition sql.Partition
 				// The role's current name, which may have changed since the backend authenticated
 				roleID := auth.RoleID(b.RoleID())
 				users[i] = auth.GetRoleName(roleID)
+				addrs[i] = b.RemoteAddr()
 				visible[i] = auth.HasPrivsOfRole(viewer, roleID)
 			} else {
 				visible[i] = viewer.IsSuperUser
@@ -87,6 +89,7 @@ func (p PgStatActivityHandler) RowIter(ctx *sql.Context, partition sql.Partition
 	return &pgStatActivityRowIter{
 		processes: processes,
 		users:     users,
+		addrs:     addrs,
 		visible:   visible,
 		idx:       0,
 	}, nil
@@ -131,6 +134,9 @@ type pgStatActivityRowIter struct {
 	processes []sql.Process
 	// users holds each process's authenticated role name, or "" if it has not authenticated.
 	users []string
+	// addrs holds each process's client address, or nil if it has not authenticated. The process list has only the
+	// client's host once the connection has authenticated, so the address comes from the connection.
+	addrs []net.Addr
 	// visible holds whether the viewer may see each process's details.
 	visible []bool
 	idx     int
@@ -188,13 +194,22 @@ func (iter *pgStatActivityRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 	// The host is usually in address:port form, but may be a bare address
 	var clientAddr any
 	var clientPort any
-	if host, port, err := net.SplitHostPort(process.Host); err == nil {
+	hostPort := process.Host
+	if addr := iter.addrs[iter.idx-1]; addr != nil {
+		hostPort = addr.String()
+		if addr.Network() == "unix" {
+			// As in Postgres, a connection over a Unix socket has no client address, and its port is -1
+			hostPort = ""
+			clientPort = int32(-1)
+		}
+	}
+	if host, port, err := net.SplitHostPort(hostPort); err == nil {
 		clientAddr = host
 		if portNum, err := strconv.Atoi(port); err == nil {
 			clientPort = int32(portNum)
 		}
-	} else if process.Host != "" {
-		clientAddr = process.Host
+	} else if hostPort != "" {
+		clientAddr = hostPort
 	}
 	state := "idle"
 	query := process.Query
