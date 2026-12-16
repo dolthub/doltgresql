@@ -25,9 +25,13 @@ type SequencePrivileges struct {
 
 // SequencePrivilegeKey points to a specific sequence object. An empty Name represents all sequences in the schema.
 type SequencePrivilegeKey struct {
-	Role   RoleID
-	Schema string
-	Name   string
+	Role RoleID
+	// Database is the database containing the sequence, as returned by NormalizeDatabaseName. An empty Database only
+	// exists for privileges read from an auth database written before privileges were scoped to a database, which never
+	// match any sequence until MigrateLegacyPrivileges assigns them to databases.
+	Database string
+	Schema   string
+	Name     string
 }
 
 // SequencePrivilegeValue is the value associated with the SequencePrivilegeKey.
@@ -43,6 +47,7 @@ func NewSequencePrivileges() *SequencePrivileges {
 
 // AddSequencePrivilege adds the given sequence privilege to the global database.
 func AddSequencePrivilege(key SequencePrivilegeKey, privilege GrantedPrivilege, withGrantOption bool) {
+	key.Database = NormalizeDatabaseName(key.Database)
 	seqPrivilegeValue, ok := globalDatabase.sequencePrivileges.Data[key]
 	if !ok {
 		seqPrivilegeValue = SequencePrivilegeValue{
@@ -62,6 +67,7 @@ func AddSequencePrivilege(key SequencePrivilegeKey, privilege GrantedPrivilege, 
 
 // HasSequencePrivilege checks whether the user has the given privilege on the associated sequence.
 func HasSequencePrivilege(key SequencePrivilegeKey, privilege Privilege) bool {
+	key.Database = NormalizeDatabaseName(key.Database)
 	return hasSequencePrivilege(key, privilege, true)
 }
 
@@ -69,12 +75,17 @@ func hasSequencePrivilege(key SequencePrivilegeKey, privilege Privilege, allowSu
 	if allowSuperuser && IsSuperUser(key.Role) {
 		return true
 	}
+	if len(key.Database) == 0 {
+		// Legacy privileges, which have no database, grant nothing until they're migrated
+		return false
+	}
 	// If a sequence name was provided, also check for privileges on all sequences in the schema.
 	if len(key.Name) > 0 {
 		if hasSequencePrivilege(SequencePrivilegeKey{
-			Role:   key.Role,
-			Schema: key.Schema,
-			Name:   "",
+			Role:     key.Role,
+			Database: key.Database,
+			Schema:   key.Schema,
+			Name:     "",
 		}, privilege, false) {
 			return true
 		}
@@ -86,9 +97,10 @@ func hasSequencePrivilege(key SequencePrivilegeKey, privilege Privilege, allowSu
 	}
 	for _, group := range GetAllGroupsWithMember(key.Role, true) {
 		if hasSequencePrivilege(SequencePrivilegeKey{
-			Role:   group,
-			Schema: key.Schema,
-			Name:   key.Name,
+			Role:     group,
+			Database: key.Database,
+			Schema:   key.Schema,
+			Name:     key.Name,
 		}, privilege, false) {
 			return true
 		}
@@ -99,6 +111,7 @@ func hasSequencePrivilege(key SequencePrivilegeKey, privilege Privilege, allowSu
 // HasSequencePrivilegeGrantOption checks whether the user has WITH GRANT OPTION for the given privilege on the
 // associated sequence. Returns the role that has WITH GRANT OPTION, or an invalid role if not available.
 func HasSequencePrivilegeGrantOption(key SequencePrivilegeKey, privilege Privilege) RoleID {
+	key.Database = NormalizeDatabaseName(key.Database)
 	return hasSequencePrivilegeGrantOption(key, privilege, true)
 }
 
@@ -106,12 +119,17 @@ func hasSequencePrivilegeGrantOption(key SequencePrivilegeKey, privilege Privile
 	if allowSuperuser && IsSuperUser(key.Role) {
 		return key.Role
 	}
+	if len(key.Database) == 0 {
+		// Legacy privileges, which have no database, grant nothing until they're migrated
+		return 0
+	}
 	// If a sequence name was provided, also check for grant option on all sequences in the schema.
 	if len(key.Name) > 0 {
 		if returnedID := hasSequencePrivilegeGrantOption(SequencePrivilegeKey{
-			Role:   key.Role,
-			Schema: key.Schema,
-			Name:   "",
+			Role:     key.Role,
+			Database: key.Database,
+			Schema:   key.Schema,
+			Name:     "",
 		}, privilege, false); returnedID.IsValid() {
 			return returnedID
 		}
@@ -127,9 +145,10 @@ func hasSequencePrivilegeGrantOption(key SequencePrivilegeKey, privilege Privile
 	}
 	for _, group := range GetAllGroupsWithMember(key.Role, true) {
 		if returnedID := hasSequencePrivilegeGrantOption(SequencePrivilegeKey{
-			Role:   group,
-			Schema: key.Schema,
-			Name:   key.Name,
+			Role:     group,
+			Database: key.Database,
+			Schema:   key.Schema,
+			Name:     key.Name,
 		}, privilege, false); returnedID.IsValid() {
 			return returnedID
 		}
@@ -140,6 +159,7 @@ func hasSequencePrivilegeGrantOption(key SequencePrivilegeKey, privilege Privile
 // RemoveSequencePrivilege removes the privilege from the global database. If `grantOptionOnly` is true, then only the
 // WITH GRANT OPTION portion is revoked. If `grantOptionOnly` is false, then the full privilege is removed.
 func RemoveSequencePrivilege(key SequencePrivilegeKey, privilege GrantedPrivilege, grantOptionOnly bool) {
+	key.Database = NormalizeDatabaseName(key.Database)
 	if seqPrivilegeValue, ok := globalDatabase.sequencePrivileges.Data[key]; ok {
 		if privilegeMap, ok := seqPrivilegeValue.Privileges[privilege.Privilege]; ok {
 			if grantOptionOnly {
@@ -178,6 +198,8 @@ func (sp *SequencePrivileges) serialize(writer *utils.Writer) {
 		writer.Uint64(uint64(value.Key.Role))
 		writer.String(value.Key.Schema)
 		writer.String(value.Key.Name)
+		// Version 4
+		writer.String(value.Key.Database)
 		// Write the total number of privileges
 		writer.Uint64(uint64(len(value.Privileges)))
 		for privilege, privilegeMap := range value.Privileges {
@@ -196,7 +218,7 @@ func (sp *SequencePrivileges) deserialize(version uint32, reader *utils.Reader) 
 	sp.Data = make(map[SequencePrivilegeKey]SequencePrivilegeValue)
 	switch version {
 	case 0:
-	case 1, 2, 3:
+	case 1, 2, 3, 4:
 		// Read the total number of values
 		dataCount := reader.Uint64()
 		for dataIdx := uint64(0); dataIdx < dataCount; dataIdx++ {
@@ -204,6 +226,9 @@ func (sp *SequencePrivileges) deserialize(version uint32, reader *utils.Reader) 
 			spv.Key.Role = RoleID(reader.Uint64())
 			spv.Key.Schema = reader.String()
 			spv.Key.Name = reader.String()
+			if version >= 4 {
+				spv.Key.Database = reader.String()
+			}
 			// Read the total number of privileges
 			privilegeCount := reader.Uint64()
 			for privilegeIdx := uint64(0); privilegeIdx < privilegeCount; privilegeIdx++ {

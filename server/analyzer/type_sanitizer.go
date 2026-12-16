@@ -286,6 +286,10 @@ func typeSanitizerLiterals(ctx *sql.Context, gmsLiteral *expression.Literal) (sq
 	if doltgresType, ok := gmsLiteral.Type(ctx).(*pgtypes.DoltgresType); ok {
 		return pgexprs.NewUnsafeLiteral(gmsLiteral.Value(), doltgresType), transform.NewTree, nil
 	}
+	// GMS has no distinct boolean type: types.Boolean is an INT8, so only the value tells the two apart.
+	if boolVal, ok := gmsLiteral.Value().(bool); ok {
+		return pgexprs.NewRawLiteralBool(boolVal), transform.NewTree, nil
+	}
 	switch gmsLiteral.Type(ctx).Type() {
 	case query.Type_INT8, query.Type_INT16, query.Type_YEAR, query.Type_INT24, query.Type_INT32:
 		newVal, _, err := types.Int32.Convert(ctx, gmsLiteral.Value())

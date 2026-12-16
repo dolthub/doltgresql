@@ -64,6 +64,16 @@ func WriteSerializedDatabase(data []byte) error {
 // deserialized contents of |data|. This is used on cluster standbys to apply the auth state replicated from the
 // primary. The previous state is retained if deserialization fails.
 func OverwriteDatabase(data []byte) error {
+	// A primary running an earlier version may send legacy privileges, which are assigned to databases here just as
+	// they are when the server starts (see MigrateLegacyPrivileges). The databases are listed before taking the auth
+	// lock, so that the lock is never held while waiting on the database provider.
+	var databases []string
+	if databaseLister != nil {
+		var err error
+		if databases, err = databaseLister(); err != nil {
+			return err
+		}
+	}
 	var err error
 	LockWrite(func() {
 		fresh := newEmptyDatabase()
@@ -71,6 +81,9 @@ func OverwriteDatabase(data []byte) error {
 			return
 		}
 		fresh.ensureBuiltInRoles()
+		if databaseLister != nil {
+			fresh.migrateLegacyPrivileges(databases)
+		}
 		globalDatabase = fresh
 		roleNamesDirty = true
 		err = WriteSerializedDatabase(fresh.serialize())

@@ -43,10 +43,10 @@ func TestDeserializeRemovesInvalidRoleReferences(t *testing.T) {
 	orphanGrant := GrantedPrivilege{Privilege: Privilege_SELECT, GrantedBy: orphan.ID()}
 	survivorGrant := GrantedPrivilege{Privilege: Privilege_SELECT, GrantedBy: survivor.ID()}
 	databaseKey := DatabasePrivilegeKey{Role: orphan.ID(), Name: "database"}
-	schemaKey := SchemaPrivilegeKey{Role: orphan.ID(), Schema: "schema"}
-	tableKey := TablePrivilegeKey{Role: orphan.ID(), Table: doltdb.TableName{Schema: "schema", Name: "table"}}
-	sequenceKey := SequencePrivilegeKey{Role: orphan.ID(), Schema: "schema", Name: "sequence"}
-	routineKey := RoutinePrivilegeKey{Role: orphan.ID(), Schema: "schema", Name: "routine"}
+	schemaKey := SchemaPrivilegeKey{Role: orphan.ID(), Database: "db", Schema: "schema"}
+	tableKey := TablePrivilegeKey{Role: orphan.ID(), Database: "db", Table: doltdb.TableName{Schema: "schema", Name: "table"}}
+	sequenceKey := SequencePrivilegeKey{Role: orphan.ID(), Database: "db", Schema: "schema", Name: "sequence"}
+	routineKey := RoutinePrivilegeKey{Role: orphan.ID(), Database: "db", Schema: "schema", Name: "routine"}
 	AddDatabasePrivilege(databaseKey, survivorGrant, false)
 	AddSchemaPrivilege(schemaKey, survivorGrant, false)
 	AddTablePrivilege(tableKey, survivorGrant, false)
@@ -54,10 +54,10 @@ func TestDeserializeRemovesInvalidRoleReferences(t *testing.T) {
 	AddRoutinePrivilege(routineKey, survivorGrant, false)
 
 	survivorDatabaseKey := DatabasePrivilegeKey{Role: survivor.ID(), Name: "granted_database"}
-	survivorSchemaKey := SchemaPrivilegeKey{Role: survivor.ID(), Schema: "granted_schema"}
-	survivorTableKey := TablePrivilegeKey{Role: survivor.ID(), Table: doltdb.TableName{Schema: "schema", Name: "granted_table"}}
-	survivorSequenceKey := SequencePrivilegeKey{Role: survivor.ID(), Schema: "schema", Name: "granted_sequence"}
-	survivorRoutineKey := RoutinePrivilegeKey{Role: survivor.ID(), Schema: "schema", Name: "granted_routine"}
+	survivorSchemaKey := SchemaPrivilegeKey{Role: survivor.ID(), Database: "db", Schema: "granted_schema"}
+	survivorTableKey := TablePrivilegeKey{Role: survivor.ID(), Database: "db", Table: doltdb.TableName{Schema: "schema", Name: "granted_table"}}
+	survivorSequenceKey := SequencePrivilegeKey{Role: survivor.ID(), Database: "db", Schema: "schema", Name: "granted_sequence"}
+	survivorRoutineKey := RoutinePrivilegeKey{Role: survivor.ID(), Database: "db", Schema: "schema", Name: "granted_routine"}
 	mixedDatabaseKey := DatabasePrivilegeKey{Role: survivor.ID(), Name: "mixed_database"}
 	AddDatabasePrivilege(survivorDatabaseKey, orphanGrant, false)
 	AddSchemaPrivilege(survivorSchemaKey, orphanGrant, false)

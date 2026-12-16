@@ -799,6 +799,49 @@ func TestCoalesce(t *testing.T) {
 func TestCase(t *testing.T) {
 	RunScripts(t, []ScriptTest{
 		{
+			// https://github.com/dolthub/doltgresql/issues/4172
+			Name: "constant boolean expressions folded in a WHERE clause stay boolean",
+			SetUpScript: []string{
+				`CREATE TABLE b3 (f1 BOOLEAN);`,
+				`INSERT INTO b3 VALUES (FALSE), (TRUE);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: `SELECT DISTINCT f1 FROM b3
+WHERE ((CASE WHEN (TRUE IS DISTINCT FROM TRUE)
+             THEN ((f1 >= FALSE) > FALSE)
+             ELSE (FALSE OR FALSE)
+        END > FALSE) <> FALSE)
+GROUP BY f1;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT f1 FROM b3 WHERE (CASE WHEN f1 THEN TRUE ELSE (FALSE OR FALSE) END) > FALSE;`,
+					Expected: []sql.Row{{"t"}},
+				},
+				{
+					Query:    `SELECT f1 FROM b3 WHERE (CASE WHEN f1 THEN FALSE ELSE (TRUE AND TRUE) END) > FALSE;`,
+					Expected: []sql.Row{{"f"}},
+				},
+				{
+					Query:    `SELECT f1 FROM b3 WHERE (CASE WHEN f1 THEN FALSE ELSE (NOT FALSE) END) > FALSE;`,
+					Expected: []sql.Row{{"f"}},
+				},
+				{
+					Query:    `SELECT f1 FROM b3 WHERE f1 = (starts_with('a','b') OR starts_with('c','d'));`,
+					Expected: []sql.Row{{"f"}},
+				},
+				{
+					Query:    `SELECT f1 FROM b3 WHERE COALESCE(NULL::bool, (FALSE OR FALSE)) = f1;`,
+					Expected: []sql.Row{{"f"}},
+				},
+				{
+					Query:    `SELECT f1 FROM b3 WHERE (FALSE OR FALSE)::text = 'false' ORDER BY f1;`,
+					Expected: []sql.Row{{"f"}, {"t"}},
+				},
+			},
+		},
+		{
 			// https://github.com/dolthub/doltgresql/issues/2980
 			Name: "CASE with mixed numeric column and integer literal branches",
 			SetUpScript: []string{

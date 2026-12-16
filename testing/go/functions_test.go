@@ -6935,6 +6935,24 @@ $$;`,
 			},
 		},
 		{
+			// https://github.com/dolthub/doltgresql/issues/4173
+			Name: "split_part field positions",
+			Assertions: []ScriptTestAssertion{
+				{Query: `SELECT split_part('a_b_c', '_', 1);`, Expected: []sql.Row{{"a"}}},
+				{Query: `SELECT split_part('a_b_c', '_', 3);`, Expected: []sql.Row{{"c"}}},
+				{Query: `SELECT split_part('a_b_c', '_', 4);`, Expected: []sql.Row{{""}}},
+				{Query: `SELECT split_part('a_b_c', '_', -1);`, Expected: []sql.Row{{"c"}}},
+				{Query: `SELECT split_part('a_b_c', '_', -3);`, Expected: []sql.Row{{"a"}}},
+				{Query: `SELECT split_part('a_b_c', '_', -4);`, Expected: []sql.Row{{""}}},
+				{Query: `SELECT split_part('ab', '', -1);`, Expected: []sql.Row{{"ab"}}},
+				{Query: `SELECT split_part('a', '_', 2147483647);`, Expected: []sql.Row{{""}}},
+				{Query: `SELECT split_part('a', '_', -2147483647);`, Expected: []sql.Row{{""}}},
+				{Query: `SELECT split_part('a', '_', -2147483648);`, Expected: []sql.Row{{""}}},
+				{Query: `SELECT split_part('ab', '', -2147483648);`, Expected: []sql.Row{{""}}},
+				{Query: `SELECT split_part('a', '_', 0);`, ExpectedErr: "field position must not be zero"},
+			},
+		},
+		{
 			Name: "left and right with multibyte characters",
 			Assertions: []ScriptTestAssertion{
 				{

@@ -111,6 +111,8 @@ func (h *AuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Authorizatio
 	checkSchemaForUsage := false
 	var privileges []Privilege
 	switch auth.AuthType {
+	case AuthType_CONNECT:
+		privileges = []Privilege{Privilege_CONNECT}
 	case AuthType_CREATE:
 		privileges = []Privilege{Privilege_CREATE}
 	case AuthType_CREATEDATABASE:
@@ -186,6 +188,9 @@ func (h *AuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Authorizatio
 			}
 			for _, privilege := range privileges {
 				if !HasDatabasePrivilege(roleDatabaseKey, privilege) && !HasDatabasePrivilege(publicDatabaseKey, privilege) {
+					if privilege == Privilege_CONNECT {
+						return errConnectDenied(database)
+					}
 					return pgerror.Newf(pgcode.InsufficientPrivilege, "permission denied for database %s", database)
 				}
 			}
@@ -195,14 +200,17 @@ func (h *AuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Authorizatio
 			return errors.Errorf("schema identifiers has an unsupported count: %d", len(auth.TargetNames))
 		}
 		for i := 0; i < len(auth.TargetNames); i += 2 {
-			// TODO: handle database
+			dbName := h.dbName(ctx, auth.TargetNames[i])
+			if err := checkCrossDatabaseConnect(ctx, state, dbName); err != nil {
+				return err
+			}
 			schemaName, err := core.GetSchemaName(ctx, nil, auth.TargetNames[i+1])
 			if err != nil {
 				// If this fails, then there's an issue with the search path.
 				// This will error later in the process, so we'll pass auth for now.
 				return nil
 			}
-			err = checkPrivilegeOnSchema(state, schemaName, privileges)
+			err = checkPrivilegeOnSchema(state, dbName, schemaName, privileges)
 			if err != nil {
 				return err
 			}
@@ -216,6 +224,10 @@ func (h *AuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Authorizatio
 			relationKind = "view"
 		}
 		for i := 0; i < len(auth.TargetNames); i += 3 {
+			dbName := h.dbName(ctx, auth.TargetNames[i])
+			if err := checkCrossDatabaseConnect(ctx, state, dbName); err != nil {
+				return err
+			}
 			schemaName := auth.TargetNames[i+1]
 			var err error
 			if schemaName == "" {
@@ -232,7 +244,7 @@ func (h *AuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Authorizatio
 				// Leave missing relations to the normal table resolver.
 				return nil
 			}
-			err = checkPrivilegeOnTable(state, relationKind, schemaName, auth.TargetNames[i+2], privileges)
+			err = checkPrivilegeOnTable(state, relationKind, dbName, schemaName, auth.TargetNames[i+2], privileges)
 			if err != nil {
 				return err
 			}
@@ -251,8 +263,9 @@ func (h *AuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Authorizatio
 		if len(auth.TargetNames)%2 != 0 {
 			return errors.Errorf("function identifiers has an unsupported count: %d", len(auth.TargetNames))
 		}
+		// Sequence references are not database-qualified, so they are always in the current database
+		dbName := h.dbName(ctx, "")
 		for i := 0; i < len(auth.TargetNames); i += 2 {
-			// TODO: handle database
 			schemaName := auth.TargetNames[i]
 			var err error
 			if schemaName == "" {
@@ -269,13 +282,13 @@ func (h *AuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Authorizatio
 				// Leave missing sequences to the normal sequence resolver.
 				return nil
 			}
-			err = checkPrivilegeOnSequence(state, schemaName, auth.TargetNames[i+1], privileges)
+			err = checkPrivilegeOnSequence(state, dbName, schemaName, auth.TargetNames[i+1], privileges)
 			if err != nil {
 				if !checkSchemaForUsage {
 					return err
 				}
 				// there can be schema USAGE privilege for the user/role.
-				if checkPrivilegeOnSchema(state, schemaName, privileges) != nil {
+				if checkPrivilegeOnSchema(state, dbName, schemaName, privileges) != nil {
 					return err
 				}
 			}
@@ -479,26 +492,53 @@ func (h *AuthorizationHandler) HandleResolvedTableAuth(ctx *sql.Context, aqs sql
 }
 
 // dbName uses the current database from the context if a database is not specified, otherwise it returns the given
-// database name.
+// database name. The name is normalized with NormalizeDatabaseName, so that it matches the database of privileges.
 func (h *AuthorizationHandler) dbName(ctx *sql.Context, dbName string) string {
 	if len(dbName) == 0 {
 		dbName = ctx.GetCurrentDatabase()
 	}
-	// Revision databases take the form "dbname/revision" or "dbname@revision", so we must split the revision from the
-	// database name
-	baseName, _ := doltdb.SplitRevisionDbName(dbName)
-	return baseName
+	return NormalizeDatabaseName(dbName)
 }
 
-// checkPrivilegeOnSchema checks privileges for given schema.
-func checkPrivilegeOnSchema(state AuthorizationQueryState, schemaName string, privileges []Privilege) error {
+// errConnectDenied returns the error for a role that lacks CONNECT on the given database, matching Postgres.
+func errConnectDenied(database string) error {
+	return pgerror.Newf(pgcode.InsufficientPrivilege, `permission denied for database "%s"`, database)
+}
+
+// checkConnect returns an error if the role cannot connect to the given database, which must be normalized with
+// NormalizeDatabaseName.
+func checkConnect(state AuthorizationQueryState, database string) error {
+	if HasDatabasePrivilege(DatabasePrivilegeKey{Role: state.role.ID(), Name: database}, Privilege_CONNECT) ||
+		HasDatabasePrivilege(DatabasePrivilegeKey{Role: state.public.ID(), Name: database}, Privilege_CONNECT) {
+		return nil
+	}
+	return errConnectDenied(database)
+}
+
+// checkCrossDatabaseConnect returns an error if the given database, which must be normalized with
+// NormalizeDatabaseName, is not the session's current database and the role cannot connect to it. Postgres has no
+// cross-database references, so a role can only reach a database's objects after connecting to it. Doltgres allows
+// references to other databases (and their revisions), so the role must be able to connect to the referenced database
+// in addition to holding privileges on the object. As in Postgres, the current database is not checked again, since
+// revoking CONNECT does not affect existing sessions.
+func checkCrossDatabaseConnect(ctx *sql.Context, state AuthorizationQueryState, database string) error {
+	if database == NormalizeDatabaseName(ctx.GetCurrentDatabase()) {
+		return nil
+	}
+	return checkConnect(state, database)
+}
+
+// checkPrivilegeOnSchema checks privileges for given schema in the given database.
+func checkPrivilegeOnSchema(state AuthorizationQueryState, database, schemaName string, privileges []Privilege) error {
 	roleSchemaKey := SchemaPrivilegeKey{
-		Role:   state.role.ID(),
-		Schema: schemaName,
+		Role:     state.role.ID(),
+		Database: database,
+		Schema:   schemaName,
 	}
 	publicSchemaKey := SchemaPrivilegeKey{
-		Role:   state.public.ID(),
-		Schema: schemaName,
+		Role:     state.public.ID(),
+		Database: database,
+		Schema:   schemaName,
 	}
 	for _, privilege := range privileges {
 		if !HasSchemaPrivilege(roleSchemaKey, privilege) && !HasSchemaPrivilege(publicSchemaKey, privilege) {
@@ -508,10 +548,10 @@ func checkPrivilegeOnSchema(state AuthorizationQueryState, schemaName string, pr
 	return nil
 }
 
-// checkPrivilegeOnTable checks privileges for given table or view provided with schema name.
-func checkPrivilegeOnTable(state AuthorizationQueryState, relationKind, schemaName, tableName string, privileges []Privilege) error {
+// checkPrivilegeOnTable checks privileges for given table or view provided with database and schema name.
+func checkPrivilegeOnTable(state AuthorizationQueryState, relationKind, database, schemaName, tableName string, privileges []Privilege) error {
 	for _, privilege := range privileges {
-		if !roleHasTablePrivilege(state.role.ID(), state.public.ID(), schemaName, tableName, privilege) {
+		if !roleHasTablePrivilege(state.role.ID(), state.public.ID(), database, schemaName, tableName, privilege) {
 			return pgerror.Newf(pgcode.InsufficientPrivilege, "permission denied for %s %s", relationKind, tableName)
 		}
 	}
@@ -521,15 +561,15 @@ func checkPrivilegeOnTable(state AuthorizationQueryState, relationKind, schemaNa
 // RoleHasTablePrivilege returns whether the role holds the given privilege on the table or view, either directly,
 // through an inherited role, or through PUBLIC. This applies the same rules as query execution. The caller must hold
 // the auth lock.
-func RoleHasTablePrivilege(role RoleID, schemaName, tableName string, privilege Privilege) bool {
+func RoleHasTablePrivilege(role RoleID, database, schemaName, tableName string, privilege Privilege) bool {
 	public := GetRole("public")
-	return roleHasTablePrivilege(role, public.ID(), schemaName, tableName, privilege)
+	return roleHasTablePrivilege(role, public.ID(), database, schemaName, tableName, privilege)
 }
 
-func roleHasTablePrivilege(role RoleID, public RoleID, schemaName, tableName string, privilege Privilege) bool {
+func roleHasTablePrivilege(role RoleID, public RoleID, database, schemaName, tableName string, privilege Privilege) bool {
 	table := doltdb.TableName{Name: tableName, Schema: schemaName}
-	if HasTablePrivilege(TablePrivilegeKey{Role: role, Table: table}, privilege) ||
-		HasTablePrivilege(TablePrivilegeKey{Role: public, Table: table}, privilege) {
+	if HasTablePrivilege(TablePrivilegeKey{Role: role, Database: database, Table: table}, privilege) ||
+		HasTablePrivilege(TablePrivilegeKey{Role: public, Database: database, Table: table}, privilege) {
 		return true
 	}
 
@@ -539,11 +579,11 @@ func roleHasTablePrivilege(role RoleID, public RoleID, schemaName, tableName str
 
 // RoleHasTablePrivilegeGrantOption returns whether the role holds WITH GRANT OPTION for the given privilege on the table
 // or view, either directly, through an inherited role, or through PUBLIC. The caller must hold the auth lock.
-func RoleHasTablePrivilegeGrantOption(role RoleID, schemaName, tableName string, privilege Privilege) bool {
+func RoleHasTablePrivilegeGrantOption(role RoleID, database, schemaName, tableName string, privilege Privilege) bool {
 	public := GetRole("public")
 	table := doltdb.TableName{Name: tableName, Schema: schemaName}
-	return HasTablePrivilegeGrantOption(TablePrivilegeKey{Role: role, Table: table}, privilege).IsValid() ||
-		HasTablePrivilegeGrantOption(TablePrivilegeKey{Role: public.ID(), Table: table}, privilege).IsValid()
+	return HasTablePrivilegeGrantOption(TablePrivilegeKey{Role: role, Database: database, Table: table}, privilege).IsValid() ||
+		HasTablePrivilegeGrantOption(TablePrivilegeKey{Role: public.ID(), Database: database, Table: table}, privilege).IsValid()
 }
 
 // restrictedCatalogTables are the pg_catalog relations that Postgres does not grant SELECT on to PUBLIC.
@@ -577,10 +617,10 @@ func isPublicCatalogTable(schemaName string, tableName string) bool {
 	}
 }
 
-// checkPrivilegeOnSequence checks privileges for given sequence provided with schema name.
-func checkPrivilegeOnSequence(state AuthorizationQueryState, schemaName, seqName string, privileges []Privilege) error {
+// checkPrivilegeOnSequence checks privileges for given sequence provided with database and schema name.
+func checkPrivilegeOnSequence(state AuthorizationQueryState, database, schemaName, seqName string, privileges []Privilege) error {
 	for _, privilege := range privileges {
-		if !roleHasSequencePrivilege(state.role.ID(), state.public.ID(), schemaName, seqName, privilege) {
+		if !roleHasSequencePrivilege(state.role.ID(), state.public.ID(), database, schemaName, seqName, privilege) {
 			return pgerror.Newf(pgcode.InsufficientPrivilege, "permission denied for sequence %s", seqName)
 		}
 	}
@@ -590,27 +630,28 @@ func checkPrivilegeOnSequence(state AuthorizationQueryState, schemaName, seqName
 // RoleHasSequencePrivilege returns whether the role holds the given privilege on the sequence, either directly, through
 // an inherited role, or through PUBLIC. This applies the same rules as query execution. The caller must hold the auth
 // lock.
-func RoleHasSequencePrivilege(role RoleID, schemaName, seqName string, privilege Privilege) bool {
+func RoleHasSequencePrivilege(role RoleID, database, schemaName, seqName string, privilege Privilege) bool {
 	public := GetRole("public")
-	return roleHasSequencePrivilege(role, public.ID(), schemaName, seqName, privilege)
+	return roleHasSequencePrivilege(role, public.ID(), database, schemaName, seqName, privilege)
 }
 
-func roleHasSequencePrivilege(role RoleID, public RoleID, schemaName, seqName string, privilege Privilege) bool {
-	return HasSequencePrivilege(SequencePrivilegeKey{Role: role, Schema: schemaName, Name: seqName}, privilege) ||
-		HasSequencePrivilege(SequencePrivilegeKey{Role: public, Schema: schemaName, Name: seqName}, privilege)
+func roleHasSequencePrivilege(role RoleID, public RoleID, database, schemaName, seqName string, privilege Privilege) bool {
+	return HasSequencePrivilege(SequencePrivilegeKey{Role: role, Database: database, Schema: schemaName, Name: seqName}, privilege) ||
+		HasSequencePrivilege(SequencePrivilegeKey{Role: public, Database: database, Schema: schemaName, Name: seqName}, privilege)
 }
 
 // RoleHasSequencePrivilegeGrantOption returns whether the role holds WITH GRANT OPTION for the given privilege on the
 // sequence, either directly, through an inherited role, or through PUBLIC. The caller must hold the auth lock.
-func RoleHasSequencePrivilegeGrantOption(role RoleID, schemaName, seqName string, privilege Privilege) bool {
+func RoleHasSequencePrivilegeGrantOption(role RoleID, database, schemaName, seqName string, privilege Privilege) bool {
 	public := GetRole("public")
-	return HasSequencePrivilegeGrantOption(SequencePrivilegeKey{Role: role, Schema: schemaName, Name: seqName}, privilege).IsValid() ||
-		HasSequencePrivilegeGrantOption(SequencePrivilegeKey{Role: public.ID(), Schema: schemaName, Name: seqName}, privilege).IsValid()
+	return HasSequencePrivilegeGrantOption(SequencePrivilegeKey{Role: role, Database: database, Schema: schemaName, Name: seqName}, privilege).IsValid() ||
+		HasSequencePrivilegeGrantOption(SequencePrivilegeKey{Role: public.ID(), Database: database, Schema: schemaName, Name: seqName}, privilege).IsValid()
 }
 
 // checkPrivilegeOnRoutine checks privileges for given function or procedure provided with schema name.
 func checkPrivilegeOnRoutine(ctx *sql.Context, state AuthorizationQueryState, schemaName, routineName string, privileges []Privilege) error {
-	// TODO: handle database
+	// Routine references are not database-qualified, so they are always in the current database
+	database := NormalizeDatabaseName(ctx.GetCurrentDatabase())
 	schName := schemaName
 	if schName == "" {
 		// An unqualified routine can be in a later search-path schema.
@@ -630,15 +671,17 @@ func checkPrivilegeOnRoutine(ctx *sql.Context, state AuthorizationQueryState, sc
 		}
 	}
 	roleRoutineKey := RoutinePrivilegeKey{
-		Role:   state.role.ID(),
-		Schema: schName,
-		Name:   routineName,
+		Role:     state.role.ID(),
+		Database: database,
+		Schema:   schName,
+		Name:     routineName,
 		//ArgTypes: auth.Extra.(string),
 	}
 	publicRoutineKey := RoutinePrivilegeKey{
-		Role:   state.public.ID(),
-		Schema: schName,
-		Name:   routineName,
+		Role:     state.public.ID(),
+		Database: database,
+		Schema:   schName,
+		Name:     routineName,
 		//ArgTypes: auth.Extra.(string),
 	}
 	for _, privilege := range privileges {
