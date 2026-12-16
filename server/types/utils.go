@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	cerrors "github.com/cockroachdb/errors"
+	"github.com/dolthub/dolt/go/store/val"
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
 	"github.com/dolthub/vitess/go/vt/proto/query"
@@ -143,6 +144,38 @@ func FromGmsTypeToDoltgresType(typ sql.Type) (*DoltgresType, error) {
 	}
 }
 
+// UnwrapExtended loads a value of an extended type, such as an array or composite, that Dolt has stored out-of-band.
+// Dolt returns these as a *val.ExtendedValueWrapper once they're too large to store inline, and code that inspects the
+// value expects its standard representation. All other values are returned unmodified, including wrapped strings and
+// bytes, as those are intentionally loaded only when their contents are needed.
+func UnwrapExtended(ctx context.Context, v any) (any, error) {
+	if wrapper, ok := v.(*val.ExtendedValueWrapper); ok {
+		return wrapper.UnwrapAny(ctx)
+	}
+	return v, nil
+}
+
+// UnwrapExtendedSlice applies UnwrapExtended to every element of the given slice, modifying the slice in place.
+func UnwrapExtendedSlice(ctx context.Context, vals []any) error {
+	for i := range vals {
+		var err error
+		if vals[i], err = UnwrapExtended(ctx, vals[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// EvalUnwrapped evaluates the expression and applies UnwrapExtended to the result. Expressions that inspect the values
+// of their children should use this rather than calling Eval directly.
+func EvalUnwrapped(ctx *sql.Context, expr sql.Expression, row sql.Row) (any, error) {
+	v, err := expr.Eval(ctx, row)
+	if err != nil {
+		return nil, err
+	}
+	return UnwrapExtended(ctx, v)
+}
+
 // serializedStringCompare handles the efficient comparison of two strings that have been serialized using utils.Writer.
 // The writer writes the string by prepending the string length, which prevents direct comparison of the byte slices. We
 // thus read the string length manually, and extract the byte slices without converting to a string. This function
@@ -158,6 +191,10 @@ func serializedStringCompare(v1 []byte, v2 []byte) int {
 // sqlString converts given type value to output string. This is the same as IoOutput function
 // with an exception to BOOLEAN type. It returns "t" instead of "true".
 func sqlString(ctx *sql.Context, t *DoltgresType, val any) (string, error) {
+	val, err := UnwrapExtended(ctx, val)
+	if err != nil {
+		return "", err
+	}
 	if t.IsArrayType() {
 		baseType := t.ArrayBaseType()
 		return ArrToString(ctx, val.([]any), baseType, true)

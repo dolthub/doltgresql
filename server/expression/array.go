@@ -144,7 +144,7 @@ func (array *Array) evalVectorCast(ctx *sql.Context, row sql.Row, targetType *pg
 	result := make([]any, len(array.children))
 	elementType := targetType.ArrayBaseType()
 	for i, child := range array.children {
-		value, err := child.Eval(ctx, row)
+		value, err := pgtypes.EvalUnwrapped(ctx, child, row)
 		if err != nil {
 			return nil, err
 		}
