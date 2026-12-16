@@ -37,8 +37,8 @@ import (
 )
 
 func init() {
-	sqle.MinRowsPerPartition = 8
-	sqle.MaxRowsPerPartition = 1024
+	// Scan tables in partitions of a few rows, to cover scans of several partitions.
+	sqle.MaxRowsPerPartition = 8
 }
 
 func TestQueries(t *testing.T) {
