@@ -479,15 +479,12 @@ func (h *AuthorizationHandler) HandleResolvedTableAuth(ctx *sql.Context, aqs sql
 }
 
 // dbName uses the current database from the context if a database is not specified, otherwise it returns the given
-// database name.
+// database name. The name is normalized with NormalizeDatabaseName, so that it matches the database of privileges.
 func (h *AuthorizationHandler) dbName(ctx *sql.Context, dbName string) string {
 	if len(dbName) == 0 {
 		dbName = ctx.GetCurrentDatabase()
 	}
-	// Revision databases take the form "dbname/revision" or "dbname@revision", so we must split the revision from the
-	// database name
-	baseName, _ := doltdb.SplitRevisionDbName(dbName)
-	return baseName
+	return NormalizeDatabaseName(dbName)
 }
 
 // checkPrivilegeOnSchema checks privileges for given schema.
