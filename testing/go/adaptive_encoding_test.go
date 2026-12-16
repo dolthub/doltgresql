@@ -17,6 +17,7 @@ package _go
 import (
 	"crypto/md5"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -370,6 +371,110 @@ func TestByteaFunctionsOnOutOfBandValues(t *testing.T) {
 				{
 					Query:    "select byteacmp(body, '\\x79') from t_bytes;",
 					Expected: []sql.Row{{int32(-1)}},
+				},
+			},
+		},
+	})
+}
+
+// intRangeList returns the decimal representations of the integers from start to end, inclusive, joined by sep.
+func intRangeList(start, end int, sep string) string {
+	var sb strings.Builder
+	for i := start; i <= end; i++ {
+		if i > start {
+			sb.WriteString(sep)
+		}
+		sb.WriteString(strconv.Itoa(i))
+	}
+	return sb.String()
+}
+
+// TestArrayFunctionsOnOutOfBandValues checks that selecting, casting, and passing array arguments to functions and
+// operators works when the array is a large value stored out-of-band (represented in memory as a wrapper such as
+// *val.ExtendedValueWrapper, rather than a []any).
+func TestArrayFunctionsOnOutOfBandValues(t *testing.T) {
+	const arrayEnd = 1000
+	commaList := intRangeList(1, arrayEnd, ",")
+	expectedArray := "{" + commaList + "}"
+	expectedJsonArray := "[" + commaList + "]"
+	bigTextArray := "{" + strings.Repeat("xxxxxxxxxx,", 499) + "xxxxxxxxxx}"
+	RunScripts(t, []ScriptTest{
+		{
+			Name: "array functions on out-of-band values",
+			SetUpScript: setup.SetupScript{
+				`create table t_arr (id int primary key, vals bigint[]);`,
+				fmt.Sprintf(`insert into t_arr select 1, array_agg(i) from generate_series(1, %d) i;`, arrayEnd),
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					// Selecting the out-of-band array column must not panic while serializing the result row.
+					Query:    "select vals from t_arr;",
+					Expected: []sql.Row{{expectedArray}},
+				},
+				{
+					Query:    "select vals::text from t_arr;",
+					Expected: []sql.Row{{expectedArray}},
+				},
+				{
+					Query:    "select vals[1], vals[1000], vals[998:1000] from t_arr;",
+					Expected: []sql.Row{{1, 1000, "{998,999,1000}"}},
+				},
+				{
+					Query:    "select array_length(vals, 1), cardinality(vals), array_ndims(vals) from t_arr;",
+					Expected: []sql.Row{{arrayEnd, arrayEnd, 1}},
+				},
+				{
+					Query:    "select array_dims(vals), array_lower(vals, 1), array_upper(vals, 1) from t_arr;",
+					Expected: []sql.Row{{fmt.Sprintf("[1:%d]", arrayEnd), 1, arrayEnd}},
+				},
+				{
+					Query:    "select array_to_string(vals, ',') from t_arr;",
+					Expected: []sql.Row{{commaList}},
+				},
+				{
+					Query:    "select vals = vals, vals <> array[1]::bigint[] from t_arr;",
+					Expected: []sql.Row{{"t", "t"}},
+				},
+				{
+					Query:    "select array_length(vals || array[1001::bigint], 1) from t_arr;",
+					Expected: []sql.Row{{arrayEnd + 1}},
+				},
+				{
+					Query:    "select row_to_json(t) from t_arr t;",
+					Expected: []sql.Row{{fmt.Sprintf(`{"id":1,"vals":%s}`, expectedJsonArray)}},
+				},
+				{
+					Query:    "select to_json(vals), array_to_json(vals) from t_arr;",
+					Expected: []sql.Row{{expectedJsonArray, expectedJsonArray}},
+				},
+				{
+					Query:    "select unnest(vals) from t_arr order by 1 limit 3;",
+					Expected: []sql.Row{{1}, {2}, {3}},
+				},
+				{
+					// Rewriting the row keeps the array value intact.
+					Query: "update t_arr set id = 2 where id = 1;",
+				},
+				{
+					Query:    "select id, vals[1], vals[1000] from t_arr;",
+					Expected: []sql.Row{{2, 1, 1000}},
+				},
+			},
+		},
+		{
+			Name: "text array on out-of-band values",
+			SetUpScript: setup.SetupScript{
+				`create table t_text_arr (id int primary key, vals text[]);`,
+				`insert into t_text_arr select 1, array_agg(repeat('x', 10)) from generate_series(1, 500) i;`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "select vals from t_text_arr;",
+					Expected: []sql.Row{{bigTextArray}},
+				},
+				{
+					Query:    "select array_length(vals, 1), vals[1] from t_text_arr;",
+					Expected: []sql.Row{{500, "xxxxxxxxxx"}},
 				},
 			},
 		},
