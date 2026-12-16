@@ -76,6 +76,9 @@ func (c *AlterSequence) Resolved() bool {
 
 // RowIter implements the interface sql.ExecSourceRel.
 func (c *AlterSequence) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, error) {
+	if err := core.CheckBranchWriteAccess(ctx, ""); err != nil {
+		return nil, err
+	}
 	targetSchema, err := core.GetSchemaName(ctx, nil, c.targetSchema)
 	if err != nil {
 		return nil, err

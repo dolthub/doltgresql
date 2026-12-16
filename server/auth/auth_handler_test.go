@@ -20,6 +20,8 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 )
 
+// TestAuthorizationHandlerDbNameStripsRevisions verifies that database names are normalized for privilege lookups:
+// revisions are removed, and since database names are case-insensitive, names are lowercased.
 func TestAuthorizationHandlerDbNameStripsRevisions(t *testing.T) {
 	ctx := sql.NewEmptyContext()
 	ctx.SetCurrentDatabase("current/branch")
@@ -29,7 +31,7 @@ func TestAuthorizationHandlerDbNameStripsRevisions(t *testing.T) {
 		"db":         "db",
 		"db/b1":      "db",
 		"db@abc":     "db",
-		"Db/Feature": "Db",
+		"Db/Feature": "db",
 	} {
 		if actual := h.dbName(ctx, input); actual != expected {
 			t.Errorf("dbName(%q) = %q, expected %q", input, actual, expected)

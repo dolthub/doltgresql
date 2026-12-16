@@ -78,6 +78,9 @@ func (c *CreateSequence) Resolved() bool {
 
 // RowIter implements the interface sql.ExecSourceRel.
 func (c *CreateSequence) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, error) {
+	if err := core.CheckBranchWriteAccess(ctx, ""); err != nil {
+		return nil, err
+	}
 	if strings.HasPrefix(strings.ToLower(c.sequence.Id.SequenceName()), "dolt") {
 		return nil, errors.Errorf("sequences cannot be prefixed with 'dolt'")
 	}
@@ -251,7 +254,7 @@ func (c *CreateSequence) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, erro
 		}
 	}
 	err = applyDefaultPrivilegesForNewObject(ctx, func(owner auth.RoleID) bool {
-		return auth.ApplyDefaultPrivilegesForNewSequence(owner, c.sequence.Id.SchemaName(), c.sequence.Id.SequenceName())
+		return auth.ApplyDefaultPrivilegesForNewSequence(owner, ctx.GetCurrentDatabase(), c.sequence.Id.SchemaName(), c.sequence.Id.SequenceName())
 	})
 	if err != nil {
 		return nil, err

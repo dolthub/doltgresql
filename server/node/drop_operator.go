@@ -68,6 +68,9 @@ func (d *DropOperator) Resolved() bool {
 
 // RowIter implements the interface sql.ExecSourceRel.
 func (d *DropOperator) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, error) {
+	if err := core.CheckBranchWriteAccess(ctx, ""); err != nil {
+		return nil, err
+	}
 	opCollection, err := core.GetOperatorsCollectionFromContext(ctx, "")
 	if err != nil {
 		return nil, err
