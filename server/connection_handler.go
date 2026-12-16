@@ -107,7 +107,14 @@ func init() {
 
 // hasDebuggerAncestor returns whether the process |pid|, or any of its ancestors, is the Go debugger.
 func hasDebuggerAncestor(pid int, findProcess func(pid int) (ps.Process, error)) bool {
+	// Windows reuses pids without updating the parent pid of orphaned processes, so the ancestry can contain a cycle.
+	visited := make(map[int]struct{})
 	for pid != 0 {
+		if _, ok := visited[pid]; ok {
+			return false
+		}
+		visited[pid] = struct{}{}
+
 		p, err := findProcess(pid)
 		if err != nil || p == nil {
 			return false
