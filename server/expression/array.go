@@ -82,6 +82,11 @@ func (array *Array) Eval(ctx *sql.Context, row sql.Row) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		// Large adaptive values, such as arrays stored out-of-band, are returned from storage wrapped in a sql.AnyWrapper.
+		// Unwrap the value so nested arrays can be detected and cast below.
+		if val, err = sql.UnwrapAny(ctx, val); err != nil {
+			return nil, err
+		}
 
 		if val == nil {
 			values[i] = val

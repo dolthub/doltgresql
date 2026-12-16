@@ -225,6 +225,12 @@ func (a *expressionAnyExpr) eval(ctx *sql.Context, row sql.Row, left interface{}
 		return nil, nil
 	}
 
+	// Large adaptive values, such as arrays stored out-of-band, are returned from storage wrapped in a sql.AnyWrapper.
+	// Unwrap the value so it can be treated as an array below.
+	if rightInterface, err = sql.UnwrapAny(ctx, rightInterface); err != nil {
+		return nil, err
+	}
+
 	if rightType, ok := a.rightExpr.Type(ctx).(*pgtypes.DoltgresType); ok && rightType.ID == pgtypes.Unknown.ID && a.arrCast.ID.IsValid() {
 		rightInterface, err = a.arrCast.Eval(ctx, rightInterface, rightType, a.arrType)
 		if err != nil {

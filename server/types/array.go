@@ -88,7 +88,16 @@ func CreateArrayTypeFromBaseType(baseType *DoltgresType) *DoltgresType {
 // serializeTypeArray handles serialization from the standard representation to our serialized representation that is
 // written in Dolt.
 func serializeTypeArray(ctx *sql.Context, t *DoltgresType, val any) ([]byte, error) {
-	vals := val.([]any)
+	// Large adaptive values, such as arrays stored out-of-band, are returned from storage wrapped in a sql.AnyWrapper.
+	// Unwrap the value so it can be serialized from the standard value representation.
+	unwrapped, err := sql.UnwrapAny(ctx, val)
+	if err != nil {
+		return nil, err
+	}
+	vals, ok := unwrapped.([]any)
+	if !ok {
+		return nil, errors.Errorf("expected array value of type []any, got %T", unwrapped)
+	}
 	dims := ArrayDims(vals, t.ArrayBaseType())
 	if t.serializedVersion == 0 && len(dims) > 1 {
 		return nil, pgerror.WithCandidateCode(errors.New("multidimensional arrays are not supported by the column's type version, alter the column's type to upgrade it"), pgcode.FeatureNotSupported)
@@ -124,8 +133,12 @@ func serializeArray(ctx *sql.Context, vals []any, baseType *DoltgresType) ([]byt
 	for i := range vals {
 		// Write the current offset
 		binary.LittleEndian.PutUint32(offsets[i*4:], currentOffset)
-		// Handle serialization of the value
-		serializedVal, err := baseType.SerializeValue(ctx, vals[i])
+		// Handle serialization of the value, unwrapping elements that are wrapped in a sql.AnyWrapper
+		elemVal, err := sql.UnwrapAny(ctx, vals[i])
+		if err != nil {
+			return nil, err
+		}
+		serializedVal, err := baseType.SerializeValue(ctx, elemVal)
 		if err != nil {
 			return nil, err
 		}

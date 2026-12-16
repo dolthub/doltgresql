@@ -477,6 +477,13 @@ func evalArg(ctx *sql.Context, row sql.Row, arg sql.Expression, cast *casts.Cast
 		}
 	}
 
+	// Large adaptive values, such as arrays stored out-of-band, are returned from storage wrapped in a
+	// sql.AnyWrapper. Unwrap the value so casts and function implementations only have to handle the standard value
+	// representation.
+	if res, err = sql.UnwrapAny(ctx, res); err != nil {
+		return nil, err
+	}
+
 	if cast != nil {
 		res, err = cast.Eval(ctx, res, dt, targetTyp)
 		if err != nil {
@@ -579,6 +586,12 @@ func (c *CompiledFunction) evalRaw(ctx *sql.Context, row sql.Row) (interface{}, 
 			}
 			exprTypes[i] = dt
 		}
+		// Large adaptive values, such as arrays stored out-of-band, are returned from storage wrapped in a
+		// sql.AnyWrapper. Unwrap the value so casts and function implementations only have to handle the standard
+		// value representation.
+		if args[i], err = sql.UnwrapAny(ctx, args[i]); err != nil {
+			return nil, err
+		}
 		if args[i] == nil && isStrict {
 			return nil, nil
 		}
@@ -628,6 +641,14 @@ func (c *CompiledFunction) evalRaw(ctx *sql.Context, row sql.Row) (interface{}, 
 
 // callFunction invokes the resolved overload with the given argument values.
 func (c *CompiledFunction) callFunction(ctx *sql.Context, args []any) (interface{}, error) {
+	// Arguments may be wrapped in a sql.AnyWrapper (e.g. large adaptive values stored out-of-band), so unwrap them
+	// before invoking any function implementation.
+	var err error
+	for i, arg := range args {
+		if args[i], err = sql.UnwrapAny(ctx, arg); err != nil {
+			return nil, err
+		}
+	}
 	switch f := c.overload.Function().(type) {
 	case Function0:
 		return f.Callable(ctx)
@@ -655,11 +676,6 @@ func (c *CompiledFunction) callFunction(ctx *sql.Context, args []any) (interface
 		extFunc, err := extensions.GetFunction(f.ExtensionName, f.ExtensionSymbol)
 		if err != nil {
 			return nil, err
-		}
-		for i, arg := range args {
-			if args[i], err = sql.UnwrapAny(ctx, arg); err != nil {
-				return nil, err
-			}
 		}
 		return extFunc(ctx, args...)
 	case SQLFunction:

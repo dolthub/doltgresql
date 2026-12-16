@@ -97,6 +97,11 @@ func (q *QuickFunction1) Eval(ctx *sql.Context, row sql.Row) (interface{}, error
 	if err != nil {
 		return nil, err
 	}
+	// Large adaptive values, such as arrays stored out-of-band, are returned from storage wrapped in a sql.AnyWrapper.
+	// Unwrap the value so the function implementation only has to handle the standard value representation.
+	if arg, err = sql.UnwrapAny(ctx, arg); err != nil {
+		return nil, err
+	}
 	if arg == nil && q.IsStrict {
 		return nil, nil
 	}
@@ -228,6 +233,12 @@ func (q *QuickFunction2) Eval(ctx *sql.Context, row sql.Row) (interface{}, error
 		var err error
 		args[i], err = q.Arguments[i].Eval(ctx, row)
 		if err != nil {
+			return nil, err
+		}
+		// Large adaptive values, such as arrays stored out-of-band, are returned from storage wrapped in a
+		// sql.AnyWrapper. Unwrap the value so the function implementation only has to handle the standard value
+		// representation.
+		if args[i], err = sql.UnwrapAny(ctx, args[i]); err != nil {
 			return nil, err
 		}
 		if args[i] == nil && q.IsStrict {
@@ -363,6 +374,12 @@ func (q *QuickFunction3) Eval(ctx *sql.Context, row sql.Row) (interface{}, error
 		var err error
 		args[i], err = q.Arguments[i].Eval(ctx, row)
 		if err != nil {
+			return nil, err
+		}
+		// Large adaptive values, such as arrays stored out-of-band, are returned from storage wrapped in a
+		// sql.AnyWrapper. Unwrap the value so the function implementation only has to handle the standard value
+		// representation.
+		if args[i], err = sql.UnwrapAny(ctx, args[i]); err != nil {
 			return nil, err
 		}
 		if args[i] == nil && q.IsStrict {

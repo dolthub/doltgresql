@@ -90,6 +90,11 @@ func (s SubscriptAssignment) Eval(ctx *sql.Context, row sql.Row) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Large adaptive values, such as arrays stored out-of-band, are returned from storage wrapped in a sql.AnyWrapper.
+	// Unwrap the value so the assignment handling below can operate on the standard value representation.
+	if value, err = sql.UnwrapAny(ctx, value); err != nil {
+		return nil, err
+	}
 
 	dt, ok := s.childType(ctx)
 	if !ok || !dt.IsArrayCategory() {

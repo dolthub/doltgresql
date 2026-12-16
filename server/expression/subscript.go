@@ -141,6 +141,12 @@ func (s Subscript) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
+	// Large adaptive values, such as arrays stored out-of-band, are returned from storage wrapped in a sql.AnyWrapper.
+	// Unwrap the value so the subscript handling below can operate on the standard value representation.
+	if childVal, err = sql.UnwrapAny(ctx, childVal); err != nil {
+		return nil, err
+	}
+
 	if s.Slice {
 		return s.evalSlice(ctx, row, childVal)
 	}

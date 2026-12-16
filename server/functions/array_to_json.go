@@ -97,6 +97,12 @@ func arrayElementsToJsonRaw(ctx *sql.Context, elemType *pgtypes.DoltgresType, ar
 
 // valueToJsonRaw converts a single value to a JSON byte slice.
 func valueToJsonRaw(ctx *sql.Context, elemType *pgtypes.DoltgresType, val any) (json.RawMessage, error) {
+	// Large adaptive values, such as arrays stored out-of-band, are returned from storage wrapped in a sql.AnyWrapper.
+	// Unwrap the value so it can be handled as an array or scalar below.
+	var err error
+	if val, err = sql.UnwrapAny(ctx, val); err != nil {
+		return nil, err
+	}
 	if val == nil {
 		return json.RawMessage("null"), nil
 	}

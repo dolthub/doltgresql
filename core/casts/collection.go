@@ -247,9 +247,21 @@ func (pgc *Collection) getCast(ctx context.Context, castID id.Cast, sourceType *
 				var evalFunc func(ctx *sql.Context, vals any, sourceType *pgtypes.DoltgresType, targetType *pgtypes.DoltgresType) (any, error)
 				evalFunc = func(ctx *sql.Context, vals any, sourceType *pgtypes.DoltgresType, targetType *pgtypes.DoltgresType) (any, error) {
 					var err error
-					oldVals := vals.([]any)
+					// Large adaptive values, such as arrays stored out-of-band, are returned from storage wrapped in a
+					// sql.AnyWrapper. Unwrap the value so it can be converted as a slice.
+					if vals, err = sql.UnwrapAny(ctx, vals); err != nil {
+						return nil, err
+					}
+					oldVals, ok := vals.([]any)
+					if !ok {
+						return nil, errors.Errorf("expected array value of type []any, got %T", vals)
+					}
 					newVals := make([]any, len(oldVals))
 					for i, oldVal := range oldVals {
+						// Large adaptive values may also wrap individual elements.
+						if oldVal, err = sql.UnwrapAny(ctx, oldVal); err != nil {
+							return nil, err
+						}
 						if oldVal == nil {
 							continue
 						}

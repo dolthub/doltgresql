@@ -158,6 +158,12 @@ func serializedStringCompare(v1 []byte, v2 []byte) int {
 // sqlString converts given type value to output string. This is the same as IoOutput function
 // with an exception to BOOLEAN type. It returns "t" instead of "true".
 func sqlString(ctx *sql.Context, t *DoltgresType, val any) (string, error) {
+	// Large adaptive values, such as arrays stored out-of-band, are returned from storage wrapped in a sql.AnyWrapper.
+	// Unwrap the value so the conversions below only have to handle the standard value representation.
+	var err error
+	if val, err = sql.UnwrapAny(ctx, val); err != nil {
+		return "", err
+	}
 	if t.IsArrayType() {
 		baseType := t.ArrayBaseType()
 		return ArrToString(ctx, val.([]any), baseType, true)

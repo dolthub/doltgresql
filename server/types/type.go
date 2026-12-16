@@ -781,6 +781,12 @@ func (t *DoltgresType) IoOutput(ctx *sql.Context, val any) (string, error) {
 	if t.OutputFunc == placeholderIoFuncID {
 		return "", errors.Errorf("cannot display a value of type %s", t.ID.TypeName())
 	}
+	// Large adaptive values, such as arrays stored out-of-band, are returned from storage wrapped in a sql.AnyWrapper.
+	// Unwrap the value so output functions only have to handle the standard value representation.
+	var err error
+	if val, err = sql.UnwrapAny(ctx, val); err != nil {
+		return "", err
+	}
 	if t.TypType == TypeType_Domain {
 		return t.BaseTypeType.IoOutput(ctx, val)
 	}
