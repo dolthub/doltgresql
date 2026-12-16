@@ -196,7 +196,7 @@ func (sp *DatabasePrivileges) serialize(writer *utils.Writer) {
 func (sp *DatabasePrivileges) deserialize(version uint32, reader *utils.Reader) {
 	sp.Data = make(map[DatabasePrivilegeKey]DatabasePrivilegeValue)
 	switch version {
-	case 0, 1, 2, 3:
+	case 0, 1, 2, 3, 4:
 		// Read the total number of values
 		dataCount := reader.Uint64()
 		for dataIdx := uint64(0); dataIdx < dataCount; dataIdx++ {
@@ -219,12 +219,14 @@ func (sp *DatabasePrivileges) deserialize(version uint32, reader *utils.Reader) 
 				}
 				spv.Privileges[privilege] = grantedMap
 			}
-			// Names were stored as written in GRANT, so names that differ only by case or revision refer to the same
-			// database and are merged.
-			spv.Key.Name = NormalizeDatabaseName(spv.Key.Name)
-			if existing, ok := sp.Data[spv.Key]; ok {
-				mergePrivilegeMaps(existing.Privileges, spv.Privileges)
-				continue
+			if version < 4 {
+				// Earlier versions stored the name as written in GRANT, so names that differ only by case or revision
+				// refer to the same database and are merged.
+				spv.Key.Name = NormalizeDatabaseName(spv.Key.Name)
+				if existing, ok := sp.Data[spv.Key]; ok {
+					mergePrivilegeMaps(existing.Privileges, spv.Privileges)
+					continue
+				}
 			}
 			sp.Data[spv.Key] = spv
 		}

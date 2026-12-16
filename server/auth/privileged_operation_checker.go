@@ -62,6 +62,11 @@ func (c *privilegedOperationChecker) checkOperation(ctx *sql.Context, operation 
 		// Doltgres has no equivalent for these, so only superusers are allowed
 		return errPermissionDenied()
 	}
+	database := operation.Database
+	if len(database) == 0 {
+		database = ctx.GetCurrentDatabase()
+	}
+	database = NormalizeDatabaseName(database)
 	if len(operation.Table) == 0 {
 		// Doltgres does not have database-level SELECT, INSERT, etc. Database-level operations remain allowed, as they
 		// were before table functions were checked.
@@ -87,7 +92,7 @@ func (c *privilegedOperationChecker) checkOperation(ctx *sql.Context, operation 
 		return err
 	}
 	for _, schemaName := range schemaNames {
-		if err = checkPrivilegeOnTable(c.state, "table", schemaName, tableName, privileges); err != nil {
+		if err = checkPrivilegeOnTable(c.state, "table", database, schemaName, tableName, privileges); err != nil {
 			return err
 		}
 	}
@@ -156,6 +161,7 @@ func (c *privilegedOperationChecker) checkAllTablesRead(ctx *sql.Context, node s
 	if !ok {
 		return nil
 	}
+	database := NormalizeDatabaseName(schemaDB.Name())
 	schemas, err := schemaDB.AllSchemas(ctx)
 	if err != nil {
 		return err
@@ -170,7 +176,7 @@ func (c *privilegedOperationChecker) checkAllTablesRead(ctx *sql.Context, node s
 			return err
 		}
 		for _, tableName := range tableNames {
-			if err = checkPrivilegeOnTable(c.state, "table", schemaName, tableName, []Privilege{Privilege_SELECT}); err != nil {
+			if err = checkPrivilegeOnTable(c.state, "table", database, schemaName, tableName, []Privilege{Privilege_SELECT}); err != nil {
 				return err
 			}
 		}
