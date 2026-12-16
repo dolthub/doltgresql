@@ -20,6 +20,7 @@ import (
 	_ "net/http/pprof"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/cockroachdb/errors"
 	"github.com/dolthub/dolt/go/cmd/dolt/cli"
@@ -38,6 +39,7 @@ import (
 	"github.com/dolthub/dolt/go/store/util/tempfiles"
 	"github.com/dolthub/go-mysql-server/server"
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/sirupsen/logrus"
 
 	"github.com/dolthub/doltgresql/server/auth"
 	"github.com/dolthub/doltgresql/server/initialization"
@@ -217,8 +219,41 @@ func (i doltgresEngineInitializer) InitializeEngine(ctx context.Context, se *eng
 	if err := configureAuthReplication(ctx, se.ClusterController()); err != nil {
 		return err
 	}
+	if err := migrateLegacyPrivileges(ctx, se); err != nil {
+		return err
+	}
 	if i.createDefaultDatabase {
 		return initializeDefaultDatabase(ctx, se)
+	}
+	return nil
+}
+
+// migrateLegacyPrivileges assigns privileges from an auth database written before privileges were scoped to a database
+// to every database on the server. This must happen before the server accepts connections, as such privileges grant
+// nothing until they are migrated. See auth.MigrateLegacyPrivileges.
+func migrateLegacyPrivileges(ctx context.Context, se *engine.SqlEngine) error {
+	auth.SetDatabaseLister(func() ([]string, error) {
+		sqlCtx, err := se.NewDefaultContext(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer sql.SessionEnd(sqlCtx.Session)
+		var names []string
+		for _, db := range se.GetUnderlyingEngine().Analyzer.Catalog.AllDatabases(sqlCtx) {
+			name := db.Name()
+			if strings.EqualFold(name, sql.InformationSchemaDatabaseName) {
+				continue
+			}
+			names = append(names, name)
+		}
+		return names, nil
+	})
+	migrated, err := auth.MigrateLegacyPrivileges()
+	if err != nil {
+		return err
+	}
+	if migrated > 0 {
+		logrus.Infof("Assigned %d privilege entries from an earlier version of the auth database to every database", migrated)
 	}
 	return nil
 }

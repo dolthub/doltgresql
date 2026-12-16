@@ -28,7 +28,7 @@ type SequencePrivilegeKey struct {
 	Role RoleID
 	// Database is the database containing the sequence, as returned by NormalizeDatabaseName. An empty Database only
 	// exists for privileges read from an auth database written before privileges were scoped to a database, which never
-	// match any sequence.
+	// match any sequence until MigrateLegacyPrivileges assigns them to databases.
 	Database string
 	Schema   string
 	Name     string

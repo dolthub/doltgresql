@@ -32,7 +32,7 @@ type DefaultPrivilegeKey struct {
 	// Database is the database whose new objects receive the default privileges, as returned by
 	// NormalizeDatabaseName. As in Postgres, ALTER DEFAULT PRIVILEGES applies only to the current database. An empty
 	// Database only exists for default privileges read from an auth database written before they were scoped to a
-	// database, which never apply.
+	// database, which never apply until MigrateLegacyPrivileges assigns them to databases.
 	Database   string
 	Schema     string          // empty = applicable to any schema
 	ObjectType PrivilegeObject // TABLE, SEQUENCE, FUNCTION, SCHEMA, TYPE

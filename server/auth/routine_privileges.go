@@ -29,7 +29,7 @@ type RoutinePrivilegeKey struct {
 	Role RoleID
 	// Database is the database containing the routine, as returned by NormalizeDatabaseName. An empty Database only
 	// exists for privileges read from an auth database written before privileges were scoped to a database, which never
-	// match any routine.
+	// match any routine until MigrateLegacyPrivileges assigns them to databases.
 	Database string
 	Schema   string
 	Name     string
