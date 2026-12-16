@@ -70,6 +70,7 @@ func ClearDatabase() {
 	clear(globalDatabase.rolesByName)
 	clear(globalDatabase.rolesByID)
 	clear(globalDatabase.databasePrivileges.Data)
+	clear(globalDatabase.databasePrivileges.ExplicitACLs)
 	clear(globalDatabase.schemaPrivileges.Data)
 	clear(globalDatabase.tablePrivileges.Data)
 	clear(globalDatabase.sequencePrivileges.Data)

@@ -169,6 +169,7 @@ func (db *Database) migrateLegacyPrivileges(databases []string) int {
 func RemoveDatabasePrivileges(database string) {
 	database = NormalizeDatabaseName(database)
 	db := &globalDatabase
+	delete(db.databasePrivileges.ExplicitACLs, database)
 	for key := range db.databasePrivileges.Data {
 		if key.Name == database {
 			delete(db.databasePrivileges.Data, key)

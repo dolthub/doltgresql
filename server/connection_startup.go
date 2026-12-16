@@ -29,6 +29,7 @@ import (
 
 	"github.com/dolthub/doltgresql/core"
 	psql "github.com/dolthub/doltgresql/postgres/parser/parser/sql"
+	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
 	"github.com/dolthub/doltgresql/server/auth"
 	"github.com/dolthub/doltgresql/server/backends"
 	"github.com/dolthub/doltgresql/server/settings"
@@ -209,6 +210,16 @@ func (h *ConnectionHandler) chooseInitialParameters(startupMessage *pgproto3.Sta
 		return err
 	}
 	if err = h.doltgresHandler.ComQuery(context.Background(), h.mysqlConn, useStmt, parsed, func(_ *sql.Context, _ *Result) error { return nil }); err != nil {
+		if pgErr := castSQLError(err); pgErr != nil && pgErr.Code == pgcode.InsufficientPrivilege.String() {
+			_ = h.send(&pgproto3.ErrorResponse{
+				Severity: string(ErrorResponseSeverity_Fatal),
+				Code:     pgcode.InsufficientPrivilege.String(),
+				Message:  fmt.Sprintf(`permission denied for database "%s"`, db),
+				Detail:   "User does not have CONNECT privilege.",
+				Routine:  "CheckMyDatabase",
+			})
+			return err
+		}
 		_ = h.send(&pgproto3.ErrorResponse{
 			Severity: string(ErrorResponseSeverity_Fatal),
 			Code:     "3D000",

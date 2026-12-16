@@ -111,6 +111,8 @@ func (h *AuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Authorizatio
 	checkSchemaForUsage := false
 	var privileges []Privilege
 	switch auth.AuthType {
+	case AuthType_CONNECT:
+		privileges = []Privilege{Privilege_CONNECT}
 	case AuthType_CREATE:
 		privileges = []Privilege{Privilege_CREATE}
 	case AuthType_CREATEDATABASE:
@@ -186,6 +188,9 @@ func (h *AuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Authorizatio
 			}
 			for _, privilege := range privileges {
 				if !HasDatabasePrivilege(roleDatabaseKey, privilege) && !HasDatabasePrivilege(publicDatabaseKey, privilege) {
+					if privilege == Privilege_CONNECT {
+						return errConnectDenied(database)
+					}
 					return pgerror.Newf(pgcode.InsufficientPrivilege, "permission denied for database %s", database)
 				}
 			}
@@ -196,6 +201,9 @@ func (h *AuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Authorizatio
 		}
 		for i := 0; i < len(auth.TargetNames); i += 2 {
 			dbName := h.dbName(ctx, auth.TargetNames[i])
+			if err := checkCrossDatabaseConnect(ctx, state, dbName); err != nil {
+				return err
+			}
 			schemaName, err := core.GetSchemaName(ctx, nil, auth.TargetNames[i+1])
 			if err != nil {
 				// If this fails, then there's an issue with the search path.
@@ -217,6 +225,9 @@ func (h *AuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Authorizatio
 		}
 		for i := 0; i < len(auth.TargetNames); i += 3 {
 			dbName := h.dbName(ctx, auth.TargetNames[i])
+			if err := checkCrossDatabaseConnect(ctx, state, dbName); err != nil {
+				return err
+			}
 			schemaName := auth.TargetNames[i+1]
 			var err error
 			if schemaName == "" {
@@ -487,6 +498,34 @@ func (h *AuthorizationHandler) dbName(ctx *sql.Context, dbName string) string {
 		dbName = ctx.GetCurrentDatabase()
 	}
 	return NormalizeDatabaseName(dbName)
+}
+
+// errConnectDenied returns the error for a role that lacks CONNECT on the given database, matching Postgres.
+func errConnectDenied(database string) error {
+	return pgerror.Newf(pgcode.InsufficientPrivilege, `permission denied for database "%s"`, database)
+}
+
+// checkConnect returns an error if the role cannot connect to the given database, which must be normalized with
+// NormalizeDatabaseName.
+func checkConnect(state AuthorizationQueryState, database string) error {
+	if HasDatabasePrivilege(DatabasePrivilegeKey{Role: state.role.ID(), Name: database}, Privilege_CONNECT) ||
+		HasDatabasePrivilege(DatabasePrivilegeKey{Role: state.public.ID(), Name: database}, Privilege_CONNECT) {
+		return nil
+	}
+	return errConnectDenied(database)
+}
+
+// checkCrossDatabaseConnect returns an error if the given database, which must be normalized with
+// NormalizeDatabaseName, is not the session's current database and the role cannot connect to it. Postgres has no
+// cross-database references, so a role can only reach a database's objects after connecting to it. Doltgres allows
+// references to other databases (and their revisions), so the role must be able to connect to the referenced database
+// in addition to holding privileges on the object. As in Postgres, the current database is not checked again, since
+// revoking CONNECT does not affect existing sessions.
+func checkCrossDatabaseConnect(ctx *sql.Context, state AuthorizationQueryState, database string) error {
+	if database == NormalizeDatabaseName(ctx.GetCurrentDatabase()) {
+		return nil
+	}
+	return checkConnect(state, database)
 }
 
 // checkPrivilegeOnSchema checks privileges for given schema in the given database.
