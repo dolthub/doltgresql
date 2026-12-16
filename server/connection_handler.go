@@ -99,21 +99,25 @@ var HandlePanics = true
 func init() {
 	if _, ok := os.LookupEnv(disablePanicHandlingEnvVar); ok {
 		HandlePanics = false
-	} else {
-		// This checks if the Go debugger is attached, so that we can disable panic catching automatically
-		pid := os.Getppid()
-		for pid != 0 {
-			p, err := ps.FindProcess(pid)
-			if err != nil || p == nil {
-				break
-			} else if strings.HasPrefix(p.Executable(), "dlv") {
-				HandlePanics = false
-				break
-			} else {
-				pid = p.PPid()
-			}
-		}
+	} else if hasDebuggerAncestor(os.Getppid(), ps.FindProcess) {
+		// Panics are not caught automatically when a Go debugger is attached.
+		HandlePanics = false
 	}
+}
+
+// hasDebuggerAncestor returns whether the process |pid|, or any of its ancestors, is the Go debugger.
+func hasDebuggerAncestor(pid int, findProcess func(pid int) (ps.Process, error)) bool {
+	for pid != 0 {
+		p, err := findProcess(pid)
+		if err != nil || p == nil {
+			return false
+		}
+		if strings.HasPrefix(p.Executable(), "dlv") {
+			return true
+		}
+		pid = p.PPid()
+	}
+	return false
 }
 
 // NewConnectionHandler returns a new ConnectionHandler for the connection provided
