@@ -707,6 +707,8 @@ func nodeExpr(ctx *Context, node tree.Expr) (vitess.Expr, error) {
 		}, nil
 	case *tree.IsOfTypeExpr:
 		return nil, errors.Errorf("IS OF is not yet supported")
+	case *tree.NamedArgExpr:
+		return nil, pgerror.New(pgcode.FeatureNotSupported, "named argument notation is not yet supported for function calls")
 	case *tree.NotExpr:
 		expr, err := nodeDelimitedExpr(ctx, node.Expr)
 		if err != nil {

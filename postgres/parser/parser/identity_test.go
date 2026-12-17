@@ -76,3 +76,29 @@ func TestSessionAuthorizationRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+func TestNamedArgumentRoundTrip(t *testing.T) {
+	for query, expected := range map[string]string{
+		`CALL p(a => 1)`:               `CALL p(a => 1)`,
+		`CALL p(a=>-1,b=>'x')`:         `CALL p(a => -1, b => 'x')`,
+		`CALL p(a := 1, b := 2)`:       `CALL p(a => 1, b => 2)`,
+		`CALL p(1, B => 2)`:            `CALL p(1, b => 2)`,
+		`CALL p(type => 1, name => 2)`: `CALL p(type => 1, name => 2)`,
+		`SELECT f(a => ARRAY[1, 2])`:   `SELECT f(a => ARRAY[1, 2])`,
+		`SELECT 2>=1, 1<=>2, a::INT8`:  `SELECT 2 >= 1, 1 <=> 2, a::BIGINT`,
+	} {
+		t.Run(query, func(t *testing.T) {
+			stmt, err := ParseOne(query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			formatted := tree.AsString(stmt.AST)
+			if formatted != expected {
+				t.Fatalf("%q formatted as %q, expected %q", query, formatted, expected)
+			}
+			if _, err := ParseOne(formatted); err != nil {
+				t.Fatalf("%q formatted as %q, which cannot be parsed: %v", query, formatted, err)
+			}
+		})
+	}
+}

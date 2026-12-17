@@ -985,30 +985,37 @@ func (c *CompiledFunction) resolveOperator(ctx *sql.Context, argTypes []*pgtypes
 // resolveFunction resolves a function according to the rules defined by Postgres.
 // https://www.postgresql.org/docs/15/typeconv-func.html
 func (c *CompiledFunction) resolveFunction(ctx *sql.Context, argTypes []*pgtypes.DoltgresType, overloads []Overload) (overloadMatch, error) {
+	matches, err := c.bestOverloads(ctx, argTypes, overloads, true)
+	if err != nil || len(matches) != 1 {
+		// Either no overload matches, or the call is ambiguous
+		return overloadMatch{}, err
+	}
+	return matches[0], nil
+}
+
+// bestOverloads returns the overloads that best match the given argument types. An empty result means that no overload
+// accepts the arguments, while multiple results mean that the call is ambiguous. When unknownMatchesText is true, then
+// `unknown` arguments are ranked as exact matches for `text` parameters.
+func (c *CompiledFunction) bestOverloads(ctx *sql.Context, argTypes []*pgtypes.DoltgresType, overloads []Overload, unknownMatchesText bool) ([]overloadMatch, error) {
 	// First we'll discard all overloads that do not have implicitly-convertible param types
 	compatibleOverloads, err := c.typeCompatibleOverloads(ctx, overloads, argTypes)
 	if err != nil {
-		return overloadMatch{}, err
+		return nil, err
 	}
 
-	// No compatible overloads available, return early
-	if len(compatibleOverloads) == 0 {
-		return overloadMatch{}, nil
-	}
-
-	// If we've found exactly one match then we'll return that one
+	// If we've found at most one match then there's nothing to rank
 	// TODO: we need to also prefer non-variadic functions here over variadic ones (no such conflict can exist for now)
 	//  https://www.postgresql.org/docs/15/typeconv-func.html
-	if len(compatibleOverloads) == 1 {
-		return compatibleOverloads[0], nil
+	if len(compatibleOverloads) <= 1 {
+		return compatibleOverloads, nil
 	}
 
 	// Next rank the candidates by the number of params whose types match exactly
-	closestMatches := c.closestTypeMatches(argTypes, compatibleOverloads)
+	closestMatches := c.closestTypeMatches(argTypes, compatibleOverloads, unknownMatchesText)
 
 	// Now check again for exactly one match
 	if len(closestMatches) == 1 {
-		return closestMatches[0], nil
+		return closestMatches, nil
 	}
 
 	// If there was more than a single match, try to find the one with the most preferred type conversions
@@ -1016,22 +1023,15 @@ func (c *CompiledFunction) resolveFunction(ctx *sql.Context, argTypes []*pgtypes
 
 	// Check once more for exactly one match
 	if len(preferredOverloads) == 1 {
-		return preferredOverloads[0], nil
+		return preferredOverloads, nil
 	}
 
 	// Next we'll check the type categories for `unknown` types
 	unknownOverloads, ok := c.unknownTypeCategoryMatches(argTypes, preferredOverloads)
 	if !ok {
-		return overloadMatch{}, nil
+		return preferredOverloads, nil
 	}
-
-	// Check again for exactly one match
-	if len(unknownOverloads) == 1 {
-		return unknownOverloads[0], nil
-	}
-
-	// No matching function overload found
-	return overloadMatch{}, nil
+	return unknownOverloads, nil
 }
 
 // typeCompatibleOverloads returns all overloads that have a matching number of params whose types can be
@@ -1090,14 +1090,14 @@ func (c *CompiledFunction) typeCompatibleOverloads(ctx *sql.Context, fnOverloads
 
 // closestTypeMatches returns the set of overload candidates that have the most exact type matches for the arg types
 // provided.
-func (*CompiledFunction) closestTypeMatches(argTypes []*pgtypes.DoltgresType, candidates []overloadMatch) []overloadMatch {
+func (*CompiledFunction) closestTypeMatches(argTypes []*pgtypes.DoltgresType, candidates []overloadMatch, unknownMatchesText bool) []overloadMatch {
 	matchCount := 0
 	var matches []overloadMatch
 	for _, cand := range candidates {
 		currentMatchCount := 0
 		for argIdx := range argTypes {
 			argType := cand.params.argTypes[argIdx]
-			if argTypes[argIdx].ID == argType.ID || (argTypes[argIdx].ID == pgtypes.Unknown.ID && argType.ID == pgtypes.Text.ID) {
+			if argTypes[argIdx].ID == argType.ID || (unknownMatchesText && argTypes[argIdx].ID == pgtypes.Unknown.ID && argType.ID == pgtypes.Text.ID) {
 				currentMatchCount++
 			}
 		}
