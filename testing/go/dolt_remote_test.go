@@ -92,7 +92,7 @@ func TestDoltRemote(t *testing.T) {
 				Expected: []sql.Row{{int64(4)}},
 			},
 			{
-				Query:    "select message from dolt.commits order by date;",
+				Query:    "select message from dolt.log order by commit_order;",
 				Expected: []sql.Row{{"Initialize data repository"}, {"CREATE DATABASE"}, {"first commit: add apple and banana"}, {"second commit: add cherry"}},
 			},
 			{
