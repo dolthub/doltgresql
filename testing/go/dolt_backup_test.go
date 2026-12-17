@@ -83,7 +83,7 @@ func TestDoltBackup(t *testing.T) {
 				Expected: []sql.Row{{int64(4)}},
 			},
 			{
-				Query:    "select message from dolt.commits order by date;",
+				Query:    "select message from dolt.log order by commit_order;",
 				Expected: []sql.Row{{"Initialize data repository"}, {"CREATE DATABASE"}, {"first commit: add apple and banana"}, {"second commit: add cherry"}},
 			},
 			{
@@ -121,7 +121,7 @@ func TestDoltBackup(t *testing.T) {
 				Expected: []sql.Row{{int64(4)}},
 			},
 			{
-				Query:    "select message from dolt.commits order by date;",
+				Query:    "select message from dolt.log order by commit_order;",
 				Expected: []sql.Row{{"Initialize data repository"}, {"CREATE DATABASE"}, {"initial order"}, {"second order"}},
 			},
 		},
@@ -239,7 +239,7 @@ func TestDoltBackup(t *testing.T) {
 			},
 			{
 				// Feature branch must have its own commit on top of main.
-				Query:    "select message from dolt.commits order by date desc limit 1;",
+				Query:    "select message from dolt.log order by commit_order desc limit 1;",
 				Expected: []sql.Row{{"add beta on feature"}},
 			},
 		},
