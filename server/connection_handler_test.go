@@ -16,8 +16,10 @@ package server
 
 import (
 	"testing"
+	"time"
 
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/mitchellh/go-ps"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
@@ -28,4 +30,63 @@ func TestCastSQLErrorIntegerOutOfRange(t *testing.T) {
 	err := sql.ErrIntegerOutOfRange.New("BIGINT", "(value + 1)")
 	pgErr := castSQLError(err)
 	require.Equal(t, pgcode.NumericValueOutOfRange.String(), pgErr.Code)
+}
+
+type fakeProcess struct {
+	pid, ppid  int
+	executable string
+}
+
+func (p fakeProcess) Pid() int           { return p.pid }
+func (p fakeProcess) PPid() int          { return p.ppid }
+func (p fakeProcess) Executable() string { return p.executable }
+
+func TestHasDebuggerAncestor(t *testing.T) {
+	tests := []struct {
+		name      string
+		processes []fakeProcess
+		expected  bool
+	}{
+		{
+			name:      "no debugger",
+			processes: []fakeProcess{{10, 5, "go"}, {5, 0, "init"}},
+		},
+		{
+			name:      "debugger is an ancestor",
+			processes: []fakeProcess{{10, 5, "bash"}, {5, 1, "dlv.exe"}},
+			expected:  true,
+		},
+		{
+			name:      "parent has exited",
+			processes: []fakeProcess{{10, 5, "go"}},
+		},
+		{
+			name:      "reused pid makes the ancestry a cycle",
+			processes: []fakeProcess{{10, 7, "go"}, {7, 5, "bash"}, {5, 7, "runner"}},
+		},
+		{
+			name:      "process is its own parent",
+			processes: []fakeProcess{{10, 10, "go"}},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			findProcess := func(pid int) (ps.Process, error) {
+				for _, p := range test.processes {
+					if p.pid == pid {
+						return p, nil
+					}
+				}
+				return nil, nil
+			}
+			result := make(chan bool, 1)
+			go func() { result <- hasDebuggerAncestor(10, findProcess) }()
+			select {
+			case actual := <-result:
+				require.Equal(t, test.expected, actual)
+			case <-time.After(10 * time.Second):
+				t.Fatal("did not terminate")
+			}
+		})
+	}
 }
