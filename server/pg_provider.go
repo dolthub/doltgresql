@@ -38,6 +38,7 @@ type DoltgresDatabaseProvider struct {
 }
 
 var _ sql.DatabaseProvider = (*DoltgresDatabaseProvider)(nil)
+var _ sql.FunctionProvider = (*DoltgresDatabaseProvider)(nil)
 var _ dsess.DoltDatabaseProvider = (*DoltgresDatabaseProvider)(nil)
 
 // Database overrides DoltDatabaseProvider.Database to wrap the returned sql.Database
@@ -59,6 +60,13 @@ func (p *DoltgresDatabaseProvider) AllDatabases(ctx *sql.Context) []sql.Database
 		all[i] = tables.WrapSqlDatabase(db)
 	}
 	return all
+}
+
+// Function overrides DoltDatabaseProvider.Function so Doltgres resolves Dolt built-in functions
+// (e.g. dolt_version, dolt_hashof) while delegating user-defined function resolution to Doltgres's
+// framework.FunctionProvider registered via EngineOverrides.Builder.FunctionProvider.
+func (p *DoltgresDatabaseProvider) Function(_ *sql.Context, schema, name string) (sql.Function, bool) {
+	return p.DoltDatabaseProvider.BuiltinFunction(schema, name)
 }
 
 // TableFunction overrides DoltDatabaseProvider.TableFunction to add the table functions defined by Doltgres.
