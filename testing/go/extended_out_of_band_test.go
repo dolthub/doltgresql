@@ -154,14 +154,10 @@ func TestExtendedTypesOutOfBand(t *testing.T) {
 			},
 			Assertions: []ScriptTestAssertion{
 				{
-					// TODO: GMS must unwrap values before calling hash.HashesCanonically when computing grouping keys
-					Skip:     true,
 					Query:    "SELECT count(DISTINCT vals) FROM t;",
 					Expected: []sql.Row{{1}},
 				},
 				{
-					// TODO: GMS must unwrap values before calling hash.HashesCanonically when computing grouping keys
-					Skip:     true,
 					Query:    "SELECT count(*) FROM t GROUP BY vals;",
 					Expected: []sql.Row{{2}},
 				},
