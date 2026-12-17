@@ -110,5 +110,51 @@ func TestSetOperations(t *testing.T) {
 				},
 			},
 		},
+		{
+			// https://github.com/dolthub/doltgresql/issues/4177
+			Name: "Nested set operation with its own ORDER BY and LIMIT",
+			SetUpScript: []string{
+				"create table b (m int, n int);",
+				"insert into b values (1,2), (1,3), (3,4);",
+				"create table c (m int, n int);",
+				"insert into c values (1,3), (1,3), (3,4);",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: "((SELECT 1 AS a) INTERSECT (SELECT 1 AS a) ORDER BY a LIMIT 2) EXCEPT (SELECT 2 AS a) LIMIT 1;",
+					Expected: []sql.Row{
+						{1},
+					},
+				},
+				{
+					Query: "((SELECT 1 AS a) UNION (SELECT 2 AS a) ORDER BY a DESC LIMIT 1) UNION (SELECT 1 AS a) ORDER BY a;",
+					Expected: []sql.Row{
+						{1},
+						{2},
+					},
+				},
+				{
+					Query: "((SELECT 1 AS a) UNION (SELECT 2 AS a) UNION (SELECT 3 AS a) ORDER BY a LIMIT 2 OFFSET 1) EXCEPT (SELECT 3 AS a);",
+					Expected: []sql.Row{
+						{2},
+					},
+				},
+				{
+					Query: "(table b union table c order by m desc, n desc limit 2) intersect table c order by m, n;",
+					Expected: []sql.Row{
+						{1, 3},
+						{3, 4},
+					},
+				},
+				{
+					Query: "(table b union all table c order by m, n limit 2) union all (table c order by m desc limit 1) order by m, n;",
+					Expected: []sql.Row{
+						{1, 2},
+						{1, 3},
+						{3, 4},
+					},
+				},
+			},
+		},
 	})
 }
