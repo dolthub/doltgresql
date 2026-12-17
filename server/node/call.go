@@ -32,6 +32,8 @@ type Call struct {
 	SchemaName    string
 	ProcedureName string
 	Exprs         []sql.Expression
+	// ArgNames holds each argument's name, or an empty string for positional arguments. Nil if all are positional.
+	ArgNames      []string
 	Runner        pgexprs.StatementRunner
 	CachedSchema  sql.Schema
 	originalExprs vitess.Exprs
@@ -43,11 +45,12 @@ var _ sql.Expressioner = (*Call)(nil)
 var _ vitess.Injectable = (*Call)(nil)
 
 // NewCall returns a new *Call.
-func NewCall(schema string, name string, originalExprs vitess.Exprs) *Call {
+func NewCall(schema string, name string, originalExprs vitess.Exprs, argNames []string) *Call {
 	return &Call{
 		SchemaName:    schema,
 		ProcedureName: name,
 		Exprs:         nil,
+		ArgNames:      argNames,
 		originalExprs: originalExprs,
 	}
 }
@@ -89,6 +92,10 @@ func (c *Call) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, error) {
 	res, err := cf.Eval(ctx, nil)
 	if err != nil {
 		return nil, err
+	}
+	if len(c.CachedSchema) > 1 {
+		// Multiple output parameters are returned as a single record, which has a column for each parameter
+		return sql.RowsToRowIter(cf.Unwrap(res)), nil
 	}
 	if c.CachedSchema != nil {
 		return sql.RowsToRowIter(sql.Row{res}), nil

@@ -28,6 +28,7 @@ import (
 	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
 	"github.com/dolthub/doltgresql/postgres/parser/pgerror"
 	"github.com/dolthub/doltgresql/postgres/parser/sem/tree"
+	"github.com/dolthub/doltgresql/server/auth"
 	"github.com/dolthub/doltgresql/server/config"
 	pgnodes "github.com/dolthub/doltgresql/server/node"
 )
@@ -89,7 +90,16 @@ func nodeSetVar(ctx *Context, node *tree.SetVar) (vitess.Statement, error) {
 		dbName := strings.TrimPrefix(strings.TrimSuffix(node.Values[0].String(), "'"), "'")
 		dbName = strings.TrimPrefix(strings.TrimSuffix(dbName, "\""), "\"")
 		dbName = strings.TrimPrefix(strings.TrimSuffix(dbName, "`"), "`")
-		return &vitess.Use{DBName: vitess.NewTableIdent(dbName)}, nil
+		return &vitess.Use{
+			DBName: vitess.NewTableIdent(dbName),
+			// Switching databases requires CONNECT, just as connecting to the database does. Connections choose their
+			// initial database with this statement as well.
+			Auth: vitess.AuthInformation{
+				AuthType:    auth.AuthType_CONNECT,
+				TargetType:  auth.AuthTargetType_DatabaseIdentifiers,
+				TargetNames: []string{dbName},
+			},
+		}, nil
 	}
 	if node.Namespace == "" && !config.IsValidPostgresConfigParameterInRegistry(ctx.variables(), node.Name) && !config.IsValidDoltConfigParameterInRegistry(ctx.variables(), node.Name) {
 		return nil, pgerror.Newf(pgcode.UndefinedObject, `unrecognized configuration parameter "%s"`, node.Name)

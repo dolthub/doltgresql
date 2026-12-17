@@ -1146,6 +1146,84 @@ func TestOperators(t *testing.T) {
 			},
 		},
 		{
+			// https://github.com/dolthub/doltgresql/issues/4174
+			Name: "Shift counts that are negative or exceed the operand width",
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT 1::int2 << (-1);`,
+					Expected: []sql.Row{{int16(0)}},
+				},
+				{
+					Query:    `SELECT 1::int2 << (-20);`,
+					Expected: []sql.Row{{int16(4096)}},
+				},
+				{
+					Query:    `SELECT 1::int2 << 33;`,
+					Expected: []sql.Row{{int16(2)}},
+				},
+				{
+					Query:    `SELECT 1::int4 << (-1);`,
+					Expected: []sql.Row{{int32(-2147483648)}},
+				},
+				{
+					Query:    `SELECT 1::int4 << (-2147483648);`,
+					Expected: []sql.Row{{int32(1)}},
+				},
+				{
+					Query:    `SELECT 1::int4 << 33;`,
+					Expected: []sql.Row{{int32(2)}},
+				},
+				{
+					Query:    `SELECT 1::int8 << (-1);`,
+					Expected: []sql.Row{{int64(-9223372036854775808)}},
+				},
+				{
+					Query:    `SELECT 1::int8 << (-2147483648);`,
+					Expected: []sql.Row{{int64(1)}},
+				},
+				{
+					Query:    `SELECT 1::int8 << 65;`,
+					Expected: []sql.Row{{int64(2)}},
+				},
+				{
+					Query:    `SELECT 1::int2 >> (-1);`,
+					Expected: []sql.Row{{int16(0)}},
+				},
+				{
+					Query:    `SELECT (-8)::int2 >> (-1);`,
+					Expected: []sql.Row{{int16(-1)}},
+				},
+				{
+					Query:    `SELECT 8::int2 >> 33;`,
+					Expected: []sql.Row{{int16(4)}},
+				},
+				{
+					Query:    `SELECT 1::int4 >> (-1);`,
+					Expected: []sql.Row{{int32(0)}},
+				},
+				{
+					Query:    `SELECT (-8)::int4 >> (-1);`,
+					Expected: []sql.Row{{int32(-1)}},
+				},
+				{
+					Query:    `SELECT 8::int4 >> 33;`,
+					Expected: []sql.Row{{int32(4)}},
+				},
+				{
+					Query:    `SELECT 1::int8 >> (-1);`,
+					Expected: []sql.Row{{int64(0)}},
+				},
+				{
+					Query:    `SELECT (-8)::int8 >> (-1);`,
+					Expected: []sql.Row{{int64(-1)}},
+				},
+				{
+					Query:    `SELECT 8::int8 >> 65;`,
+					Expected: []sql.Row{{int64(4)}},
+				},
+			},
+		},
+		{
 			Name: "Less Than",
 			SetUpScript: []string{
 				"SET timezone TO 'UTC';",

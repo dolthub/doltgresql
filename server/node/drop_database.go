@@ -90,12 +90,14 @@ func (c *DropDatabase) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, error)
 	if strings.EqualFold(ctx.GetCurrentDatabase(), c.Database) {
 		ctx.SetCurrentDatabase("")
 	}
-	// Settings from ALTER DATABASE and ALTER ROLE ... IN DATABASE are keyed by the database's name, so they must be
-	// removed to prevent them from applying to a new database with the same name
+	// Settings from ALTER DATABASE and ALTER ROLE ... IN DATABASE, and privileges on the database and its objects, are
+	// keyed by the database's name, so they must be removed to prevent them from applying to a new database with the
+	// same name
 	var err error
 	var rsc doltdb.ReplicationStatusController
 	auth.LockWrite(func() {
 		auth.RemoveDatabaseRoleSettings(c.Database)
+		auth.RemoveDatabasePrivileges(c.Database)
 		err = auth.PersistChanges(ctx, &rsc)
 	})
 	if err != nil {

@@ -38,7 +38,7 @@ var int2shr = framework.Function2{
 	Parameters: [2]*pgtypes.DoltgresType{pgtypes.Int16, pgtypes.Int32},
 	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [3]*pgtypes.DoltgresType, val1 any, val2 any) (any, error) {
-		return int16(int32(val1.(int16)) >> val2.(int32)), nil
+		return int16(int32(val1.(int16)) >> maskShiftCount32(val2.(int32))), nil
 	},
 }
 
@@ -49,7 +49,7 @@ var int4shr = framework.Function2{
 	Parameters: [2]*pgtypes.DoltgresType{pgtypes.Int32, pgtypes.Int32},
 	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [3]*pgtypes.DoltgresType, val1 any, val2 any) (any, error) {
-		return int32(val1.(int32) >> val2.(int32)), nil
+		return val1.(int32) >> maskShiftCount32(val2.(int32)), nil
 	},
 }
 
@@ -60,6 +60,6 @@ var int8shr = framework.Function2{
 	Parameters: [2]*pgtypes.DoltgresType{pgtypes.Int64, pgtypes.Int32},
 	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [3]*pgtypes.DoltgresType, val1 any, val2 any) (any, error) {
-		return int64(val1.(int64) >> int64(val2.(int32))), nil
+		return val1.(int64) >> maskShiftCount64(val2.(int32)), nil
 	},
 }

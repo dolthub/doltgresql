@@ -347,8 +347,20 @@ func (s *scanner) scan(lval *sqlSymType) {
 		}
 		return
 
+	case '=':
+		if s.peek() == '>' { // =>
+			s.pos++
+			lval.id = EQUALS_GREATER
+			return
+		}
+		return
+
 	case ':':
 		switch s.peek() {
+		case '=': // :=
+			s.pos++
+			lval.id = COLON_EQUALS
+			return
 		case ':': // ::
 			if s.peekN(1) == ':' {
 				// :::

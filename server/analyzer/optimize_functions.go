@@ -30,9 +30,7 @@ import (
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
 
-// OptimizeFunctions replaces all functions that fit specific criteria with their optimized variants. Also handles
-// SRFs (set-returning functions) by setting the `IncludesNestedIters` flag on the Project node if any SRF is found
-// inside projection expressions.
+// OptimizeFunctions replaces all functions that fit specific criteria with their optimized variants.
 func OptimizeFunctions(ctx *sql.Context, a *analyzer.Analyzer, node sql.Node, scope *plan.Scope, selector analyzer.RuleSelector, qFlags *sql.QueryFlags) (sql.Node, transform.TreeIdentity, error) {
 	_, isInsertNode := node.(*plan.InsertInto)
 	return pgtransform.NodeWithOpaque(ctx, node, func(ctx *sql.Context, n sql.Node) (sql.Node, transform.TreeIdentity, error) {
@@ -87,11 +85,8 @@ func OptimizeFunctions(ctx *sql.Context, a *analyzer.Analyzer, node sql.Node, sc
 			return nil, false, errors.Errorf("set-returning functions are not allowed in VALUES")
 		}
 
-		// Check if there is set returning function in the projection expressions (e.g. SELECT unnest() [FROM table/srf])
-		hasSRFInProjection := false
 		exprs, sameExprs, err := transform.Exprs(ctx, refreshedProjections, func(ctx *sql.Context, expr sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
 			if compiledFunction, ok := expr.(*framework.CompiledFunction); ok {
-				hasSRFInProjection = hasSRFInProjection || compiledFunction.IsSRF()
 				if quickFunction := compiledFunction.GetQuickFunction(ctx); quickFunction != nil {
 					return quickFunction, transform.NewTree, nil
 				}
@@ -122,14 +117,6 @@ func OptimizeFunctions(ctx *sql.Context, a *analyzer.Analyzer, node sql.Node, sc
 				return nil, transform.SameTree, err
 			}
 			projectNode = n.(*plan.Project)
-		}
-
-		// nested iter is used for set returning functions in the projections only
-		if hasSRFInProjection {
-			// Under some conditions, there will be no quick-function replacement, but changing the Project node to include
-			// nested iterators is still a change we need to tell the transform functions about.
-			sameExprs = transform.NewTree
-			projectNode = projectNode.WithIncludesNestedIters(true)
 		}
 
 		return projectNode, sameNode && sameTypes && sameExprs, err

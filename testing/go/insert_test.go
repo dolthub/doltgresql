@@ -861,5 +861,37 @@ ON CONFLICT (id) do update set c1 = $4`,
 				},
 			},
 		},
+		{
+			// https://github.com/dolthub/doltgresql/issues/4176
+			Name: "insert on conflict do update setting a NOT NULL column to NULL",
+			SetUpScript: []string{
+				`CREATE TABLE u7 (id INT PRIMARY KEY, v TEXT NOT NULL, n INT);`,
+				`INSERT INTO u7 VALUES (1, 'alpha', 1);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:           `INSERT INTO u7 VALUES (1, 'beta', 2) ON CONFLICT (id) DO UPDATE SET v = NULL;`,
+					ExpectedErr:     "non-nullable",
+					ExpectedErrCode: "23502",
+				},
+				{
+					Query:           `INSERT INTO u7 VALUES (2, 'gamma', 2), (1, 'beta', 2) ON CONFLICT (id) DO UPDATE SET v = NULLIF(EXCLUDED.v, 'beta');`,
+					ExpectedErr:     "non-nullable",
+					ExpectedErrCode: "23502",
+				},
+				{
+					Query:    `SELECT * FROM u7;`,
+					Expected: []sql.Row{{1, "alpha", 1}},
+				},
+				{
+					Query:    `INSERT INTO u7 VALUES (1, 'beta', 2) ON CONFLICT (id) DO UPDATE SET v = EXCLUDED.v, n = NULL;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT * FROM u7;`,
+					Expected: []sql.Row{{1, "beta", nil}},
+				},
+			},
+		},
 	})
 }

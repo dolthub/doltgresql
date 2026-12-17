@@ -168,7 +168,7 @@ func hasFunctionPrivilege(ctx *sql.Context, user, target, privilege any) (any, e
 	}
 	var result bool
 	auth.LockRead(func() {
-		key := auth.RoutinePrivilegeKey{Role: actor.ID(), Schema: routine.Segment(0), Name: routine.Segment(1)}
+		key := auth.RoutinePrivilegeKey{Role: actor.ID(), Database: ctx.GetCurrentDatabase(), Schema: routine.Segment(0), Name: routine.Segment(1)}
 		publicKey := key
 		public := auth.GetRole("public")
 		publicKey.Role = public.ID()
