@@ -458,7 +458,7 @@ func (c *CompiledFunction) IsVariadic() bool {
 }
 
 func evalArg(ctx *sql.Context, row sql.Row, arg sql.Expression, cast *casts.Cast, targetTyp *pgtypes.DoltgresType) (any, error) {
-	res, err := arg.Eval(ctx, row)
+	res, err := pgtypes.EvalUnwrapped(ctx, arg, row)
 	if err != nil {
 		return nil, err
 	}
@@ -563,7 +563,7 @@ func (c *CompiledFunction) evalRaw(ctx *sql.Context, row sql.Row) (interface{}, 
 	args := make([]any, len(c.Arguments))
 	exprTypes := make([]*pgtypes.DoltgresType, len(c.Arguments))
 	for i, arg := range c.Arguments {
-		args[i], err = arg.Eval(ctx, row)
+		args[i], err = pgtypes.EvalUnwrapped(ctx, arg, row)
 		if err != nil {
 			return nil, err
 		}

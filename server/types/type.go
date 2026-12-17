@@ -1325,6 +1325,10 @@ func (t *DoltgresType) SerializeValue(ctx context.Context, val any) ([]byte, err
 	if t.TypType == TypeType_Domain {
 		return t.BaseTypeType.SerializeValue(ctx, val)
 	}
+	val, err := UnwrapExtended(ctx, val)
+	if err != nil {
+		return nil, err
+	}
 	sqlCtx, _ := ctx.(*sql.Context) // There are cases where it's okay to serialize with a nil SQL context
 	if t.SerializationFunc != nil {
 		return t.SerializationFunc(sqlCtx, t, val)

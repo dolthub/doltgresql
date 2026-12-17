@@ -588,6 +588,10 @@ func (cast Cast) Name() doltdb.TableName {
 
 // Eval evaluates the cast against the given value.
 func (cast Cast) Eval(ctx *sql.Context, val any, sourceType *pgtypes.DoltgresType, targetType *pgtypes.DoltgresType) (any, error) {
+	val, err := pgtypes.UnwrapExtended(ctx, val)
+	if err != nil {
+		return nil, err
+	}
 	if cast.UseInOut {
 		if val == nil {
 			return nil, nil

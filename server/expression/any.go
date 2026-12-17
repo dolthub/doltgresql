@@ -216,7 +216,7 @@ func (a *expressionAnyExpr) eval(ctx *sql.Context, row sql.Row, left interface{}
 		return nil, errors.Errorf("%T: cannot Eval as it has not been fully resolved", a)
 	}
 
-	rightInterface, err := a.rightExpr.Eval(ctx, row)
+	rightInterface, err := pgtypes.EvalUnwrapped(ctx, a.rightExpr, row)
 	if err != nil {
 		return nil, err
 	}

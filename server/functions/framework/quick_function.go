@@ -16,6 +16,7 @@ package framework
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/cockroachdb/errors"
 	"github.com/dolthub/go-mysql-server/sql"
@@ -93,7 +94,7 @@ func (q *QuickFunction1) IsNonDeterministic() bool {
 
 // Eval implements the interface sql.Expression.
 func (q *QuickFunction1) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
-	arg, err := q.Argument.Eval(ctx, row)
+	arg, err := pgtypes.EvalUnwrapped(ctx, q.Argument, row)
 	if err != nil {
 		return nil, err
 	}
@@ -121,12 +122,16 @@ func (q *QuickFunction1) ReturnsRowIter() bool {
 // as it is assumed that it was done prior to this call. It also does not validate any types. This exists purely for
 // performance, when we can guarantee that the input is always valid and well-formed.
 func (q *QuickFunction1) Call(ctx *sql.Context, arg0 any) (interface{}, error) {
+	arg0, err := pgtypes.UnwrapExtended(ctx, arg0)
+	if err != nil {
+		return nil, err
+	}
 	return q.function.Callable(ctx, q.callResolved, arg0)
 }
 
 // CallVariadic implements the interface QuickFunction.
 func (q *QuickFunction1) CallVariadic(ctx *sql.Context, args ...any) (interface{}, error) {
-	return q.function.Callable(ctx, q.callResolved, args[0])
+	return q.Call(ctx, args[0])
 }
 
 // ResolvedTypes implements the interface QuickFunction.
@@ -226,7 +231,7 @@ func (q *QuickFunction2) Eval(ctx *sql.Context, row sql.Row) (interface{}, error
 	var args [2]any
 	for i := range q.Arguments {
 		var err error
-		args[i], err = q.Arguments[i].Eval(ctx, row)
+		args[i], err = pgtypes.EvalUnwrapped(ctx, q.Arguments[i], row)
 		if err != nil {
 			return nil, err
 		}
@@ -255,12 +260,16 @@ func (q *QuickFunction2) ReturnsRowIter() bool {
 // as it is assumed that it was done prior to this call. It also does not validate any types. This exists purely for
 // performance, when we can guarantee that the input is always valid and well-formed.
 func (q *QuickFunction2) Call(ctx *sql.Context, arg0 any, arg1 any) (interface{}, error) {
-	return q.function.Callable(ctx, q.callResolved, arg0, arg1)
+	args := [2]any{arg0, arg1}
+	if err := pgtypes.UnwrapExtendedSlice(ctx, args[:]); err != nil {
+		return nil, err
+	}
+	return q.function.Callable(ctx, q.callResolved, args[0], args[1])
 }
 
 // CallVariadic implements the interface QuickFunction.
 func (q *QuickFunction2) CallVariadic(ctx *sql.Context, args ...any) (interface{}, error) {
-	return q.function.Callable(ctx, q.callResolved, args[0], args[1])
+	return q.Call(ctx, args[0], args[1])
 }
 
 // ResolvedTypes implements the interface QuickFunction.
@@ -361,7 +370,7 @@ func (q *QuickFunction3) Eval(ctx *sql.Context, row sql.Row) (interface{}, error
 	var args [3]any
 	for i := range q.Arguments {
 		var err error
-		args[i], err = q.Arguments[i].Eval(ctx, row)
+		args[i], err = pgtypes.EvalUnwrapped(ctx, q.Arguments[i], row)
 		if err != nil {
 			return nil, err
 		}
@@ -390,12 +399,16 @@ func (q *QuickFunction3) ReturnsRowIter() bool {
 // as it is assumed that it was done prior to this call. It also does not validate any types. This exists purely for
 // performance, when we can guarantee that the input is always valid and well-formed.
 func (q *QuickFunction3) Call(ctx *sql.Context, arg0 any, arg1 any, arg2 any) (interface{}, error) {
-	return q.function.Callable(ctx, q.callResolved, arg0, arg1, arg2)
+	args := [3]any{arg0, arg1, arg2}
+	if err := pgtypes.UnwrapExtendedSlice(ctx, args[:]); err != nil {
+		return nil, err
+	}
+	return q.function.Callable(ctx, q.callResolved, args[0], args[1], args[2])
 }
 
 // CallVariadic implements the interface QuickFunction.
 func (q *QuickFunction3) CallVariadic(ctx *sql.Context, args ...any) (interface{}, error) {
-	return q.function.Callable(ctx, q.callResolved, args[0], args[1], args[2])
+	return q.Call(ctx, args[0], args[1], args[2])
 }
 
 // ResolvedTypes implements the interface QuickFunction.
@@ -457,6 +470,11 @@ func (q *quickWrappedFunction) CallVariadic(ctx *sql.Context, args ...any) (inte
 				return nil, nil
 			}
 		}
+	}
+	// The caller may own the slice backing the variadic arguments, so the unwrapped values are written to a new slice
+	args = slices.Clone(args)
+	if err := pgtypes.UnwrapExtendedSlice(ctx, args); err != nil {
+		return nil, err
 	}
 	return q.callable(ctx, q.resolvedTypes, args)
 }

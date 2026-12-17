@@ -16,6 +16,7 @@ package expression
 
 import (
 	"context"
+	"slices"
 
 	"github.com/cockroachdb/errors"
 	"github.com/dolthub/go-mysql-server/sql"
@@ -83,6 +84,11 @@ func (a ArrayFlatten) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 	vals, err := subquery.EvalMultiple(ctx, row)
 	if err != nil {
+		return nil, err
+	}
+	// The subquery may cache its results, so the unwrapped values are written to a new slice
+	vals = slices.Clone(vals)
+	if err = types.UnwrapExtendedSlice(ctx, vals); err != nil {
 		return nil, err
 	}
 	if dt.IsArrayType() && !dt.IsVectorType() {

@@ -104,7 +104,7 @@ func (t *TableToComposite) IsNullable(ctx *sql.Context) bool {
 func (t *TableToComposite) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	vals := make([]pgtypes.RecordValue, len(t.fields))
 	for i, expr := range t.fields {
-		val, err := expr.Eval(ctx, row)
+		val, err := pgtypes.EvalUnwrapped(ctx, expr, row)
 		if err != nil {
 			return nil, err
 		}
