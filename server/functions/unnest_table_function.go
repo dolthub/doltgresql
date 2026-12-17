@@ -149,7 +149,7 @@ func (u *UnnestTableFunction) RowIter(ctx *sql.Context, row sql.Row) (sql.RowIte
 	arrays := make([][]any, len(u.arrays))
 	rowCount := 0
 	for i, array := range u.arrays {
-		val, err := array.Eval(ctx, row)
+		val, err := pgtypes.EvalUnwrapped(ctx, array, row)
 		if err != nil {
 			return nil, err
 		}

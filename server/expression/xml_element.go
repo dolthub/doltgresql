@@ -158,7 +158,7 @@ func xmlName(ident string) string {
 // xmlValueToString evaluates `expr` and maps its value to the text PostgreSQL places in an element, or nil for NULL.
 // Values of type xml are returned verbatim, and other values are escaped when `escape` is set.
 func xmlValueToString(ctx *sql.Context, expr sql.Expression, row sql.Row, escape bool) (*string, error) {
-	val, err := expr.Eval(ctx, row)
+	val, err := pgtypes.EvalUnwrapped(ctx, expr, row)
 	if err != nil || val == nil {
 		return nil, err
 	}

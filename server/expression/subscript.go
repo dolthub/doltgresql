@@ -132,7 +132,7 @@ func (s Subscript) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, pgerror.New(pgcode.DatatypeMismatch, "subscripted object is not an array")
 	}
 
-	childVal, err := s.Child.Eval(ctx, row)
+	childVal, err := types.EvalUnwrapped(ctx, s.Child, row)
 	if err != nil {
 		return nil, err
 	}

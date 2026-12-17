@@ -242,7 +242,7 @@ func evalExprs(ctx *sql.Context, exprs []sql.Expression, row sql.Row) (sql.Row, 
 	result := make(sql.Row, len(exprs))
 	for i, expr := range exprs {
 		var err error
-		result[i], err = expr.Eval(ctx, row)
+		result[i], err = types.EvalUnwrapped(ctx, expr, row)
 		if err != nil {
 			return nil, err
 		}

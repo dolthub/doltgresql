@@ -137,7 +137,7 @@ func (b *userAggregateBuffer) Update(ctx *sql.Context, row sql.Row) error {
 	}
 	args := make([]any, len(b.arguments)+1)
 	for i, argument := range b.arguments {
-		val, err := argument.Eval(ctx, row)
+		val, err := pgtypes.EvalUnwrapped(ctx, argument, row)
 		if err != nil {
 			return err
 		}

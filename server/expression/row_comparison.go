@@ -64,14 +64,14 @@ func (r *RowComparison) Eval(ctx *sql.Context, row sql.Row) (any, error) {
 	if len(r.fieldOperators) == 0 {
 		return nil, errors.Errorf("%T: cannot Eval as it has not been fully resolved", r)
 	}
-	left, err := r.left.Eval(ctx, row)
+	left, err := pgtypes.EvalUnwrapped(ctx, r.left, row)
 	if err != nil {
 		return nil, err
 	}
 	leftValues := recordFieldValues(left.([]pgtypes.RecordValue))
 	sub, ok := r.right.(*plan.Subquery)
 	if !ok {
-		right, err := r.right.Eval(ctx, row)
+		right, err := pgtypes.EvalUnwrapped(ctx, r.right, row)
 		if err != nil {
 			return nil, err
 		}
