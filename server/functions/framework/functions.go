@@ -83,12 +83,11 @@ type Function0 struct {
 	Name               string
 	Return             *pgtypes.DoltgresType
 	IsNonDeterministic bool
-	// Volatile marks a function whose result may change on each evaluation.
-	Volatile  bool
-	Strict    bool
-	SRF       bool
-	Callable  func(ctx *sql.Context) (any, error)
-	OutParams sql.Schema // name and type, potentially default?
+	Volatile           bool
+	Strict             bool
+	SRF                bool
+	Callable           func(ctx *sql.Context) (any, error)
+	OutParams          sql.Schema // name and type, potentially default?
 }
 
 // Function1 is a function that takes one parameter. The parameter and return type is passed into the Callable function
@@ -99,12 +98,11 @@ type Function1 struct {
 	Parameters         [1]*pgtypes.DoltgresType
 	Variadic           bool
 	IsNonDeterministic bool
-	// Volatile marks a function whose result may change on each evaluation.
-	Volatile  bool
-	Strict    bool
-	SRF       bool
-	Callable  func(ctx *sql.Context, paramsAndReturn [2]*pgtypes.DoltgresType, val1 any) (any, error)
-	OutParams sql.Schema // name and type, potentially default?
+	Volatile           bool
+	Strict             bool
+	SRF                bool
+	Callable           func(ctx *sql.Context, paramsAndReturn [2]*pgtypes.DoltgresType, val1 any) (any, error)
+	OutParams          sql.Schema // name and type, potentially default?
 }
 
 // Function1N is a function that takes at least one parameter. This is different from a SQL variadic function, as the
@@ -116,11 +114,10 @@ type Function1N struct {
 	Return             *pgtypes.DoltgresType
 	Parameters         [1]*pgtypes.DoltgresType
 	IsNonDeterministic bool
-	// Volatile marks a function whose result may change on each evaluation.
-	Volatile bool
-	Strict   bool
-	SRF      bool
-	Callable func(ctx *sql.Context, paramsAndReturn []*pgtypes.DoltgresType, val1 any, vals []any) (any, error)
+	Volatile           bool
+	Strict             bool
+	SRF                bool
+	Callable           func(ctx *sql.Context, paramsAndReturn []*pgtypes.DoltgresType, val1 any, vals []any) (any, error)
 }
 
 // Function2 is a function that takes two parameters. The parameter and return types are passed into the Callable
@@ -132,12 +129,11 @@ type Function2 struct {
 	Parameters         [2]*pgtypes.DoltgresType
 	Variadic           bool
 	IsNonDeterministic bool
-	// Volatile marks a function whose result may change on each evaluation.
-	Volatile  bool
-	Strict    bool
-	SRF       bool
-	Callable  func(ctx *sql.Context, paramsAndReturn [3]*pgtypes.DoltgresType, val1 any, val2 any) (any, error)
-	OutParams sql.Schema // name and type, potentially default?
+	Volatile           bool
+	Strict             bool
+	SRF                bool
+	Callable           func(ctx *sql.Context, paramsAndReturn [3]*pgtypes.DoltgresType, val1 any, val2 any) (any, error)
+	OutParams          sql.Schema // name and type, potentially default?
 }
 
 // Function2N is a function that takes at least two parameters. This is different from a SQL variadic function, as the
@@ -149,11 +145,10 @@ type Function2N struct {
 	Return             *pgtypes.DoltgresType
 	Parameters         [2]*pgtypes.DoltgresType
 	IsNonDeterministic bool
-	// Volatile marks a function whose result may change on each evaluation.
-	Volatile bool
-	Strict   bool
-	SRF      bool
-	Callable func(ctx *sql.Context, paramsAndReturn []*pgtypes.DoltgresType, val1 any, val2 any, vals []any) (any, error)
+	Volatile           bool
+	Strict             bool
+	SRF                bool
+	Callable           func(ctx *sql.Context, paramsAndReturn []*pgtypes.DoltgresType, val1 any, val2 any, vals []any) (any, error)
 }
 
 // Function3 is a function that takes three parameters. The parameter and return types are passed into the Callable
@@ -165,11 +160,10 @@ type Function3 struct {
 	Parameters         [3]*pgtypes.DoltgresType
 	Variadic           bool
 	IsNonDeterministic bool
-	// Volatile marks a function whose result may change on each evaluation.
-	Volatile bool
-	Strict   bool
-	SRF      bool
-	Callable func(ctx *sql.Context, paramsAndReturn [4]*pgtypes.DoltgresType, val1 any, val2 any, val3 any) (any, error)
+	Volatile           bool
+	Strict             bool
+	SRF                bool
+	Callable           func(ctx *sql.Context, paramsAndReturn [4]*pgtypes.DoltgresType, val1 any, val2 any, val3 any) (any, error)
 }
 
 // Function4 is a function that takes four parameters. The parameter and return types are passed into the Callable
@@ -181,11 +175,10 @@ type Function4 struct {
 	Parameters         [4]*pgtypes.DoltgresType
 	Variadic           bool
 	IsNonDeterministic bool
-	// Volatile marks a function whose result may change on each evaluation.
-	Volatile bool
-	Strict   bool
-	SRF      bool
-	Callable func(ctx *sql.Context, paramsAndReturn [5]*pgtypes.DoltgresType, val1 any, val2 any, val3 any, val4 any) (any, error)
+	Volatile           bool
+	Strict             bool
+	SRF                bool
+	Callable           func(ctx *sql.Context, paramsAndReturn [5]*pgtypes.DoltgresType, val1 any, val2 any, val3 any, val4 any) (any, error)
 }
 
 // Function5 is a function that takes five parameters. The parameter and return types are passed into the Callable
@@ -197,11 +190,10 @@ type Function5 struct {
 	Parameters         [5]*pgtypes.DoltgresType
 	Variadic           bool
 	IsNonDeterministic bool
-	// Volatile marks a function whose result may change on each evaluation.
-	Volatile bool
-	Strict   bool
-	SRF      bool
-	Callable func(ctx *sql.Context, paramsAndReturn [6]*pgtypes.DoltgresType, val1 any, val2 any, val3 any, val4 any, val5 any) (any, error)
+	Volatile           bool
+	Strict             bool
+	SRF                bool
+	Callable           func(ctx *sql.Context, paramsAndReturn [6]*pgtypes.DoltgresType, val1 any, val2 any, val3 any, val4 any, val5 any) (any, error)
 }
 
 // Function6 is a function that takes six parameters. The parameter and return types are passed into the Callable
@@ -213,11 +205,10 @@ type Function6 struct {
 	Parameters         [6]*pgtypes.DoltgresType
 	Variadic           bool
 	IsNonDeterministic bool
-	// Volatile marks a function whose result may change on each evaluation.
-	Volatile bool
-	Strict   bool
-	SRF      bool
-	Callable func(ctx *sql.Context, paramsAndReturn [7]*pgtypes.DoltgresType, val1 any, val2 any, val3 any, val4 any, val5 any, val6 any) (any, error)
+	Volatile           bool
+	Strict             bool
+	SRF                bool
+	Callable           func(ctx *sql.Context, paramsAndReturn [7]*pgtypes.DoltgresType, val1 any, val2 any, val3 any, val4 any, val5 any, val6 any) (any, error)
 }
 
 // Function7 is a function that takes seven parameters. The parameter and return types are passed into the Callable
@@ -229,11 +220,10 @@ type Function7 struct {
 	Parameters         [7]*pgtypes.DoltgresType
 	Variadic           bool
 	IsNonDeterministic bool
-	// Volatile marks a function whose result may change on each evaluation.
-	Volatile bool
-	Strict   bool
-	SRF      bool
-	Callable func(ctx *sql.Context, paramsAndReturn [8]*pgtypes.DoltgresType, val1 any, val2 any, val3 any, val4 any, val5 any, val6 any, val7 any) (any, error)
+	Volatile           bool
+	Strict             bool
+	SRF                bool
+	Callable           func(ctx *sql.Context, paramsAndReturn [8]*pgtypes.DoltgresType, val1 any, val2 any, val3 any, val4 any, val5 any, val6 any, val7 any) (any, error)
 }
 
 var _ FunctionInterface = Function0{}
