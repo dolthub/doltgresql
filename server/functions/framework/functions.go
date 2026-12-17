@@ -38,6 +38,9 @@ type FunctionInterface interface {
 	GetExpectedParameterCount() int
 	// NonDeterministic returns whether the function is non-deterministic.
 	NonDeterministic() bool
+	// IsVolatile reports whether the function's result may change across
+	// evaluations within a single statement.
+	IsVolatile() bool
 	// IsCVariadic returns whether this function uses a variadic form restricted to C-language functions.
 	// https://www.postgresql.org/docs/15/xfunc-c.html#id-1.8.3.13.13
 	IsCVariadic() bool
@@ -80,10 +83,12 @@ type Function0 struct {
 	Name               string
 	Return             *pgtypes.DoltgresType
 	IsNonDeterministic bool
-	Strict             bool
-	SRF                bool
-	Callable           func(ctx *sql.Context) (any, error)
-	OutParams          sql.Schema // name and type, potentially default?
+	// Volatile marks a function whose result may change on each evaluation.
+	Volatile  bool
+	Strict    bool
+	SRF       bool
+	Callable  func(ctx *sql.Context) (any, error)
+	OutParams sql.Schema // name and type, potentially default?
 }
 
 // Function1 is a function that takes one parameter. The parameter and return type is passed into the Callable function
@@ -94,10 +99,12 @@ type Function1 struct {
 	Parameters         [1]*pgtypes.DoltgresType
 	Variadic           bool
 	IsNonDeterministic bool
-	Strict             bool
-	SRF                bool
-	Callable           func(ctx *sql.Context, paramsAndReturn [2]*pgtypes.DoltgresType, val1 any) (any, error)
-	OutParams          sql.Schema // name and type, potentially default?
+	// Volatile marks a function whose result may change on each evaluation.
+	Volatile  bool
+	Strict    bool
+	SRF       bool
+	Callable  func(ctx *sql.Context, paramsAndReturn [2]*pgtypes.DoltgresType, val1 any) (any, error)
+	OutParams sql.Schema // name and type, potentially default?
 }
 
 // Function1N is a function that takes at least one parameter. This is different from a SQL variadic function, as the
@@ -109,9 +116,11 @@ type Function1N struct {
 	Return             *pgtypes.DoltgresType
 	Parameters         [1]*pgtypes.DoltgresType
 	IsNonDeterministic bool
-	Strict             bool
-	SRF                bool
-	Callable           func(ctx *sql.Context, paramsAndReturn []*pgtypes.DoltgresType, val1 any, vals []any) (any, error)
+	// Volatile marks a function whose result may change on each evaluation.
+	Volatile bool
+	Strict   bool
+	SRF      bool
+	Callable func(ctx *sql.Context, paramsAndReturn []*pgtypes.DoltgresType, val1 any, vals []any) (any, error)
 }
 
 // Function2 is a function that takes two parameters. The parameter and return types are passed into the Callable
@@ -123,10 +132,12 @@ type Function2 struct {
 	Parameters         [2]*pgtypes.DoltgresType
 	Variadic           bool
 	IsNonDeterministic bool
-	Strict             bool
-	SRF                bool
-	Callable           func(ctx *sql.Context, paramsAndReturn [3]*pgtypes.DoltgresType, val1 any, val2 any) (any, error)
-	OutParams          sql.Schema // name and type, potentially default?
+	// Volatile marks a function whose result may change on each evaluation.
+	Volatile  bool
+	Strict    bool
+	SRF       bool
+	Callable  func(ctx *sql.Context, paramsAndReturn [3]*pgtypes.DoltgresType, val1 any, val2 any) (any, error)
+	OutParams sql.Schema // name and type, potentially default?
 }
 
 // Function2N is a function that takes at least two parameters. This is different from a SQL variadic function, as the
@@ -138,9 +149,11 @@ type Function2N struct {
 	Return             *pgtypes.DoltgresType
 	Parameters         [2]*pgtypes.DoltgresType
 	IsNonDeterministic bool
-	Strict             bool
-	SRF                bool
-	Callable           func(ctx *sql.Context, paramsAndReturn []*pgtypes.DoltgresType, val1 any, val2 any, vals []any) (any, error)
+	// Volatile marks a function whose result may change on each evaluation.
+	Volatile bool
+	Strict   bool
+	SRF      bool
+	Callable func(ctx *sql.Context, paramsAndReturn []*pgtypes.DoltgresType, val1 any, val2 any, vals []any) (any, error)
 }
 
 // Function3 is a function that takes three parameters. The parameter and return types are passed into the Callable
@@ -152,9 +165,11 @@ type Function3 struct {
 	Parameters         [3]*pgtypes.DoltgresType
 	Variadic           bool
 	IsNonDeterministic bool
-	Strict             bool
-	SRF                bool
-	Callable           func(ctx *sql.Context, paramsAndReturn [4]*pgtypes.DoltgresType, val1 any, val2 any, val3 any) (any, error)
+	// Volatile marks a function whose result may change on each evaluation.
+	Volatile bool
+	Strict   bool
+	SRF      bool
+	Callable func(ctx *sql.Context, paramsAndReturn [4]*pgtypes.DoltgresType, val1 any, val2 any, val3 any) (any, error)
 }
 
 // Function4 is a function that takes four parameters. The parameter and return types are passed into the Callable
@@ -166,9 +181,11 @@ type Function4 struct {
 	Parameters         [4]*pgtypes.DoltgresType
 	Variadic           bool
 	IsNonDeterministic bool
-	Strict             bool
-	SRF                bool
-	Callable           func(ctx *sql.Context, paramsAndReturn [5]*pgtypes.DoltgresType, val1 any, val2 any, val3 any, val4 any) (any, error)
+	// Volatile marks a function whose result may change on each evaluation.
+	Volatile bool
+	Strict   bool
+	SRF      bool
+	Callable func(ctx *sql.Context, paramsAndReturn [5]*pgtypes.DoltgresType, val1 any, val2 any, val3 any, val4 any) (any, error)
 }
 
 // Function5 is a function that takes five parameters. The parameter and return types are passed into the Callable
@@ -180,9 +197,11 @@ type Function5 struct {
 	Parameters         [5]*pgtypes.DoltgresType
 	Variadic           bool
 	IsNonDeterministic bool
-	Strict             bool
-	SRF                bool
-	Callable           func(ctx *sql.Context, paramsAndReturn [6]*pgtypes.DoltgresType, val1 any, val2 any, val3 any, val4 any, val5 any) (any, error)
+	// Volatile marks a function whose result may change on each evaluation.
+	Volatile bool
+	Strict   bool
+	SRF      bool
+	Callable func(ctx *sql.Context, paramsAndReturn [6]*pgtypes.DoltgresType, val1 any, val2 any, val3 any, val4 any, val5 any) (any, error)
 }
 
 // Function6 is a function that takes six parameters. The parameter and return types are passed into the Callable
@@ -194,9 +213,11 @@ type Function6 struct {
 	Parameters         [6]*pgtypes.DoltgresType
 	Variadic           bool
 	IsNonDeterministic bool
-	Strict             bool
-	SRF                bool
-	Callable           func(ctx *sql.Context, paramsAndReturn [7]*pgtypes.DoltgresType, val1 any, val2 any, val3 any, val4 any, val5 any, val6 any) (any, error)
+	// Volatile marks a function whose result may change on each evaluation.
+	Volatile bool
+	Strict   bool
+	SRF      bool
+	Callable func(ctx *sql.Context, paramsAndReturn [7]*pgtypes.DoltgresType, val1 any, val2 any, val3 any, val4 any, val5 any, val6 any) (any, error)
 }
 
 // Function7 is a function that takes seven parameters. The parameter and return types are passed into the Callable
@@ -208,9 +229,11 @@ type Function7 struct {
 	Parameters         [7]*pgtypes.DoltgresType
 	Variadic           bool
 	IsNonDeterministic bool
-	Strict             bool
-	SRF                bool
-	Callable           func(ctx *sql.Context, paramsAndReturn [8]*pgtypes.DoltgresType, val1 any, val2 any, val3 any, val4 any, val5 any, val6 any, val7 any) (any, error)
+	// Volatile marks a function whose result may change on each evaluation.
+	Volatile bool
+	Strict   bool
+	SRF      bool
+	Callable func(ctx *sql.Context, paramsAndReturn [8]*pgtypes.DoltgresType, val1 any, val2 any, val3 any, val4 any, val5 any, val6 any, val7 any) (any, error)
 }
 
 var _ FunctionInterface = Function0{}
@@ -246,7 +269,10 @@ func (f Function0) VariadicIndex() int {
 func (f Function0) GetExpectedParameterCount() int { return 0 }
 
 // NonDeterministic implements the FunctionInterface interface.
-func (f Function0) NonDeterministic() bool { return f.IsNonDeterministic }
+func (f Function0) NonDeterministic() bool { return f.IsNonDeterministic || f.Volatile }
+
+// IsVolatile implements FunctionInterface.
+func (f Function0) IsVolatile() bool { return f.Volatile }
 
 // IsCVariadic implements the FunctionInterface interface.
 func (f Function0) IsCVariadic() bool { return false }
@@ -292,7 +318,10 @@ func (f Function1) VariadicIndex() int {
 func (f Function1) GetExpectedParameterCount() int { return 1 }
 
 // NonDeterministic implements the FunctionInterface interface.
-func (f Function1) NonDeterministic() bool { return f.IsNonDeterministic }
+func (f Function1) NonDeterministic() bool { return f.IsNonDeterministic || f.Volatile }
+
+// IsVolatile implements FunctionInterface.
+func (f Function1) IsVolatile() bool { return f.Volatile }
 
 // IsCVariadic implements the FunctionInterface interface.
 func (f Function1) IsCVariadic() bool { return false }
@@ -334,7 +363,10 @@ func (f Function1N) VariadicIndex() int {
 func (f Function1N) GetExpectedParameterCount() int { return 1 }
 
 // NonDeterministic implements the FunctionInterface interface.
-func (f Function1N) NonDeterministic() bool { return f.IsNonDeterministic }
+func (f Function1N) NonDeterministic() bool { return f.IsNonDeterministic || f.Volatile }
+
+// IsVolatile implements FunctionInterface.
+func (f Function1N) IsVolatile() bool { return f.Volatile }
 
 // IsCVariadic implements the FunctionInterface interface.
 func (f Function1N) IsCVariadic() bool { return true }
@@ -380,7 +412,10 @@ func (f Function2) VariadicIndex() int {
 func (f Function2) GetExpectedParameterCount() int { return 2 }
 
 // NonDeterministic implements the FunctionInterface interface.
-func (f Function2) NonDeterministic() bool { return f.IsNonDeterministic }
+func (f Function2) NonDeterministic() bool { return f.IsNonDeterministic || f.Volatile }
+
+// IsVolatile implements FunctionInterface.
+func (f Function2) IsVolatile() bool { return f.Volatile }
 
 // IsCVariadic implements the FunctionInterface interface.
 func (f Function2) IsCVariadic() bool { return false }
@@ -422,7 +457,10 @@ func (f Function2N) VariadicIndex() int {
 func (f Function2N) GetExpectedParameterCount() int { return 2 }
 
 // NonDeterministic implements the FunctionInterface interface.
-func (f Function2N) NonDeterministic() bool { return f.IsNonDeterministic }
+func (f Function2N) NonDeterministic() bool { return f.IsNonDeterministic || f.Volatile }
+
+// IsVolatile implements FunctionInterface.
+func (f Function2N) IsVolatile() bool { return f.Volatile }
 
 // IsCVariadic implements the FunctionInterface interface.
 func (f Function2N) IsCVariadic() bool { return true }
@@ -468,7 +506,10 @@ func (f Function3) VariadicIndex() int {
 func (f Function3) GetExpectedParameterCount() int { return 3 }
 
 // NonDeterministic implements the FunctionInterface interface.
-func (f Function3) NonDeterministic() bool { return f.IsNonDeterministic }
+func (f Function3) NonDeterministic() bool { return f.IsNonDeterministic || f.Volatile }
+
+// IsVolatile implements FunctionInterface.
+func (f Function3) IsVolatile() bool { return f.Volatile }
 
 // IsCVariadic implements the FunctionInterface interface.
 func (f Function3) IsCVariadic() bool { return false }
@@ -514,7 +555,10 @@ func (f Function4) VariadicIndex() int {
 func (f Function4) GetExpectedParameterCount() int { return 4 }
 
 // NonDeterministic implements the FunctionInterface interface.
-func (f Function4) NonDeterministic() bool { return f.IsNonDeterministic }
+func (f Function4) NonDeterministic() bool { return f.IsNonDeterministic || f.Volatile }
+
+// IsVolatile implements FunctionInterface.
+func (f Function4) IsVolatile() bool { return f.Volatile }
 
 // IsCVariadic implements the FunctionInterface interface.
 func (f Function4) IsCVariadic() bool { return false }
@@ -560,7 +604,10 @@ func (f Function5) VariadicIndex() int {
 func (f Function5) GetExpectedParameterCount() int { return 5 }
 
 // NonDeterministic implements the FunctionInterface interface.
-func (f Function5) NonDeterministic() bool { return f.IsNonDeterministic }
+func (f Function5) NonDeterministic() bool { return f.IsNonDeterministic || f.Volatile }
+
+// IsVolatile implements FunctionInterface.
+func (f Function5) IsVolatile() bool { return f.Volatile }
 
 // IsCVariadic implements the FunctionInterface interface.
 func (f Function5) IsCVariadic() bool { return false }
@@ -606,7 +653,10 @@ func (f Function6) VariadicIndex() int {
 func (f Function6) GetExpectedParameterCount() int { return 6 }
 
 // NonDeterministic implements the FunctionInterface interface.
-func (f Function6) NonDeterministic() bool { return f.IsNonDeterministic }
+func (f Function6) NonDeterministic() bool { return f.IsNonDeterministic || f.Volatile }
+
+// IsVolatile implements FunctionInterface.
+func (f Function6) IsVolatile() bool { return f.Volatile }
 
 // IsCVariadic implements the FunctionInterface interface.
 func (f Function6) IsCVariadic() bool { return false }
@@ -652,7 +702,10 @@ func (f Function7) VariadicIndex() int {
 func (f Function7) GetExpectedParameterCount() int { return 7 }
 
 // NonDeterministic implements the FunctionInterface interface.
-func (f Function7) NonDeterministic() bool { return f.IsNonDeterministic }
+func (f Function7) NonDeterministic() bool { return f.IsNonDeterministic || f.Volatile }
+
+// IsVolatile implements FunctionInterface.
+func (f Function7) IsVolatile() bool { return f.Volatile }
 
 // IsCVariadic implements the FunctionInterface interface.
 func (f Function7) IsCVariadic() bool { return false }

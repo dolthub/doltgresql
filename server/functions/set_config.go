@@ -34,10 +34,10 @@ func initSetConfig() {
 // set_config_text_text_boolean implements the set_config() function
 // https://www.postgresql.org/docs/current/functions-admin.html#FUNCTIONS-ADMIN-SET
 var set_config_text_text_boolean = framework.Function3{
-	Name:               "set_config",
-	IsNonDeterministic: true,
-	Return:             pgtypes.Text,
-	Parameters:         [3]*pgtypes.DoltgresType{pgtypes.Text, pgtypes.Text, pgtypes.Bool},
+	Name:       "set_config",
+	Volatile:   true,
+	Return:     pgtypes.Text,
+	Parameters: [3]*pgtypes.DoltgresType{pgtypes.Text, pgtypes.Text, pgtypes.Bool},
 	Callable: func(ctx *sql.Context, _ [4]*pgtypes.DoltgresType, settingName any, newValue any, isLocal any) (any, error) {
 		if settingName == nil {
 			return nil, errors.Errorf("NULL value not allowed for configuration setting name")

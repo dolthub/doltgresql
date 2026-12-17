@@ -28,9 +28,10 @@ func initGenRandomUuid() {
 }
 
 var gen_random_uuid = framework.Function0{
-	Name:   "gen_random_uuid",
-	Return: pgtypes.Uuid,
-	Strict: true,
+	Name:     "gen_random_uuid",
+	Return:   pgtypes.Uuid,
+	Volatile: true,
+	Strict:   true,
 	Callable: func(ctx *sql.Context) (any, error) {
 		return uuid.NewV4()
 	},

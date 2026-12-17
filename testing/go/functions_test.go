@@ -8281,3 +8281,34 @@ func TestPgIsOtherTempSchema(t *testing.T) {
 		},
 	})
 }
+
+func TestVolatileFilterPredicates(t *testing.T) {
+	RunScripts(t, []ScriptTest{
+		{
+			// https://github.com/dolthub/dolt/issues/12960
+			Name: "volatile selection and join predicates evaluate per row",
+			SetUpScript: []string{
+				`CREATE TABLE r (g INT PRIMARY KEY)`,
+				`INSERT INTO r SELECT generate_series(1, 1000)`,
+				`CREATE SEQUENCE s`,
+				`CREATE SEQUENCE s_udf`,
+				`CREATE FUNCTION next_udf() RETURNS bigint LANGUAGE sql AS $$ SELECT nextval('s_udf') $$`,
+				`CREATE TABLE d (name TEXT PRIMARY KEY)`,
+				`INSERT INTO d VALUES ('postgres'), ('other')`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{Query: `SELECT count(*) BETWEEN 1 AND 999 FROM r WHERE random() > 0.5`, Expected: []sql.Row{{"t"}}},
+				{Query: `SELECT count(*) BETWEEN 1 AND 999 FROM r a JOIN r b ON a.g = b.g AND random() > 0.5`, Expected: []sql.Row{{"t"}}},
+				{Query: `SELECT count(*) FROM r WHERE nextval('s') > 0`, Expected: []sql.Row{{int64(1000)}}},
+				{Query: `SELECT nextval('s')`, Expected: []sql.Row{{int64(1001)}}},
+				{Query: `SELECT count(*) BETWEEN 1 AND 999 FROM r WHERE g > random() * 1000`, Expected: []sql.Row{{"t"}}},
+				{Query: `SELECT count(*) FROM r WHERE gen_random_uuid() != gen_random_uuid()`, Expected: []sql.Row{{int64(1000)}}},
+				{Query: `SELECT count(*) FROM r WHERE gen_random_uuid() = gen_random_uuid()`, Expected: []sql.Row{{int64(0)}}},
+				{Query: `SELECT count(*) >= 1 FROM r WHERE g IN (floor(random() * 1000)::int, 1)`, Expected: []sql.Row{{"t"}}},
+				{Query: `SELECT count(*) FROM r WHERE next_udf() > 0`, Expected: []sql.Row{{int64(1000)}}},
+				{Query: `SELECT nextval('s_udf')`, Expected: []sql.Row{{int64(1001)}}},
+				{Query: `SELECT name FROM d WHERE name = current_database()`, Expected: []sql.Row{{"postgres"}}},
+			},
+		},
+	})
+}
