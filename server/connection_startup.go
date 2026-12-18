@@ -42,25 +42,57 @@ const (
 	gssEncRequestCode = 1234<<16 | 5680
 )
 
-// handleStartup handles the entire startup routine, including SSL requests, authentication, etc. Returns false if the
-// connection has been terminated, or if we should not proceed with the message loop.
-func (h *ConnectionHandler) handleStartup() (bool, error) {
-	return h.processStartupMessage(false, false)
+// receiveStartupMessage negotiates SSL and GSS encryption, and returns the first startup message that is not a request
+// for encryption. Returns nil if the client closed the connection. Matching Postgres, each request may be made at most
+// once, and once either one establishes encryption, neither may follow. A rejected request marks only its own kind as
+// done, since clients may negotiate in either order. Once set, neither flag is cleared, so a client cannot keep
+// negotiating indefinitely before authenticating.
+func (h *ConnectionHandler) receiveStartupMessage() (pgproto3.FrontendMessage, error) {
+	sslDone, gssDone := false, false
+	for {
+		startupMessage, err := h.backend.ReceiveStartupMessage()
+		if err == io.EOF {
+			return nil, nil
+		} else if err != nil {
+			return nil, errors.Errorf("error receiving startup message: %w", err)
+		}
+		switch startupMessage.(type) {
+		case *pgproto3.SSLRequest:
+			if sslDone {
+				return nil, h.rejectEncryptionRequest(sslRequestCode)
+			}
+			performSSL := []byte("N")
+			if h.tlsConfig != nil {
+				performSSL = []byte("S")
+			}
+			if _, err = h.Conn().Write(performSSL); err != nil {
+				return nil, errors.Errorf("error sending SSL request: %w", err)
+			}
+			if h.tlsConfig != nil {
+				h.setConn(tls.Server(h.Conn(), h.tlsConfig))
+				h.tlsActive = true
+			}
+			// An SSLRequest may not follow, and once TLS is established neither may a GSSEncRequest.
+			sslDone, gssDone = true, gssDone || h.tlsConfig != nil
+		case *pgproto3.GSSEncRequest:
+			if gssDone {
+				return nil, h.rejectEncryptionRequest(gssEncRequestCode)
+			}
+			if _, err = h.Conn().Write([]byte("N")); err != nil {
+				return nil, errors.Errorf("error sending response to GSS Enc Request: %w", err)
+			}
+			// GSS encryption is never accepted, so an SSLRequest may follow unless one was already made.
+			gssDone = true
+		default:
+			return startupMessage, nil
+		}
+	}
 }
 
-// processStartupMessage handles a single startup message, recursing after an encryption request to handle the message
-// that follows it. Matching Postgres, sslDone and gssDone record whether an SSLRequest or GSSEncRequest may no longer
-// be accepted. Each request may be made at most once, and once either one establishes encryption, neither may follow.
-// A rejected request marks only its own kind as done, since clients may negotiate in either order. Once set, neither
-// flag is cleared, so a client cannot keep negotiating indefinitely before authenticating.
-func (h *ConnectionHandler) processStartupMessage(sslDone bool, gssDone bool) (bool, error) {
-	startupMessage, err := h.backend.ReceiveStartupMessage()
-	if err == io.EOF {
-		return false, nil
-	} else if err != nil {
-		return false, errors.Errorf("error receiving startup message: %w", err)
-	}
-
+// handleStartup handles the startup routine that follows encryption negotiation, including authentication. Returns
+// false if the connection has been terminated, or if we should not proceed with the message loop.
+func (h *ConnectionHandler) handleStartup(startupMessage pgproto3.FrontendMessage) (bool, error) {
+	var err error
 	switch sm := startupMessage.(type) {
 	case *pgproto3.StartupMessage:
 		if h.requireSecureTransport && !h.tlsActive && h.Conn().RemoteAddr().Network() != "unix" {
@@ -81,6 +113,10 @@ func (h *ConnectionHandler) processStartupMessage(sslDone bool, gssDone bool) (b
 		if err = auth.InitializeSessionIdentity(h.doltgresHandler.sm.GetSession(h.mysqlConn), h.mysqlConn.User); err != nil {
 			return false, err
 		}
+		// The process list shows "unauthenticated user" until the connection is marked ready.
+		if err = h.doltgresHandler.sm.ConnReady(context.Background(), h.mysqlConn); err != nil {
+			return false, err
+		}
 		if err = h.sendClientStartupMessages(); err != nil {
 			return false, err
 		}
@@ -96,36 +132,6 @@ func (h *ConnectionHandler) processStartupMessage(sslDone bool, gssDone bool) (b
 			return false, err
 		}
 		return true, h.send(&pgproto3.ReadyForQuery{TxStatus: byte(ReadyForQueryTransactionIndicator_Idle)})
-	case *pgproto3.SSLRequest:
-		if sslDone {
-			return false, h.rejectEncryptionRequest(sslRequestCode)
-		}
-		performSSL := []byte("N")
-		if h.tlsConfig != nil {
-			performSSL = []byte("S")
-		}
-		if _, err = h.Conn().Write(performSSL); err != nil {
-			return false, errors.Errorf("error sending SSL request: %w", err)
-		}
-		if h.tlsConfig != nil {
-			h.setConn(tls.Server(h.Conn(), h.tlsConfig))
-			h.tlsActive = true
-		}
-		// An SSLRequest may not follow, and once TLS is established neither may a GSSEncRequest.
-		return h.processStartupMessage(true, gssDone || h.tlsConfig != nil)
-	case *pgproto3.CancelRequest:
-		// A CancelRequest arrives on its own connection, which is closed without a response once the request is handled
-		backends.HandleCancelRequest(sm.ProcessID, sm.SecretKey)
-		return false, nil
-	case *pgproto3.GSSEncRequest:
-		if gssDone {
-			return false, h.rejectEncryptionRequest(gssEncRequestCode)
-		}
-		if _, err = h.Conn().Write([]byte("N")); err != nil {
-			return false, errors.Errorf("error sending response to GSS Enc Request: %w", err)
-		}
-		// GSS encryption is never accepted, so an SSLRequest may follow unless one was already made.
-		return h.processStartupMessage(sslDone, true)
 	default:
 		return false, errors.Errorf("terminating connection: unexpected start message: %#v", startupMessage)
 	}
@@ -230,17 +236,41 @@ func (h *ConnectionHandler) chooseInitialParameters(startupMessage *pgproto3.Sta
 	}
 	// Settings from ALTER ROLE and ALTER DATABASE are applied before the client's parameters, so that the client's
 	// parameters take precedence, which matches Postgres. Applying them requires the database to have been chosen.
-	applied, err := h.applyRoleSettings(db)
+	// statement_timeout is applied last of all, so that the statements that apply the other settings don't run under it.
+	applied, roleTimeout, err := h.applyRoleSettings(db)
 	if err != nil {
 		return err
 	}
+	// As in Postgres, settings in the options parameter come first, so that the client's other parameters override them.
+	parameters := startupOptionSettings(startupMessage.Parameters["options"])
 	for name, value := range startupMessage.Parameters {
+		parameters = append(parameters, [2]string{name, value})
+	}
+	var clientTimeout *string
+	for _, parameter := range parameters {
+		name, value := parameter[0], parameter[1]
 		switch strings.ToLower(name) {
 		case "datestyle", "timezone":
 			if err = h.setParameter(name, value); err != nil {
 				return err
 			}
 			applied = append(applied, name)
+		case "statement_timeout":
+			clientTimeout = &value
+		}
+	}
+	if clientTimeout != nil {
+		if err = h.setParameter("statement_timeout", *clientTimeout); err != nil {
+			return err
+		}
+		applied = append(applied, "statement_timeout")
+	} else if roleTimeout != nil {
+		ok, err := h.applyRoleSetting("statement_timeout", *roleTimeout)
+		if err != nil {
+			return err
+		}
+		if ok {
+			applied = append(applied, "statement_timeout")
 		}
 	}
 	// RESET restores the values that were applied when the connection started, rather than the parameters' defaults
@@ -256,25 +286,89 @@ func (h *ConnectionHandler) chooseInitialParameters(startupMessage *pgproto3.Sta
 	return nil
 }
 
-// applyRoleSettings applies the settings from ALTER ROLE ... SET and ALTER DATABASE ... SET that target the session's
-// user and database, returning the names of the settings that were applied. As in Postgres, a setting that cannot be
-// applied results in a warning rather than a failure to connect, since otherwise a bad setting could prevent the role
-// from ever connecting to fix it.
-func (h *ConnectionHandler) applyRoleSettings(db string) ([]string, error) {
-	var applied []string
-	for _, setting := range auth.SessionRoleSettings(h.mysqlConn.User, db) {
-		if err := h.setParameter(setting.Name, setting.Value); err != nil {
-			if err = h.send(&pgproto3.NoticeResponse{
-				Severity: string(ErrorResponseSeverity_Warning),
-				Message:  fmt.Sprintf(`could not apply setting "%s": %s`, setting.Name, err.Error()),
-			}); err != nil {
-				return nil, err
+// startupOptionSettings returns the settings, as name and value, that the startup packet's options parameter makes with
+// "-c name=value" or "--name=value". Arguments are separated by whitespace, and a backslash makes the next character
+// part of the argument. Other command-line switches are ignored.
+func startupOptionSettings(options string) [][2]string {
+	var args []string
+	var arg strings.Builder
+	inArg, escaped := false, false
+	for _, r := range options {
+		switch {
+		case escaped:
+			arg.WriteRune(r)
+			escaped = false
+		case r == '\\':
+			inArg, escaped = true, true
+		case r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' || r == '\v':
+			if inArg {
+				args = append(args, arg.String())
+				arg.Reset()
+				inArg = false
 			}
+		default:
+			arg.WriteRune(r)
+			inArg = true
+		}
+	}
+	if inArg {
+		args = append(args, arg.String())
+	}
+
+	var settings [][2]string
+	for i := 0; i < len(args); i++ {
+		var setting string
+		switch {
+		case args[i] == "-c" && i+1 < len(args):
+			i++
+			setting = args[i]
+		case strings.HasPrefix(args[i], "-c"):
+			setting = args[i][2:]
+		case strings.HasPrefix(args[i], "--"):
+			setting = args[i][2:]
+		default:
 			continue
 		}
-		applied = append(applied, setting.Name)
+		if name, value, ok := strings.Cut(setting, "="); ok {
+			settings = append(settings, [2]string{strings.ReplaceAll(name, "-", "_"), value})
+		}
 	}
-	return applied, nil
+	return settings
+}
+
+// applyRoleSettings applies the settings from ALTER ROLE ... SET and ALTER DATABASE ... SET that target the session's
+// user and database, returning the names of the settings that were applied. statement_timeout is not applied, so
+// that it can be applied after the startup's other settings; its value is returned instead, if one is set.
+func (h *ConnectionHandler) applyRoleSettings(db string) (applied []string, statementTimeout *string, err error) {
+	for _, setting := range auth.SessionRoleSettings(h.mysqlConn.User, db) {
+		if strings.EqualFold(setting.Name, "statement_timeout") {
+			// The settings are in order of precedence, so a later value overrides an earlier one
+			value := setting.Value
+			statementTimeout = &value
+			continue
+		}
+		ok, err := h.applyRoleSetting(setting.Name, setting.Value)
+		if err != nil {
+			return nil, nil, err
+		}
+		if ok {
+			applied = append(applied, setting.Name)
+		}
+	}
+	return applied, statementTimeout, nil
+}
+
+// applyRoleSetting applies a setting from ALTER ROLE ... SET or ALTER DATABASE ... SET, returning whether it was
+// applied. As in Postgres, a setting that cannot be applied results in a warning rather than a failure to connect,
+// since otherwise a bad setting could prevent the role from ever connecting to fix it.
+func (h *ConnectionHandler) applyRoleSetting(name, value string) (bool, error) {
+	if err := h.setParameter(name, value); err != nil {
+		return false, h.send(&pgproto3.NoticeResponse{
+			Severity: string(ErrorResponseSeverity_Warning),
+			Message:  fmt.Sprintf(`could not apply setting "%s": %s`, name, err.Error()),
+		})
+	}
+	return true, nil
 }
 
 // setParameter sets the session's value of the parameter, in the same way as set_config.
