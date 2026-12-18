@@ -83,7 +83,7 @@ func (t *RecordExpr) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	vals := make([]pgtypes.RecordValue, len(t.exprs))
 	allNull := true
 	for i, expr := range t.exprs {
-		val, err := expr.Eval(ctx, row)
+		val, err := pgtypes.EvalUnwrapped(ctx, expr, row)
 		if err != nil {
 			return nil, err
 		}

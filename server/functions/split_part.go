@@ -22,7 +22,6 @@ import (
 
 	"github.com/dolthub/doltgresql/server/functions/framework"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
-	"github.com/dolthub/doltgresql/utils"
 )
 
 // initSplitPart registers the functions to the catalog.
@@ -54,13 +53,14 @@ var split_part_text_text_int32 = framework.Function3{
 		} else {
 			parts = []string{strStr}
 		}
-		if int(utils.Abs(n.(int32))) > len(parts) {
+		// Widening before the arithmetic keeps the minimum int32 from overflowing.
+		partIdx := int64(n.(int32)) - 1
+		if n.(int32) < 0 {
+			partIdx = int64(len(parts)) + int64(n.(int32))
+		}
+		if partIdx < 0 || partIdx >= int64(len(parts)) {
 			return "", nil
 		}
-		if n.(int32) > 0 {
-			return parts[n.(int32)-1], nil
-		} else {
-			return parts[int32(len(parts))+n.(int32)], nil
-		}
+		return parts[partIdx], nil
 	},
 }

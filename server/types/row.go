@@ -81,8 +81,14 @@ func NewSetReturningFunctionRowIter(next func(ctx *sql.Context) (sql.Row, error)
 	}
 }
 
-// Next implements the interface sql.RowIter.
+// Next implements the interface sql.RowIter. It stops when the query is canceled, since a set-returning function such
+// as generate_series may produce rows without reading anything that would notice.
 func (s *SetReturningFunctionRowIter) Next(ctx *sql.Context) (sql.Row, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	default:
+	}
 	return s.next(ctx)
 }
 

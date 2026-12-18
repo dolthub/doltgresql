@@ -34,6 +34,7 @@ import (
 	"github.com/sirupsen/logrus"
 
 	psql "github.com/dolthub/doltgresql/postgres/parser/parser/sql"
+	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
 	"github.com/dolthub/doltgresql/server/ast"
 	"github.com/dolthub/doltgresql/server/backends"
 )
@@ -58,6 +59,9 @@ type ConnectionHandler struct {
 	pgBackend *backends.Backend
 	// sentTermination is whether the client has been sent the error that reports the connection's termination.
 	sentTermination bool
+	// admit, if set, adds the connection to the session manager by calling its argument, unless the server has begun
+	// shutting down. It returns whether the connection was added.
+	admit func(addConn func()) bool
 }
 
 // messageAction describes the connection-loop action after handling one frontend message.
@@ -99,21 +103,32 @@ var HandlePanics = true
 func init() {
 	if _, ok := os.LookupEnv(disablePanicHandlingEnvVar); ok {
 		HandlePanics = false
-	} else {
-		// This checks if the Go debugger is attached, so that we can disable panic catching automatically
-		pid := os.Getppid()
-		for pid != 0 {
-			p, err := ps.FindProcess(pid)
-			if err != nil || p == nil {
-				break
-			} else if strings.HasPrefix(p.Executable(), "dlv") {
-				HandlePanics = false
-				break
-			} else {
-				pid = p.PPid()
-			}
-		}
+	} else if hasDebuggerAncestor(os.Getppid(), ps.FindProcess) {
+		// Panics are not caught automatically when a Go debugger is attached.
+		HandlePanics = false
 	}
+}
+
+// hasDebuggerAncestor returns whether the process |pid|, or any of its ancestors, is the Go debugger.
+func hasDebuggerAncestor(pid int, findProcess func(pid int) (ps.Process, error)) bool {
+	// Windows reuses pids without updating the parent pid of orphaned processes, so the ancestry can contain a cycle.
+	visited := make(map[int]struct{})
+	for pid != 0 {
+		if _, ok := visited[pid]; ok {
+			return false
+		}
+		visited[pid] = struct{}{}
+
+		p, err := findProcess(pid)
+		if err != nil || p == nil {
+			return false
+		}
+		if strings.HasPrefix(p.Executable(), "dlv") {
+			return true
+		}
+		pid = p.PPid()
+	}
+	return false
 }
 
 // NewConnectionHandler returns a new ConnectionHandler for the connection provided
@@ -183,7 +198,26 @@ func (h *ConnectionHandler) HandleConnection() {
 			}
 		}()
 	}
-	h.doltgresHandler.NewConnection(h.mysqlConn)
+	startupMessage, err := h.receiveStartupMessage()
+	if err != nil || startupMessage == nil {
+		returnErr = err
+		return
+	}
+	if cancelRequest, ok := startupMessage.(*pgproto3.CancelRequest); ok {
+		// A CancelRequest arrives on a connection of its own, which is closed without a reply. It is not a client
+		// connection, so it is never added to the session manager.
+		backends.HandleCancelRequest(cancelRequest.ProcessID, cancelRequest.SecretKey)
+		return
+	}
+
+	if !h.newConnection() {
+		_ = h.send(&pgproto3.ErrorResponse{
+			Severity: string(ErrorResponseSeverity_Fatal),
+			Code:     pgcode.CannotConnectNow.String(),
+			Message:  "the database system is shutting down",
+		})
+		return
+	}
 	defer func() {
 		h.doltgresHandler.ConnectionClosed(h.mysqlConn)
 	}()
@@ -196,7 +230,7 @@ func (h *ConnectionHandler) HandleConnection() {
 		}()
 	}
 
-	if proceed, err := h.handleStartup(); err != nil || !proceed {
+	if proceed, err := h.handleStartup(startupMessage); err != nil || !proceed {
 		returnErr = err
 		return
 	}
@@ -214,6 +248,19 @@ func (h *ConnectionHandler) HandleConnection() {
 			break
 		}
 	}
+}
+
+// newConnection adds the connection to the session manager, unless the server has begun shutting down. Returns whether
+// the connection was added.
+func (h *ConnectionHandler) newConnection() bool {
+	addConn := func() {
+		h.doltgresHandler.NewConnection(h.mysqlConn)
+	}
+	if h.admit == nil {
+		addConn()
+		return true
+	}
+	return h.admit(addConn)
 }
 
 // Conn returns the underlying net.Conn for this connection.

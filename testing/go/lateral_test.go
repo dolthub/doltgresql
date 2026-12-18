@@ -197,3 +197,72 @@ ORDER BY sametable DESC, conname;`,
 		},
 	})
 }
+
+func TestRightJoinToSetReturningFunction(t *testing.T) {
+	RunScripts(t, []ScriptTest{
+		{
+			// https://github.com/dolthub/doltgresql/issues/4171
+			Name: "right join of a view or subquery to a set-returning function",
+			SetUpScript: []string{
+				`CREATE TABLE b (f1 BOOLEAN);`,
+				`CREATE VIEW v AS SELECT f1 AS vc0 FROM b;`,
+				`INSERT INTO b VALUES (FALSE);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT BOOL_AND(q0.vc0), BOOL_OR(q0.vc0) FROM (v AS q0 RIGHT JOIN GENERATE_SERIES(1, 2) AS q1(c0) ON TRUE);`,
+					Expected: []sql.Row{{"f", "f"}},
+				},
+				{
+					Query:    `SELECT * FROM (v AS q0 RIGHT JOIN GENERATE_SERIES(1, 2) AS q1(c0) ON TRUE) ORDER BY c0;`,
+					Expected: []sql.Row{{"f", 1}, {"f", 2}},
+				},
+				{
+					Query:    `SELECT q0.n, q1.c0 FROM (SELECT 7 AS n) AS q0 RIGHT JOIN GENERATE_SERIES(1, 2) AS q1(c0) ON q0.n = q1.c0 + 5 ORDER BY q1.c0;`,
+					Expected: []sql.Row{{nil, 1}, {7, 2}},
+				},
+			},
+		},
+	})
+}
+
+func TestLateralSubqueryWithNotExists(t *testing.T) {
+	RunScripts(t, []ScriptTest{
+		{
+			// https://github.com/dolthub/doltgresql/issues/4170
+			Name: "lateral subquery projecting outer columns with NOT EXISTS",
+			SetUpScript: []string{
+				`CREATE TABLE t0 (id INT PRIMARY KEY);`,
+				`CREATE TABLE t1 (id INT PRIMARY KEY, v TEXT);`,
+				`INSERT INTO t1 VALUES (1, 'one'), (2, 'two');`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: `SELECT q0.val0, (q2.val_filtered - 0)
+FROM ((SELECT 0 AS val0) AS q0(val0)
+  LEFT JOIN (SELECT 5 AS val) AS q1(val) ON TRUE)
+  LEFT JOIN LATERAL (
+    SELECT q1.val AS val_filtered WHERE NOT EXISTS (SELECT 1 FROM t0)
+  ) AS q2(val_filtered) ON TRUE;`,
+					Expected: []sql.Row{{0, 5}},
+				},
+				{
+					Query:    `SELECT t1.id, q.a, q.b FROM t1 LEFT JOIN LATERAL (SELECT t1.v AS a, t1.id + 10 AS b WHERE NOT EXISTS (SELECT 1 FROM t0)) AS q ON TRUE ORDER BY t1.id;`,
+					Expected: []sql.Row{{1, "one", 11}, {2, "two", 12}},
+				},
+				{
+					Query:    `INSERT INTO t0 VALUES (1);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT t1.id, q.a, q.b FROM t1 LEFT JOIN LATERAL (SELECT t1.v AS a, t1.id + 10 AS b WHERE NOT EXISTS (SELECT 1 FROM t0)) AS q ON TRUE ORDER BY t1.id;`,
+					Expected: []sql.Row{{1, nil, nil}, {2, nil, nil}},
+				},
+				{
+					Query:    `SELECT t1.id, q.a FROM t1 LEFT JOIN LATERAL (SELECT t1.v AS a WHERE NOT EXISTS (SELECT 1 FROM t0 WHERE t0.id = t1.id)) AS q ON TRUE ORDER BY t1.id;`,
+					Expected: []sql.Row{{1, nil}, {2, "two"}},
+				},
+			},
+		},
+	})
+}

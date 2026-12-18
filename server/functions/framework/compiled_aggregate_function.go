@@ -211,9 +211,14 @@ func EvalAggregateArgument(ctx *sql.Context, expr sql.Expression, row sql.Row) (
 		expr = resolved.child
 	}
 	if distinct, ok := expr.(*expression.DistinctExpression); ok {
-		return distinct.EvalDistinct(ctx, row)
+		value, include, err := distinct.EvalDistinct(ctx, row)
+		if err != nil {
+			return nil, false, err
+		}
+		value, err = pgtypes.UnwrapExtended(ctx, value)
+		return value, include, err
 	}
-	value, err := expr.Eval(ctx, row)
+	value, err := pgtypes.EvalUnwrapped(ctx, expr, row)
 	return value, true, err
 }
 

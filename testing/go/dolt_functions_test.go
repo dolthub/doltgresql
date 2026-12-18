@@ -3912,5 +3912,30 @@ func TestDoltFunctionSmokeTests(t *testing.T) {
 				},
 			},
 		},
+		{
+			Name: "dolt built-in function resolution and schema qualification",
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:            "SELECT dolt_version();",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:       "SELECT public.dolt_version();",
+					ExpectedErr: "function: 'dolt_version' not found",
+				},
+				{
+					Query:    "CREATE FUNCTION public.dolt_version() RETURNS TEXT AS $$ SELECT 'custom'; $$ LANGUAGE sql;",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    "SELECT public.dolt_version();",
+					Expected: []sql.Row{{"custom"}},
+				},
+				{
+					Query:       "SELECT nonexistent_fn();",
+					ExpectedErr: "function: 'nonexistent_fn' not found",
+				},
+			},
+		},
 	})
 }

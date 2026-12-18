@@ -90,30 +90,30 @@ func nodeExplain(ctx *Context, node *tree.Explain) (vitess.Statement, error) {
 		}, nil
 	}
 
+	var explainedStmt vitess.Statement
+	var err error
 	switch stmt := node.Statement.(type) {
 	case *tree.Select:
-		selectStmt, err := nodeSelect(ctx, stmt)
-		if err != nil {
-			return nil, err
-		}
-
-		return &vitess.Explain{
-			ExplainFormat: vitess.TreeStr,
-			Analyze:       node.Flags[tree.ExplainFlagAnalyze],
-			Statement:     selectStmt,
-		}, nil
+		explainedStmt, err = nodeSelect(ctx, stmt)
 	case *tree.Insert, *tree.Update, *tree.Delete:
-		innerStmt, err := convertStatement(ctx, stmt)
-		if err != nil {
-			return nil, err
+		explainedStmt, err = convertStatement(ctx, stmt)
+	case *tree.CreateTable:
+		if stmt.AsSource == nil {
+			return nil, errors.Errorf("This EXPLAIN syntax is not yet supported")
 		}
 
-		return &vitess.Explain{
-			ExplainFormat: vitess.TreeStr,
-			Analyze:       node.Flags[tree.ExplainFlagAnalyze],
-			Statement:     innerStmt,
-		}, nil
+		explainedStmt, err = nodeCreateTable(ctx, stmt)
+	default:
+		return nil, errors.Errorf("This EXPLAIN syntax is not yet supported")
 	}
 
-	return nil, errors.Errorf("This EXPLAIN syntax is not yet supported")
+	if err != nil {
+		return nil, err
+	}
+
+	return &vitess.Explain{
+		ExplainFormat: vitess.TreeStr,
+		Analyze:       node.Flags[tree.ExplainFlagAnalyze],
+		Statement:     explainedStmt,
+	}, nil
 }

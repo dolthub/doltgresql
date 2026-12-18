@@ -44,4 +44,4 @@ jobs:
     - name: Test (Windows)
       if: ${{ matrix.platform == 'windows-latest' }}
       shell: msys2 {0}
-      run: go.exe test --timeout=20m $(go.exe list ./testing/go/enginetest)
+      run: go.exe test -count=1 --timeout=20m $(go.exe list ./testing/go/enginetest)

@@ -176,7 +176,7 @@ func (rs *RoleSettings) deserialize(version uint32, reader *utils.Reader) {
 	switch version {
 	case 0, 1, 2:
 		// Role settings did not exist in these versions
-	case 3:
+	case 3, 4:
 		keyCount := reader.Uint64()
 		for keyIdx := uint64(0); keyIdx < keyCount; keyIdx++ {
 			key := RoleSettingKey{Role: RoleID(reader.Uint64()), Database: reader.String()}

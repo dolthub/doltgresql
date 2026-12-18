@@ -42,7 +42,6 @@ var _ sql.AggregateCallResolver = (*FunctionProvider)(nil)
 // the search path, where pg_catalog, and so the built-in functions, come first unless the path places pg_catalog later.
 // An overload hides any with the same parameter types in a schema later on the path.
 func (fp *FunctionProvider) overloads(ctx *sql.Context, schema, name string) (overloadTree *Overloads, hasAggregate bool, ok bool) {
-	// TODO: this should be configurable from within Dolt, rather than set on an external variable
 	if !core.IsContextValid(ctx) {
 		return nil, false, false
 	}

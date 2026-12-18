@@ -91,14 +91,14 @@ func TestEffectiveRoleAuthorizationAndDoltPrincipal(t *testing.T) {
 		SetRole(ordinary)
 	})
 
-	key := TablePrivilegeKey{Role: ordinary.ID(), Table: doltdb.TableName{Name: "records", Schema: "public"}}
+	key := TablePrivilegeKey{Role: ordinary.ID(), Database: "postgres", Table: doltdb.TableName{Name: "records", Schema: "public"}}
 	LockRead(func() {
 		if HasTablePrivilege(key, Privilege_SELECT) {
 			t.Error("ordinary role inherited superuser bypass through membership")
 		}
 	})
 	LockWrite(func() {
-		AddTablePrivilege(TablePrivilegeKey{Role: privileged.ID(), Table: key.Table}, GrantedPrivilege{Privilege: Privilege_SELECT, GrantedBy: login.ID()}, false)
+		AddTablePrivilege(TablePrivilegeKey{Role: privileged.ID(), Database: key.Database, Table: key.Table}, GrantedPrivilege{Privilege: Privilege_SELECT, GrantedBy: login.ID()}, false)
 	})
 	LockRead(func() {
 		if !HasTablePrivilege(key, Privilege_SELECT) {

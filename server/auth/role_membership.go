@@ -103,6 +103,12 @@ func InheritsPrivileges(effectiveRole, targetRole RoleID) bool {
 	return membershipPath(effectiveRole, targetRole, true)
 }
 
+// HasPrivsOfRole mirrors Postgres's has_privs_of_role: |role| is a superuser, or it inherits the privileges of
+// |target|, which includes being |target|. The caller must hold the auth lock.
+func HasPrivsOfRole(role Role, target RoleID) bool {
+	return role.IsSuperUser || InheritsPrivileges(role.ID(), target)
+}
+
 // CanAdministerRole requires an ADMIN grant on the target, reached from the
 // actor through inherited memberships. It is distinct from SET authority.
 // The caller must hold the auth lock.
@@ -271,7 +277,7 @@ func (membership *RoleMembership) serialize(writer *utils.Writer) {
 func (membership *RoleMembership) deserialize(version uint32, reader *utils.Reader) {
 	membership.Data = make(map[RoleID]map[RoleID]RoleMembershipValue)
 	switch version {
-	case 0, 1, 2, 3:
+	case 0, 1, 2, 3, 4:
 		// Read the total number of members
 		memberCount := reader.Uint64()
 		for memberIdx := uint64(0); memberIdx < memberCount; memberIdx++ {

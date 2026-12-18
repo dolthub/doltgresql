@@ -55,11 +55,11 @@ func (n *IsDistinctFrom) Children() []sql.Expression {
 
 // Eval implements the sql.Expression interface.
 func (n *IsDistinctFrom) Eval(ctx *sql.Context, row sql.Row) (any, error) {
-	left, err := n.leftExpr.Eval(ctx, row)
+	left, err := pgtypes.EvalUnwrapped(ctx, n.leftExpr, row)
 	if err != nil {
 		return nil, err
 	}
-	right, err := n.rightExpr.Eval(ctx, row)
+	right, err := pgtypes.EvalUnwrapped(ctx, n.rightExpr, row)
 	if err != nil {
 		return nil, err
 	}

@@ -254,7 +254,7 @@ func (c *CreateSequence) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, erro
 		}
 	}
 	err = applyDefaultPrivilegesForNewObject(ctx, func(owner auth.RoleID) bool {
-		return auth.ApplyDefaultPrivilegesForNewSequence(owner, c.sequence.Id.SchemaName(), c.sequence.Id.SequenceName())
+		return auth.ApplyDefaultPrivilegesForNewSequence(owner, ctx.GetCurrentDatabase(), c.sequence.Id.SchemaName(), c.sequence.Id.SequenceName())
 	})
 	if err != nil {
 		return nil, err

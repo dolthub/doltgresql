@@ -18,8 +18,10 @@ import (
 	"strings"
 
 	"github.com/cockroachdb/errors"
+	"github.com/dolthub/go-mysql-server/sql"
 
 	"github.com/dolthub/doltgresql/core/casts"
+	"github.com/dolthub/doltgresql/core/id"
 	"github.com/dolthub/doltgresql/core/procedures"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
@@ -165,6 +167,41 @@ func (o *Overloads) ExactMatchForTypes(types ...*pgtypes.DoltgresType) (Function
 	key := keyForParamTypes(types)
 	fn, ok := o.ByParamType[key]
 	return fn, ok
+}
+
+// BestMatchesForCallOrder returns the indexes of the functions that best match the given arguments, for calls where each
+// function may receive the arguments in a different order. For every function, callOrderTypes holds the type of the
+// parameter that receives each argument. Parameters that do not receive an argument are not considered. An empty result
+// means that no function accepts the arguments, while multiple results mean that the call is ambiguous.
+func BestMatchesForCallOrder(ctx *sql.Context, name string, args []sql.Expression, functions []FunctionInterface, callOrderTypes [][]*pgtypes.DoltgresType) ([]int, error) {
+	c := &CompiledFunction{Name: name, Arguments: args}
+	argTypes, err := c.analyzeParameters(ctx)
+	if err != nil {
+		return nil, err
+	}
+	overloads := make([]Overload, len(functions))
+	functionIdxs := make(map[id.Id]int, len(functions))
+	for i, function := range functions {
+		overloads[i] = Overload{
+			function:   function,
+			paramTypes: callOrderTypes[i],
+			argTypes:   callOrderTypes[i],
+			variadic:   -1,
+		}
+		functionIdxs[function.InternalID()] = i
+	}
+	// Postgres does not count `unknown` arguments as exact matches for any type. This matters for OUT parameters, as their
+	// placeholders are usually an untyped NULL, which should not favor overloads that output text.
+	// TODO: function and operator resolution should do the same
+	matches, err := c.bestOverloads(ctx, argTypes, overloads, false)
+	if err != nil {
+		return nil, err
+	}
+	matchIdxs := make([]int, len(matches))
+	for i, match := range matches {
+		matchIdxs[i] = functionIdxs[match.Function().InternalID()]
+	}
+	return matchIdxs, nil
 }
 
 // Overload is a single overload of a given function, used during evaluation to match the arguments provided

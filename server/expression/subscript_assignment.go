@@ -86,7 +86,7 @@ func (s SubscriptAssignment) WithResolvedChildren(ctx context.Context, children 
 // Eval implements sql.Expression.
 func (s SubscriptAssignment) Eval(ctx *sql.Context, row sql.Row) (any, error) {
 	// Evaluate the original array first, then cast the replacement to its element or slice type.
-	value, err := s.Child.Eval(ctx, row)
+	value, err := types.EvalUnwrapped(ctx, s.Child, row)
 	if err != nil {
 		return nil, err
 	}

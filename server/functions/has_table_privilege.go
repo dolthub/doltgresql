@@ -186,7 +186,7 @@ func hasRelationPrivilege(ctx *sql.Context, user, target, privilege any, privile
 	var result bool
 	auth.LockRead(func() {
 		for _, req := range requested {
-			if relationPrivilegeHeld(actor, kind, schemaName, relationName, req) {
+			if relationPrivilegeHeld(actor, kind, auth.NormalizeDatabaseName(ctx.GetCurrentDatabase()), schemaName, relationName, req) {
 				result = true
 				return
 			}
@@ -253,7 +253,7 @@ func resolvePrivilegeRelation(ctx *sql.Context, relation id.Id) (kind relationKi
 
 // relationPrivilegeHeld returns whether the role holds the requested privilege on the relation. The caller must hold
 // the auth lock.
-func relationPrivilegeHeld(actor auth.Role, kind relationKind, schemaName, relationName string, req requestedPrivilege) bool {
+func relationPrivilegeHeld(actor auth.Role, kind relationKind, database, schemaName, relationName string, req requestedPrivilege) bool {
 	if actor.IsSuperUser {
 		return true
 	}
@@ -261,9 +261,9 @@ func relationPrivilegeHeld(actor auth.Role, kind relationKind, schemaName, relat
 	switch kind {
 	case relationKind_Table:
 		if req.withGrantOption {
-			return auth.RoleHasTablePrivilegeGrantOption(actor.ID(), schemaName, relationName, req.privilege)
+			return auth.RoleHasTablePrivilegeGrantOption(actor.ID(), database, schemaName, relationName, req.privilege)
 		}
-		return auth.RoleHasTablePrivilege(actor.ID(), schemaName, relationName, req.privilege)
+		return auth.RoleHasTablePrivilege(actor.ID(), database, schemaName, relationName, req.privilege)
 	case relationKind_Sequence:
 		// Of the table privileges, only SELECT and UPDATE apply to sequences. Only privileges granted with GRANT ... ON
 		// SEQUENCE are found here: GRANT ... ON <sequence> without the SEQUENCE keyword is recorded as a table
@@ -272,9 +272,9 @@ func relationPrivilegeHeld(actor auth.Role, kind relationKind, schemaName, relat
 			return false
 		}
 		if req.withGrantOption {
-			return auth.RoleHasSequencePrivilegeGrantOption(actor.ID(), schemaName, relationName, req.privilege)
+			return auth.RoleHasSequencePrivilegeGrantOption(actor.ID(), database, schemaName, relationName, req.privilege)
 		}
-		return auth.RoleHasSequencePrivilege(actor.ID(), schemaName, relationName, req.privilege)
+		return auth.RoleHasSequencePrivilege(actor.ID(), database, schemaName, relationName, req.privilege)
 	default:
 		// Indexes do not have privileges of their own, and Doltgres does not track relation ownership, so only
 		// superusers hold privileges on them.

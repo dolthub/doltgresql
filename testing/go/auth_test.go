@@ -1872,10 +1872,10 @@ func TestDropRoleCleansPersistedAuthorizationReferences(t *testing.T) {
 	postgres := auth.GetRole("postgres")
 	postgresGrant := auth.GrantedPrivilege{Privilege: auth.Privilege_SELECT, GrantedBy: postgres.ID()}
 	databaseKey := auth.DatabasePrivilegeKey{Role: dropped.ID(), Name: "database"}
-	schemaKey := auth.SchemaPrivilegeKey{Role: dropped.ID(), Schema: "schema"}
-	tableKey := auth.TablePrivilegeKey{Role: dropped.ID(), Table: doltdb.TableName{Schema: "schema", Name: "table"}}
-	sequenceKey := auth.SequencePrivilegeKey{Role: dropped.ID(), Schema: "schema", Name: "sequence"}
-	routineKey := auth.RoutinePrivilegeKey{Role: dropped.ID(), Schema: "schema", Name: "routine"}
+	schemaKey := auth.SchemaPrivilegeKey{Role: dropped.ID(), Database: "db", Schema: "schema"}
+	tableKey := auth.TablePrivilegeKey{Role: dropped.ID(), Database: "db", Table: doltdb.TableName{Schema: "schema", Name: "table"}}
+	sequenceKey := auth.SequencePrivilegeKey{Role: dropped.ID(), Database: "db", Schema: "schema", Name: "sequence"}
+	routineKey := auth.RoutinePrivilegeKey{Role: dropped.ID(), Database: "db", Schema: "schema", Name: "routine"}
 	auth.AddDatabasePrivilege(databaseKey, postgresGrant, false)
 	auth.AddSchemaPrivilege(schemaKey, postgresGrant, false)
 	auth.AddTablePrivilege(tableKey, postgresGrant, false)
@@ -1883,10 +1883,10 @@ func TestDropRoleCleansPersistedAuthorizationReferences(t *testing.T) {
 	auth.AddRoutinePrivilege(routineKey, postgresGrant, false)
 
 	survivorDatabaseKey := auth.DatabasePrivilegeKey{Role: survivor.ID(), Name: "granted_database"}
-	survivorSchemaKey := auth.SchemaPrivilegeKey{Role: survivor.ID(), Schema: "granted_schema"}
-	survivorTableKey := auth.TablePrivilegeKey{Role: survivor.ID(), Table: doltdb.TableName{Schema: "schema", Name: "granted_table"}}
-	survivorSequenceKey := auth.SequencePrivilegeKey{Role: survivor.ID(), Schema: "schema", Name: "granted_sequence"}
-	survivorRoutineKey := auth.RoutinePrivilegeKey{Role: survivor.ID(), Schema: "schema", Name: "granted_routine"}
+	survivorSchemaKey := auth.SchemaPrivilegeKey{Role: survivor.ID(), Database: "db", Schema: "granted_schema"}
+	survivorTableKey := auth.TablePrivilegeKey{Role: survivor.ID(), Database: "db", Table: doltdb.TableName{Schema: "schema", Name: "granted_table"}}
+	survivorSequenceKey := auth.SequencePrivilegeKey{Role: survivor.ID(), Database: "db", Schema: "schema", Name: "granted_sequence"}
+	survivorRoutineKey := auth.RoutinePrivilegeKey{Role: survivor.ID(), Database: "db", Schema: "schema", Name: "granted_routine"}
 	mixedDatabaseKey := auth.DatabasePrivilegeKey{Role: survivor.ID(), Name: "mixed_database"}
 	auth.AddDatabasePrivilege(survivorDatabaseKey, droppedGrant, false)
 	auth.AddSchemaPrivilege(survivorSchemaKey, droppedGrant, false)

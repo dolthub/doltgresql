@@ -64,7 +64,7 @@ func (expr *ColumnAccess) Children() []sql.Expression {
 
 // Eval implements the sql.Expression interface.
 func (expr *ColumnAccess) Eval(ctx *sql.Context, row sql.Row) (any, error) {
-	field, err := expr.child.Eval(ctx, row)
+	field, err := pgtypes.EvalUnwrapped(ctx, expr.child, row)
 	if err != nil {
 		return nil, err
 	}

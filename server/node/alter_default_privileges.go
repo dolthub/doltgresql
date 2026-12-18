@@ -127,8 +127,10 @@ func (n *AlterDefaultPrivileges) execute(ctx *sql.Context) error {
 	}
 	for _, ownerRole := range ownerRoles {
 		for _, schema := range schemas {
+			// As in Postgres, default privileges apply only to objects created in the current database
 			key := auth.DefaultPrivilegeKey{
 				OwnerRole:  ownerRole.ID(),
+				Database:   ctx.GetCurrentDatabase(),
 				Schema:     schema,
 				ObjectType: n.ObjectType,
 			}

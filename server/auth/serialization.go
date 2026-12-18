@@ -40,7 +40,7 @@ func PersistChanges(ctx *sql.Context, rsc *doltdb.ReplicationStatusController) e
 func (db *Database) serialize() []byte {
 	writer := utils.NewWriter(16384)
 	// Write the version
-	writer.Uint32(3)
+	writer.Uint32(4)
 	// Write the roles
 	writer.Uint32(uint32(len(db.rolesByID)))
 	for _, role := range db.rolesByID {
@@ -82,6 +82,8 @@ func (db *Database) deserialize(data []byte) error {
 		err = db.deserializeV2(reader)
 	case 3:
 		err = db.deserializeV3(reader)
+	case 4:
+		err = db.deserializeV4(reader)
 	default:
 		return errors.Errorf("Authorization database format %d is not supported, please upgrade Doltgres", version)
 	}
@@ -296,5 +298,36 @@ func (db *Database) deserializeV3(reader *utils.Reader) error {
 	db.defaultPrivileges.deserialize(3, reader)
 	// Read the role settings
 	db.roleSettings.deserialize(3, reader)
+	return nil
+}
+
+// deserializeV4 creates a Database from a byte slice. Expects a reader that has already read the version.
+func (db *Database) deserializeV4(reader *utils.Reader) error {
+	// Read the roles
+	clear(db.rolesByName)
+	clear(db.rolesByID)
+	roleCount := reader.Uint32()
+	for i := uint32(0); i < roleCount; i++ {
+		r := Role{}
+		r.deserialize(4, reader)
+		db.rolesByName[r.Name] = r.id
+		db.rolesByID[r.id] = r
+	}
+	// Read the database privileges
+	db.databasePrivileges.deserialize(4, reader)
+	// Read the schema privileges
+	db.schemaPrivileges.deserialize(4, reader)
+	// Read the table privileges
+	db.tablePrivileges.deserialize(4, reader)
+	// Read the sequence privileges
+	db.sequencePrivileges.deserialize(4, reader)
+	// Read the routine privileges
+	db.routinePrivileges.deserialize(4, reader)
+	// Read the role membership
+	db.roleMembership.deserialize(4, reader)
+	// Read the default privileges
+	db.defaultPrivileges.deserialize(4, reader)
+	// Read the role settings
+	db.roleSettings.deserialize(4, reader)
 	return nil
 }
