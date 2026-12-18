@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dolthub/doltgresql/core"
+	"github.com/dolthub/doltgresql/postgres/parser/duration"
 	"github.com/dolthub/doltgresql/postgres/parser/pgdate"
 	"github.com/dolthub/doltgresql/server/config"
 	"github.com/dolthub/doltgresql/server/settings"
@@ -48,6 +49,7 @@ func newOutputConfigTest(t *testing.T) *outputConfigTest {
 	// The defaults depend on the machine (TimeZone) and on how the tests are run, so the test starts from known values.
 	test.set("TimeZone", "UTC", false)
 	test.set("DateStyle", "ISO, MDY", false)
+	test.set("IntervalStyle", "postgres", false)
 	test.set("xmloption", "content", false)
 	test.set("search_path", "\"$user\", public", false)
 	test.lifecycle = sess.DoltgresSessObj.(dsess.DoltgresTransactionLifecycle)
@@ -125,6 +127,10 @@ func TestOutputConfigIsCachedAndImmutable(t *testing.T) {
 	require.Equal(t, [3]pgdate.ParseMode{pgdate.ParseModeDMY, pgdate.ParseModeMDY, pgdate.ParseModeYMD}, o.config().DateInputOrder())
 	require.Equal(t, DateStyleISO, second.DateStyle())
 
+	o.set("IntervalStyle", "iso_8601", false)
+	require.Equal(t, duration.IntervalStyleISO8601, o.config().IntervalStyle())
+	require.Equal(t, duration.IntervalStylePostgres, second.IntervalStyle())
+
 	o.set("xmloption", "document", false)
 	document, err := o.config().XmlOptionIsDocument()
 	require.NoError(t, err)
@@ -176,9 +182,12 @@ func TestOutputConfigSetLocal(t *testing.T) {
 	// SET LOCAL lasts until COMMIT.
 	o.lifecycle.DoltgresTransactionStarted()
 	o.set("TimeZone", "Asia/Tokyo", true)
+	o.set("IntervalStyle", "sql_standard", true)
 	require.Equal(t, "Asia/Tokyo", o.timeZone())
+	require.Equal(t, duration.IntervalStyleSQLStandard, o.config().IntervalStyle())
 	o.lifecycle.DoltgresTransactionCommitted()
 	require.Equal(t, "America/New_York", o.timeZone())
+	require.Equal(t, duration.IntervalStylePostgres, o.config().IntervalStyle())
 
 	// SET LOCAL lasts until ROLLBACK.
 	o.lifecycle.DoltgresTransactionStarted()
@@ -254,9 +263,11 @@ func TestOutputConfigReset(t *testing.T) {
 	require.Equal(t, DateStyleISO, o.config().DateStyle())
 
 	o.set("DateStyle", "SQL", false)
+	o.set("IntervalStyle", "postgres_verbose", false)
 	o.set("xmloption", "document", false)
 	o.resetAll()
 	require.Equal(t, DateStyleISO, o.config().DateStyle())
+	require.Equal(t, duration.IntervalStylePostgres, o.config().IntervalStyle())
 	document, err := o.config().XmlOptionIsDocument()
 	require.NoError(t, err)
 	require.False(t, document)
@@ -268,9 +279,11 @@ func TestOutputConfigRollbackToSavepoint(t *testing.T) {
 	o.set("TimeZone", "Asia/Kolkata", false)
 	o.lifecycle.DoltgresSavepointCreated("sp")
 	o.set("TimeZone", "Asia/Tokyo", false)
+	o.set("IntervalStyle", "iso_8601", true)
 	require.Equal(t, "Asia/Tokyo", o.timeZone())
 	o.lifecycle.DoltgresSavepointRolledBack("sp")
 	require.Equal(t, "Asia/Kolkata", o.timeZone())
+	require.Equal(t, duration.IntervalStylePostgres, o.config().IntervalStyle())
 
 	// The savepoint is kept after a rollback to it, so it can be rolled back to again.
 	o.set("TimeZone", "Europe/London", true)

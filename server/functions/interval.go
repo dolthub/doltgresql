@@ -20,6 +20,7 @@ import (
 
 	"github.com/dolthub/doltgresql/utils"
 
+	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/postgres/parser/duration"
 	"github.com/dolthub/doltgresql/postgres/parser/sem/tree"
 	"github.com/dolthub/doltgresql/server/functions/framework"
@@ -65,7 +66,11 @@ var interval_out = framework.Function1{
 	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Interval},
 	Strict:     true,
 	Callable: func(ctx *sql.Context, t [2]*pgtypes.DoltgresType, val any) (any, error) {
-		return val.(duration.Duration).String(), nil
+		cfg, err := core.GetOutputConfig(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return val.(duration.Duration).StringWithStyle(cfg.IntervalStyle()), nil
 	},
 }
 

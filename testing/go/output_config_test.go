@@ -20,14 +20,14 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 )
 
-// TestOutputConfig checks that the text output of date and time values, and of regclass, follows the session
+// TestOutputConfig checks that the text output of date, time and interval values, and of regclass, follows the session
 // settings that control it as they change within a session and within a transaction. The session caches those
 // settings in an OutputConfig, so these tests check that every way a setting can change replaces the cached copy. The
 // expected values are the output of PostgreSQL 16 for the same statements.
 func TestOutputConfig(t *testing.T) {
 	RunScripts(t, []ScriptTest{
 		{
-			Name: "output follows TimeZone and DateStyle changed mid-session",
+			Name: "output follows TimeZone, DateStyle and IntervalStyle changed mid-session",
 			SetUpScript: []string{
 				"CREATE TABLE t (id int primary key, tstz timestamptz, ts timestamp, d date, iv interval)",
 				"SET TimeZone = 'UTC'",
@@ -115,6 +115,38 @@ func TestOutputConfig(t *testing.T) {
 					Query:    "SELECT '03/04/2024'::date::text",
 					Expected: []sql.Row{{"2024-03-04"}},
 				},
+				{
+					Query:            "SET IntervalStyle = 'postgres_verbose'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT iv::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"@ 1 year 2 mons 3 days 4 hours 5 mins 6.5 secs"}, {"@ 1 day -2 hours ago"}, {"@ 1 year 2 mons ago"}},
+				},
+				{
+					Query:            "SET IntervalStyle = 'sql_standard'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT iv::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"+1-2 +3 +4:05:06.5"}, {"+0-0 -1 +2:00:00"}, {"-1-2"}},
+				},
+				{
+					Query:            "SET IntervalStyle = 'iso_8601'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT iv::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"P1Y2M3DT4H5M6.5S"}, {"P-1DT2H"}, {"P-1Y-2M"}},
+				},
+				{
+					Query:            "SET IntervalStyle = 'postgres'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT iv::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"1 year 2 mons 3 days 04:05:06.5"}, {"-1 days +02:00:00"}, {"-1 years -2 mons"}},
+				},
 			},
 		},
 		{
@@ -143,6 +175,14 @@ func TestOutputConfig(t *testing.T) {
 					Expected: []sql.Row{{"2024-01-15 21:34:56.789+09"}, {"2024-07-05 08:00:00+09"}, {"2025-01-01 08:59:59.999999+09"}},
 				},
 				{
+					Query:            "SET LOCAL IntervalStyle = 'iso_8601'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT iv::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"P1Y2M3DT4H5M6.5S"}, {"P-1DT2H"}, {"P-1Y-2M"}},
+				},
+				{
 					Query:            "SAVEPOINT sp",
 					SkipResultsCheck: true,
 				},
@@ -167,16 +207,16 @@ func TestOutputConfig(t *testing.T) {
 					SkipResultsCheck: true,
 				},
 				{
-					Query:    "SELECT tstz::text, d::text FROM t ORDER BY id",
-					Expected: []sql.Row{{"2024-01-15 21:34:56.789+09", "2024-01-15"}, {"2024-07-05 08:00:00+09", "2000-02-29"}, {"2025-01-01 08:59:59.999999+09", "2024-12-31"}},
+					Query:    "SELECT tstz::text, d::text, iv::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 21:34:56.789+09", "2024-01-15", "P1Y2M3DT4H5M6.5S"}, {"2024-07-05 08:00:00+09", "2000-02-29", "P-1DT2H"}, {"2025-01-01 08:59:59.999999+09", "2024-12-31", "P-1Y-2M"}},
 				},
 				{
 					Query:            "COMMIT",
 					SkipResultsCheck: true,
 				},
 				{
-					Query:    "SELECT tstz::text FROM t ORDER BY id",
-					Expected: []sql.Row{{"2024-01-15 12:34:56.789+00"}, {"2024-07-04 23:00:00+00"}, {"2024-12-31 23:59:59.999999+00"}},
+					Query:    "SELECT tstz::text, iv::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 12:34:56.789+00", "1 year 2 mons 3 days 04:05:06.5"}, {"2024-07-04 23:00:00+00", "-1 days +02:00:00"}, {"2024-12-31 23:59:59.999999+00", "-1 years -2 mons"}},
 				},
 				{
 					Query:            "BEGIN",
@@ -187,16 +227,20 @@ func TestOutputConfig(t *testing.T) {
 					SkipResultsCheck: true,
 				},
 				{
-					Query:    "SELECT tstz::text FROM t ORDER BY id",
-					Expected: []sql.Row{{"2024-01-15 07:34:56.789-05"}, {"2024-07-04 19:00:00-04"}, {"2024-12-31 18:59:59.999999-05"}},
+					Query:            "SET IntervalStyle = 'sql_standard'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT tstz::text, iv::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 07:34:56.789-05", "+1-2 +3 +4:05:06.5"}, {"2024-07-04 19:00:00-04", "+0-0 -1 +2:00:00"}, {"2024-12-31 18:59:59.999999-05", "-1-2"}},
 				},
 				{
 					Query:            "ROLLBACK",
 					SkipResultsCheck: true,
 				},
 				{
-					Query:    "SELECT tstz::text FROM t ORDER BY id",
-					Expected: []sql.Row{{"2024-01-15 12:34:56.789+00"}, {"2024-07-04 23:00:00+00"}, {"2024-12-31 23:59:59.999999+00"}},
+					Query:    "SELECT tstz::text, iv::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 12:34:56.789+00", "1 year 2 mons 3 days 04:05:06.5"}, {"2024-07-04 23:00:00+00", "-1 days +02:00:00"}, {"2024-12-31 23:59:59.999999+00", "-1 years -2 mons"}},
 				},
 				{
 					Query:            "BEGIN",
@@ -207,7 +251,7 @@ func TestOutputConfig(t *testing.T) {
 					SkipResultsCheck: true,
 				},
 				{
-					Query:            "SET LOCAL DateStyle = 'German'",
+					Query:            "SET LOCAL IntervalStyle = 'postgres_verbose'",
 					SkipResultsCheck: true,
 				},
 				{
@@ -215,8 +259,8 @@ func TestOutputConfig(t *testing.T) {
 					SkipResultsCheck: true,
 				},
 				{
-					Query:    "SELECT tstz::text, d::text FROM t ORDER BY id",
-					Expected: []sql.Row{{"2024-01-15 07:34:56.789-05", "2024-01-15"}, {"2024-07-04 19:00:00-04", "2000-02-29"}, {"2024-12-31 18:59:59.999999-05", "2024-12-31"}},
+					Query:    "SELECT tstz::text, iv::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 07:34:56.789-05", "1 year 2 mons 3 days 04:05:06.5"}, {"2024-07-04 19:00:00-04", "-1 days +02:00:00"}, {"2024-12-31 18:59:59.999999-05", "-1 years -2 mons"}},
 				},
 			},
 		},
@@ -242,20 +286,32 @@ func TestOutputConfig(t *testing.T) {
 					SkipResultsCheck: true,
 				},
 				{
+					Query:    "SELECT set_config('IntervalStyle', 'postgres_verbose', true)",
+					Expected: []sql.Row{{"postgres_verbose"}},
+				},
+				{
 					Query:    "SELECT set_config('TimeZone', 'Europe/London', true)",
 					Expected: []sql.Row{{"Europe/London"}},
 				},
 				{
-					Query:    "SELECT tstz::text FROM t ORDER BY id",
-					Expected: []sql.Row{{"2024-01-15 12:34:56.789+00"}, {"2024-07-05 00:00:00+01"}, {"2024-12-31 23:59:59.999999+00"}},
+					Query:    "SELECT tstz::text, iv::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 12:34:56.789+00", "@ 1 year 2 mons 3 days 4 hours 5 mins 6.5 secs"}, {"2024-07-05 00:00:00+01", "@ 1 day -2 hours ago"}, {"2024-12-31 23:59:59.999999+00", "@ 1 year 2 mons ago"}},
 				},
 				{
 					Query:            "COMMIT",
 					SkipResultsCheck: true,
 				},
 				{
-					Query:    "SELECT tstz::text FROM t ORDER BY id",
-					Expected: []sql.Row{{"2024-01-15 21:34:56.789+09"}, {"2024-07-05 08:00:00+09"}, {"2025-01-01 08:59:59.999999+09"}},
+					Query:    "SELECT tstz::text, iv::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15 21:34:56.789+09", "1 year 2 mons 3 days 04:05:06.5"}, {"2024-07-05 08:00:00+09", "-1 days +02:00:00"}, {"2025-01-01 08:59:59.999999+09", "-1 years -2 mons"}},
+				},
+				{
+					Query:    "SELECT set_config('IntervalStyle', s, false) AS style, i::text FROM (VALUES ('iso_8601', interval '1 day 01:00:00'), ('sql_standard', interval '1 day 01:00:00'), ('postgres_verbose', interval '-1 day')) v(s, i)",
+					Expected: []sql.Row{{"iso_8601", "P1DT1H"}, {"sql_standard", "1 1:00:00"}, {"postgres_verbose", "@ 1 day ago"}},
+				},
+				{
+					Query:    "SELECT iv::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"@ 1 year 2 mons 3 days 4 hours 5 mins 6.5 secs"}, {"@ 1 day -2 hours ago"}, {"@ 1 year 2 mons ago"}},
 				},
 			},
 		},
@@ -273,16 +329,20 @@ func TestOutputConfig(t *testing.T) {
 					SkipResultsCheck: true,
 				},
 				{
-					Query:    "SELECT d::text FROM t ORDER BY id",
-					Expected: []sql.Row{{"15.01.2024"}, {"29.02.2000"}, {"31.12.2024"}},
+					Query:            "SET IntervalStyle = 'iso_8601'",
+					SkipResultsCheck: true,
+				},
+				{
+					Query:    "SELECT d::text, iv::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"15.01.2024", "P1Y2M3DT4H5M6.5S"}, {"29.02.2000", "P-1DT2H"}, {"31.12.2024", "P-1Y-2M"}},
 				},
 				{
 					Query:            "RESET DateStyle",
 					SkipResultsCheck: true,
 				},
 				{
-					Query:    "SELECT d::text FROM t ORDER BY id",
-					Expected: []sql.Row{{"2024-01-15"}, {"2000-02-29"}, {"2024-12-31"}},
+					Query:    "SELECT d::text, iv::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15", "P1Y2M3DT4H5M6.5S"}, {"2000-02-29", "P-1DT2H"}, {"2024-12-31", "P-1Y-2M"}},
 				},
 				{
 					Query:            "SET DateStyle = 'SQL, MDY'",
@@ -293,8 +353,8 @@ func TestOutputConfig(t *testing.T) {
 					SkipResultsCheck: true,
 				},
 				{
-					Query:    "SELECT d::text FROM t ORDER BY id",
-					Expected: []sql.Row{{"2024-01-15"}, {"2000-02-29"}, {"2024-12-31"}},
+					Query:    "SELECT d::text, iv::text FROM t ORDER BY id",
+					Expected: []sql.Row{{"2024-01-15", "1 year 2 mons 3 days 04:05:06.5"}, {"2000-02-29", "-1 days +02:00:00"}, {"2024-12-31", "-1 years -2 mons"}},
 				},
 			},
 		},
