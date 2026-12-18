@@ -893,5 +893,73 @@ ON CONFLICT (id) do update set c1 = $4`,
 				},
 			},
 		},
+		{
+			Name: "INSERT ... SELECT with the same function in multiple columns",
+			SetUpScript: []string{
+				`CREATE TABLE t (i int, x text, y text);`,
+				`CREATE TABLE u (i int, x uuid, y uuid, z uuid);`,
+				`CREATE TABLE n (i int, x int, y numeric);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: `INSERT INTO t SELECT i, upper('a' || i::text), upper('b' || i::text) FROM generate_series(1, 3) AS g(i);`,
+				},
+				{
+					Query: `SELECT i, x, y FROM t ORDER BY i;`,
+					Expected: []sql.Row{
+						{1, "A1", "B1"},
+						{2, "A2", "B2"},
+						{3, "A3", "B3"},
+					},
+				},
+				{
+					Query: `INSERT INTO t SELECT 10, md5('a'), md5('b');`,
+				},
+				{
+					Query: `INSERT INTO t SELECT i + 20, upper('a' || i::text), upper('b' || i::text) FROM (SELECT 1 AS i UNION ALL SELECT 2) AS g;`,
+				},
+				{
+					Query: `WITH s AS (SELECT i FROM generate_series(1, 2) g(i)) INSERT INTO t SELECT i + 30, upper('a' || i::text), upper('b' || i::text) FROM s;`,
+				},
+				{
+					Query: `INSERT INTO t SELECT i + 40, to_char(timestamp '2026-01-01 00:00:00', 'YYYY-MM-DD'), to_char(timestamp '2026-06-01 00:00:00', 'YYYY-MM-DD') FROM generate_series(1, 1) AS g(i);`,
+				},
+				{
+					Query: `SELECT i, x, y FROM t WHERE i >= 10 ORDER BY i;`,
+					Expected: []sql.Row{
+						{10, "0cc175b9c0f1b6a831c399e269772661", "92eb5ffee6ae2fec3ad71c777531578f"},
+						{21, "A1", "B1"},
+						{22, "A2", "B2"},
+						{31, "A1", "B1"},
+						{32, "A2", "B2"},
+						{41, "2026-01-01", "2026-06-01"},
+					},
+				},
+				{
+					Query: `INSERT INTO u SELECT i, md5('a' || i::text)::uuid, md5('b' || i::text)::uuid, md5('c' || i::text)::uuid FROM generate_series(1, 2) AS g(i);`,
+				},
+				{
+					Query: `SELECT i, x, y, z FROM u ORDER BY i;`,
+					Expected: []sql.Row{
+						{1, "8a8bb7cd-343a-a2ad-99b7-d762030857a2", "edbab455-72c7-2a5d-9440-b40bcc0500c0", "a9f7e979-65d6-cf79-9a52-9102a973b8b9"},
+						{2, "693a9fdd-4c2f-d070-0968-fba0d07ff3c0", "fbfba2e4-5c20-45dc-5cab-22a5afe83d9d", "9ab62b5e-f34a-9854-38bf-df7ee0102229"},
+					},
+				},
+				{
+					Query: `INSERT INTO n SELECT i, abs(i - 10), round(i * 2.5, 1) FROM generate_series(1, 2) AS g(i);`,
+				},
+				{
+					Query: `INSERT INTO n SELECT i, abs(i - 10), abs(i - 20) FROM generate_series(3, 3) AS g(i);`,
+				},
+				{
+					Query: `SELECT i, x, y FROM n ORDER BY i;`,
+					Expected: []sql.Row{
+						{1, 9, Numeric("2.5")},
+						{2, 8, Numeric("5.0")},
+						{3, 7, Numeric("17")},
+					},
+				},
+			},
+		},
 	})
 }

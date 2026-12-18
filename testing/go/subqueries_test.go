@@ -9,6 +9,45 @@ import (
 func TestSubqueries(t *testing.T) {
 	RunScripts(t, []ScriptTest{
 		{
+			Name: "IN and NOT IN subqueries projecting an expression",
+			SetUpScript: []string{
+				`CREATE TABLE a (pk int primary key, v int);`,
+				`CREATE TABLE b (pk int primary key, v int);`,
+				`INSERT INTO a SELECT i, i FROM generate_series(0, 1999) g(i);`,
+				`INSERT INTO b SELECT i, i % 1000 FROM generate_series(0, 1999) g(i);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT count(*) FROM a WHERE pk IN (SELECT v + 1 AS x FROM b);`,
+					Expected: []sql.Row{{1000}},
+				},
+				{
+					Query:    `SELECT count(*) FROM a WHERE pk NOT IN (SELECT v + 1 AS x FROM b);`,
+					Expected: []sql.Row{{1000}},
+				},
+				{
+					Query:    `SELECT count(*) FROM a WHERE pk IN (SELECT v::int FROM b WHERE v IS NOT NULL);`,
+					Expected: []sql.Row{{1000}},
+				},
+				{
+					Query:    `SELECT count(*) FROM a WHERE pk IN (SELECT (SELECT max(v) FROM b b2) AS x FROM b);`,
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    `SELECT count(*) FROM a WHERE pk IN (SELECT (SELECT b2.v FROM b b2 WHERE b2.pk = b.pk) AS x FROM b);`,
+					Expected: []sql.Row{{1000}},
+				},
+				{
+					Query:    `SELECT count(*) FROM a WHERE pk IN (SELECT max(v) AS x FROM b);`,
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    `SELECT count(*) FROM a WHERE pk IN (SELECT sum(v)::int AS x FROM b GROUP BY pk);`,
+					Expected: []sql.Row{{1000}},
+				},
+			},
+		},
+		{
 			Name: "Subselect",
 			SetUpScript: []string{
 				`CREATE TABLE test (id INT);`,
