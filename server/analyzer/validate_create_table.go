@@ -192,7 +192,7 @@ func resolveAlterColumn(ctx *sql.Context, a *analyzer.Analyzer, n sql.Node, scop
 		switch n := n.(type) {
 		case *plan.ModifyColumn:
 			if rt, ok := n.Table.(*plan.ResolvedTable); ok {
-				if sv, ok := rt.UnwrappedDatabase().(sql.SchemaValidator); ok {
+				if sv, ok := rt.Database().(sql.SchemaValidator); ok {
 					validator = sv
 				}
 			}
@@ -200,14 +200,14 @@ func resolveAlterColumn(ctx *sql.Context, a *analyzer.Analyzer, n sql.Node, scop
 			return false
 		case *plan.RenameColumn:
 			if rt, ok := n.Table.(*plan.ResolvedTable); ok {
-				if sv, ok := rt.UnwrappedDatabase().(sql.SchemaValidator); ok {
+				if sv, ok := rt.Database().(sql.SchemaValidator); ok {
 					validator = sv
 				}
 			}
 			return false
 		case *plan.AddColumn:
 			if rt, ok := n.Table.(*plan.ResolvedTable); ok {
-				if sv, ok := rt.UnwrappedDatabase().(sql.SchemaValidator); ok {
+				if sv, ok := rt.Database().(sql.SchemaValidator); ok {
 					validator = sv
 				}
 			}
@@ -215,14 +215,14 @@ func resolveAlterColumn(ctx *sql.Context, a *analyzer.Analyzer, n sql.Node, scop
 			return false
 		case *plan.DropColumn:
 			if rt, ok := n.Table.(*plan.ResolvedTable); ok {
-				if sv, ok := rt.UnwrappedDatabase().(sql.SchemaValidator); ok {
+				if sv, ok := rt.Database().(sql.SchemaValidator); ok {
 					validator = sv
 				}
 			}
 			return false
 		case *plan.AlterIndex:
 			if rt, ok := n.Table.(*plan.ResolvedTable); ok {
-				if sv, ok := rt.UnwrappedDatabase().(sql.SchemaValidator); ok {
+				if sv, ok := rt.Database().(sql.SchemaValidator); ok {
 					validator = sv
 				}
 			}
