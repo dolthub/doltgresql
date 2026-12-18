@@ -25,7 +25,6 @@ import (
 	"github.com/dolthub/doltgresql/core/id"
 	"github.com/dolthub/doltgresql/postgres/parser/lex"
 	"github.com/dolthub/doltgresql/server/functions/framework"
-	"github.com/dolthub/doltgresql/server/settings"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 	"github.com/dolthub/doltgresql/utils"
 )
@@ -141,25 +140,31 @@ var regclassout = framework.Function1{
 	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Regclass},
 	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val any) (any, error) {
-		// Find all the schemas on the search path. If a schema is on the search path, then it is not included in the
-		// output of relation name. If the relation's schema is not on the search path, then it is explicitly included.
-		schemasMap, err := settings.GetCurrentSchemasAsMap(ctx)
-		if err != nil {
-			return "", err
-		}
-
-		// The pg_catalog schema is always implicitly part of the search path
-		// https://www.postgresql.org/docs/current/ddl-schemas.html#DDL-SCHEMAS-CATALOG
-		schemasMap["pg_catalog"] = struct{}{}
-
 		input := val.(id.Id)
 		if input.Section() == id.Section_OID {
 			return input.Segment(0), nil
 		}
-		// A relation in a schema on the search path is named without its schema. Names are quoted where needed, so
-		// that the output can be read back as regclass input.
+		// If the relation's schema is on the search path, then the relation is named without its schema. Otherwise, the
+		// schema is included. The pg_catalog schema is always implicitly part of the search path.
+		// https://www.postgresql.org/docs/current/ddl-schemas.html#DDL-SCHEMAS-CATALOG
+		cfg, err := core.GetOutputConfig(ctx)
+		if err != nil {
+			return "", err
+		}
+		currentUser := func() string {
+			if principal, ok := ctx.Session.(interface{ GetUser() string }); ok {
+				return principal.GetUser()
+			}
+			return ctx.Session.Client().User
+		}
+		// Names are quoted where needed, so that the output can be read back as regclass input.
+		var qualifyErr error
 		qualify := func(schemaName string, name string) string {
-			if _, ok := schemasMap[schemaName]; ok {
+			onPath, err := cfg.SchemaOnSearchPath(schemaName, currentUser)
+			if err != nil {
+				qualifyErr = err
+			}
+			if onPath {
 				return lex.QuoteIdentIfNeeded(name)
 			}
 			return lex.QuoteQualifiedIdentIfNeeded(schemaName, name)
@@ -183,6 +188,9 @@ var regclassout = framework.Function1{
 				return false, nil
 			},
 		})
+		if err == nil {
+			err = qualifyErr
+		}
 		return output, err
 	},
 }

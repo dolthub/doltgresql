@@ -20,6 +20,7 @@ import (
 
 	"github.com/dolthub/go-mysql-server/sql"
 
+	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/postgres/parser/sem/tree"
 	"github.com/dolthub/doltgresql/postgres/parser/timeofday"
 	"github.com/dolthub/doltgresql/postgres/parser/timetz"
@@ -160,20 +161,11 @@ var timetz_cmp = framework.Function2{
 	},
 }
 
-// GetServerLocation returns timezone value set for the server.
+// GetServerLocation returns the location named by the session's TimeZone setting.
 func GetServerLocation(ctx *sql.Context) (*time.Location, error) {
-	if ctx == nil {
-		return time.Local, nil
-	}
-	val, err := ctx.GetSessionVariable(ctx, "timezone")
+	cfg, err := core.GetOutputConfig(ctx)
 	if err != nil {
 		return nil, err
 	}
-	valStr, err := framework.UnwrapString(ctx, val)
-	if err != nil {
-		return nil, err
-	}
-
-	loc, _, _, err := convertTzToOffsetSecs(time.Now(), valStr)
-	return loc, err
+	return cfg.Location()
 }

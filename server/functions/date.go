@@ -15,12 +15,12 @@
 package functions
 
 import (
-	"strings"
 	"time"
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/jackc/pgtype"
 
+	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/postgres/parser/pgdate"
 	"github.com/dolthub/doltgresql/server/functions/framework"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
@@ -125,41 +125,12 @@ var date_cmp = framework.Function2{
 
 // getDateStyleInputFormat sets the defined format in DateStyle config as the first in the ordered list of date parsing modes.
 // TODO: this or something similar should be used in postgres/parser/sem/tree/datum.go when parsing timestamp/timestamptz/date values.
-func getDateStyleInputFormat(ctx *sql.Context) []pgdate.ParseMode {
-	formatsInOrder := []pgdate.ParseMode{pgdate.ParseModeMDY, pgdate.ParseModeDMY, pgdate.ParseModeYMD} // default
-	if ctx == nil {
-		return formatsInOrder
-	}
-	val, err := ctx.GetSessionVariable(ctx, "datestyle")
+func getDateStyleInputFormat(ctx *sql.Context) [3]pgdate.ParseMode {
+	cfg, err := core.GetOutputConfig(ctx)
 	if err != nil {
-		return formatsInOrder
+		return [3]pgdate.ParseMode{pgdate.ParseModeMDY, pgdate.ParseModeDMY, pgdate.ParseModeYMD}
 	}
-
-	ds := strings.ReplaceAll(val.(string), " ", "")
-	values := strings.Split(ds, ",")
-	setFormat := pgdate.ParseModeYMD
-	for _, value := range values {
-		switch value {
-		case "MDY":
-			setFormat = pgdate.ParseModeMDY
-		case "DMY":
-			setFormat = pgdate.ParseModeDMY
-		case "YMD":
-			setFormat = pgdate.ParseModeYMD
-		}
-	}
-	if setFormat == formatsInOrder[0] {
-		return formatsInOrder
-	}
-
-	curFirst := formatsInOrder[0]
-	for i, f := range formatsInOrder {
-		if setFormat == f {
-			formatsInOrder[i] = curFirst
-		}
-	}
-	formatsInOrder[0] = setFormat
-	return formatsInOrder
+	return cfg.DateInputOrder()
 }
 
 // DateToTimestampTZ returns the given date as midnight in the server's time zone.

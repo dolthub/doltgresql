@@ -282,12 +282,8 @@ func GetPgsqlScope(t PgsqlScopeType) sql.SystemVariableScope {
 func (p *PgsqlScope) SetValue(ctx *sql.Context, name string, val any) error {
 	switch p.Type {
 	case PsqlScopeSession:
-		// Reset any cached variables in ContextValues
-		// TODO: this may negatively impact performance for SET expressions
-		_ = core.SetDateStyleOutputFormat(ctx, "")
 		return SetPostgresParameter(ctx, name, val, false)
 	case PsqlScopeLocal:
-		_ = core.SetDateStyleOutputFormat(ctx, "")
 		return SetPostgresParameter(ctx, name, val, true)
 	default:
 		return cerrors.Errorf("unable to set `%s` due to unknown scope `%v`", name, p.Type)
