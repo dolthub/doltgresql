@@ -31,6 +31,7 @@ var pg_blocking_pids = framework.Function1{
 	Name:       "pg_blocking_pids",
 	Return:     pgtypes.Int32Array,
 	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Int32},
+	Volatile:   true,
 	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val any) (any, error) {
 		// TODO

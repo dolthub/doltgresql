@@ -28,9 +28,10 @@ func initPgIsWalReplayPaused() {
 
 // pg_is_wal_replay_paused represents the PostgreSQL system schema visibility inquiry function.
 var pg_is_wal_replay_paused = framework.Function0{
-	Name:   "pg_is_wal_replay_paused",
-	Return: pgtypes.Bool,
-	Strict: true,
+	Name:     "pg_is_wal_replay_paused",
+	Return:   pgtypes.Bool,
+	Volatile: true,
+	Strict:   true,
 	Callable: func(ctx *sql.Context) (any, error) {
 		return false, nil
 	},

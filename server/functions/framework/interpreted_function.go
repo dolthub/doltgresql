@@ -151,6 +151,11 @@ func (iFunc InterpretedFunction) NonDeterministic() bool {
 	return iFunc.IsNonDeterministic
 }
 
+// IsVolatile implements FunctionInterface.
+func (iFunc InterpretedFunction) IsVolatile() bool {
+	return iFunc.NonDeterministic()
+}
+
 // IsCVariadic implements the FunctionInterface interface.
 func (iFunc InterpretedFunction) IsCVariadic() bool {
 	return false

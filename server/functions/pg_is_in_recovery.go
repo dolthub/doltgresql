@@ -28,10 +28,10 @@ func initPgIsInRecovery() {
 
 // pg_is_in_recovery represents the PostgreSQL date/time function, taking {interval, timestamp with time zone}
 var pg_is_in_recovery = framework.Function0{
-	Name:               "pg_is_in_recovery",
-	Return:             pgtypes.Bool,
-	IsNonDeterministic: true,
-	Strict:             true,
+	Name:     "pg_is_in_recovery",
+	Return:   pgtypes.Bool,
+	Volatile: true,
+	Strict:   true,
 	Callable: func(ctx *sql.Context) (any, error) {
 		// TODO: True if recovery is still in progress.
 		return false, nil

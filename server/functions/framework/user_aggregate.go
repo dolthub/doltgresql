@@ -85,6 +85,11 @@ func (agg UserAggregate) NonDeterministic() bool {
 	return false
 }
 
+// IsVolatile implements FunctionInterface.
+func (agg UserAggregate) IsVolatile() bool {
+	return false
+}
+
 // VariadicIndex implements the interface FunctionInterface.
 func (agg UserAggregate) VariadicIndex() int {
 	return -1
