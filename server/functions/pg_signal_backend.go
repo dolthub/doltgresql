@@ -39,11 +39,11 @@ func initPgSignalBackend() {
 
 // pg_cancel_backend_int32 represents the PostgreSQL function of the same name, taking the same parameters.
 var pg_cancel_backend_int32 = framework.Function1{
-	Name:               "pg_cancel_backend",
-	Return:             pgtypes.Bool,
-	Parameters:         [1]*pgtypes.DoltgresType{pgtypes.Int32},
-	IsNonDeterministic: true,
-	Strict:             true,
+	Name:       "pg_cancel_backend",
+	Return:     pgtypes.Bool,
+	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Int32},
+	Volatile:   true,
+	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, pid any) (any, error) {
 		backend, err := signalableBackend(ctx, pid.(int32), false)
 		if err != nil || backend == nil {
@@ -56,11 +56,11 @@ var pg_cancel_backend_int32 = framework.Function1{
 
 // pg_terminate_backend_int32 represents the PostgreSQL function of the same name, taking the same parameters.
 var pg_terminate_backend_int32 = framework.Function1{
-	Name:               "pg_terminate_backend",
-	Return:             pgtypes.Bool,
-	Parameters:         [1]*pgtypes.DoltgresType{pgtypes.Int32},
-	IsNonDeterministic: true,
-	Strict:             true,
+	Name:       "pg_terminate_backend",
+	Return:     pgtypes.Bool,
+	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Int32},
+	Volatile:   true,
+	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, pid any) (any, error) {
 		return terminateBackend(ctx, pid.(int32), 0)
 	},
@@ -68,11 +68,11 @@ var pg_terminate_backend_int32 = framework.Function1{
 
 // pg_terminate_backend_int32_int64 represents the PostgreSQL function of the same name, taking the same parameters.
 var pg_terminate_backend_int32_int64 = framework.Function2{
-	Name:               "pg_terminate_backend",
-	Return:             pgtypes.Bool,
-	Parameters:         [2]*pgtypes.DoltgresType{pgtypes.Int32, pgtypes.Int64},
-	IsNonDeterministic: true,
-	Strict:             true,
+	Name:       "pg_terminate_backend",
+	Return:     pgtypes.Bool,
+	Parameters: [2]*pgtypes.DoltgresType{pgtypes.Int32, pgtypes.Int64},
+	Volatile:   true,
+	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [3]*pgtypes.DoltgresType, pid any, timeout any) (any, error) {
 		return terminateBackend(ctx, pid.(int32), timeout.(int64))
 	},

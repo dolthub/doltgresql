@@ -30,9 +30,10 @@ func initNow() {
 
 // clock_timestamp represents the PostgreSQL function of the same name, taking the same parameters.
 var clock_timestamp = framework.Function0{
-	Name:   "clock_timestamp",
-	Return: pgtypes.TimestampTZ,
-	Strict: true,
+	Name:     "clock_timestamp",
+	Return:   pgtypes.TimestampTZ,
+	Volatile: true,
+	Strict:   true,
 	Callable: func(ctx *sql.Context) (any, error) {
 		// Current date and time (changes during statement execution)
 		return ctx.QueryTime(), nil
@@ -52,9 +53,10 @@ var now = framework.Function0{
 
 // timeofday_ represents the PostgreSQL function of the same name, taking the same parameters.
 var timeofday_ = framework.Function0{
-	Name:   "timeofday",
-	Return: pgtypes.TimestampTZ,
-	Strict: true,
+	Name:     "timeofday",
+	Return:   pgtypes.TimestampTZ,
+	Volatile: true,
+	Strict:   true,
 	Callable: func(ctx *sql.Context) (any, error) {
 		// Current date and time (like clock_timestamp, but as a text string)
 		return ctx.QueryTime().Format(`Wed Feb 25 11:06:39.999999 2015 PST`), nil

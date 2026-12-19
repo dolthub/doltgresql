@@ -77,6 +77,11 @@ func (extFunc ExtensionFunction) NonDeterministic() bool {
 	return extFunc.IsNonDeterministic
 }
 
+// IsVolatile implements FunctionInterface.
+func (extFunc ExtensionFunction) IsVolatile() bool {
+	return extFunc.NonDeterministic()
+}
+
 // IsCVariadic implements the FunctionInterface interface.
 func (extFunc ExtensionFunction) IsCVariadic() bool {
 	// TODO: implement c-language variadic

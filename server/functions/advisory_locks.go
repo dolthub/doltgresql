@@ -40,12 +40,12 @@ func initAdvisoryLockFunctions() {
 // pg_advisory_xact_lock_bigint obtains an exclusive advisory lock that is
 // automatically released when the current transaction ends.
 var pg_advisory_xact_lock_bigint = framework.Function1{
-	Name:               "pg_advisory_xact_lock",
-	Return:             pgtypes.Void,
-	Parameters:         [1]*pgtypes.DoltgresType{pgtypes.Int64},
-	IsNonDeterministic: true,
-	Strict:             true,
-	Callable:           pg_advisory_xact_lock_bigint_callable,
+	Name:       "pg_advisory_xact_lock",
+	Return:     pgtypes.Void,
+	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Int64},
+	Volatile:   true,
+	Strict:     true,
+	Callable:   pg_advisory_xact_lock_bigint_callable,
 }
 
 func pg_advisory_xact_lock_bigint_callable(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val1 any) (any, error) {
@@ -56,12 +56,12 @@ func pg_advisory_xact_lock_bigint_callable(ctx *sql.Context, _ [2]*pgtypes.Doltg
 // pg_try_advisory_xact_lock_bigint attempts to obtain an exclusive,
 // transaction-scoped advisory lock without waiting.
 var pg_try_advisory_xact_lock_bigint = framework.Function1{
-	Name:               "pg_try_advisory_xact_lock",
-	Return:             pgtypes.Bool,
-	Parameters:         [1]*pgtypes.DoltgresType{pgtypes.Int64},
-	IsNonDeterministic: true,
-	Strict:             true,
-	Callable:           pg_try_advisory_xact_lock_bigint_callable,
+	Name:       "pg_try_advisory_xact_lock",
+	Return:     pgtypes.Bool,
+	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Int64},
+	Volatile:   true,
+	Strict:     true,
+	Callable:   pg_try_advisory_xact_lock_bigint_callable,
 }
 
 func pg_try_advisory_xact_lock_bigint_callable(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val1 any) (any, error) {
@@ -104,11 +104,11 @@ func acquireTransactionAdvisoryLock(ctx *sql.Context, lockName string, try bool)
 // pg_advisory_lock_bigint represents the pg_advisory_lock(bigint) function.
 // https://www.postgresql.org/docs/9.1/functions-admin.html#FUNCTIONS-ADVISORY-LOCKS
 var pg_advisory_lock_bigint = framework.Function1{
-	Name:               "pg_advisory_lock",
-	Return:             pgtypes.Bool,
-	Parameters:         [1]*pgtypes.DoltgresType{pgtypes.Int64},
-	IsNonDeterministic: true,
-	Strict:             true,
+	Name:       "pg_advisory_lock",
+	Return:     pgtypes.Bool,
+	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Int64},
+	Volatile:   true,
+	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val1 any) (any, error) {
 		return acquireSessionAdvisoryLock(ctx, fmt.Sprintf("%v", val1.(int64)), false)
 	},
@@ -117,11 +117,11 @@ var pg_advisory_lock_bigint = framework.Function1{
 // pg_try_advisory_lock_bigint represents the pg_try_advisory_lock(bigint) function.
 // https://www.postgresql.org/docs/9.1/functions-admin.html#FUNCTIONS-ADVISORY-LOCKS
 var pg_try_advisory_lock_bigint = framework.Function1{
-	Name:               "pg_try_advisory_lock",
-	Return:             pgtypes.Bool,
-	Parameters:         [1]*pgtypes.DoltgresType{pgtypes.Int64},
-	IsNonDeterministic: true,
-	Strict:             true,
+	Name:       "pg_try_advisory_lock",
+	Return:     pgtypes.Bool,
+	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Int64},
+	Volatile:   true,
+	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val1 any) (any, error) {
 		return acquireSessionAdvisoryLock(ctx, fmt.Sprintf("%v", val1.(int64)), true)
 	},
@@ -193,11 +193,11 @@ func waitForAdvisoryLock(ctx *sql.Context, lockSubsystem *sql.LockSubsystem, loc
 // pg_advisory_unlock_bigint represents the pg_advisory_unlock(bigint) function.
 // https://www.postgresql.org/docs/9.1/functions-admin.html#FUNCTIONS-ADVISORY-LOCKS
 var pg_advisory_unlock_bigint = framework.Function1{
-	Name:               "pg_advisory_unlock",
-	Return:             pgtypes.Bool,
-	Parameters:         [1]*pgtypes.DoltgresType{pgtypes.Int64},
-	IsNonDeterministic: true,
-	Strict:             true,
+	Name:       "pg_advisory_unlock",
+	Return:     pgtypes.Bool,
+	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Int64},
+	Volatile:   true,
+	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val1 any) (any, error) {
 		lockNumericId := val1.(int64)
 		lockName := fmt.Sprintf("%v", lockNumericId)
