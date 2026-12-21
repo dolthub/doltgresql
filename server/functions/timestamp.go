@@ -154,46 +154,20 @@ var timestamp_cmp = framework.Function2{
 
 // https://www.postgresql.org/docs/15/datatype-datetime.html
 const (
-	DateStyleISO      = "ISO"
-	DateStyleSQL      = "SQL"
-	DateStylePostgres = "Postgres"
-	DateStyleGerman   = "German"
+	DateStyleISO      = core.DateStyleISO
+	DateStyleSQL      = core.DateStyleSQL
+	DateStylePostgres = core.DateStylePostgres
+	DateStyleGerman   = core.DateStyleGerman
 )
 
-// getDateStyleOutputFormat returns the format layout for date/time values defined in the 'DateStyle' configuration parameter.
+// getDateStyleOutputFormat returns the output style for date/time values named by the DateStyle configuration
+// parameter.
 func getDateStyleOutputFormat(ctx *sql.Context) string {
-	// TODO: this is expensive, we should only do this once for each query
-	format := DateStyleISO // default
-	if ctx == nil {
-		return format
-	}
-
-	if cachedFormat, err := core.GetDateStyleOutputFormat(ctx); err == nil && cachedFormat != "" {
-		return cachedFormat
-	}
-
-	val, err := ctx.GetSessionVariable(ctx, "datestyle")
+	cfg, err := core.GetOutputConfig(ctx)
 	if err != nil {
-		return format
+		return DateStyleISO
 	}
-	valStr, err := framework.UnwrapString(ctx, val)
-	if err != nil {
-		return format
-	}
-
-	defer func() {
-		_ = core.SetDateStyleOutputFormat(ctx, format)
-	}()
-
-	values := strings.Split(strings.ReplaceAll(valStr, " ", ""), ",")
-	for _, value := range values {
-		switch value {
-		case DateStyleISO, DateStyleSQL, DateStylePostgres, DateStyleGerman:
-			format = value
-			return format
-		}
-	}
-	return format
+	return cfg.DateStyle()
 }
 
 const (

@@ -17,6 +17,7 @@ package functions
 import (
 	"github.com/dolthub/go-mysql-server/sql"
 
+	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/server/functions/framework"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 	"github.com/dolthub/doltgresql/server/xml"
@@ -105,9 +106,9 @@ var xml_send = framework.Function1{
 
 // xmlOptionIsDocument returns whether the `xmloption` session variable is set to `document`.
 func xmlOptionIsDocument(ctx *sql.Context) (bool, error) {
-	val, err := ctx.GetSessionVariable(ctx, "xmloption")
+	cfg, err := core.GetOutputConfig(ctx)
 	if err != nil {
 		return false, err
 	}
-	return val.(string) == "document", nil
+	return cfg.XmlOptionIsDocument()
 }

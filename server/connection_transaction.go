@@ -26,7 +26,6 @@ import (
 	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/sirupsen/logrus"
 
-	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
 	"github.com/dolthub/doltgresql/server/node"
 )
@@ -199,11 +198,12 @@ func (h *ConnectionHandler) clearTransactionLocalVars() {
 		logrus.Warnf("error creating context to clear transaction-local variables: %s", err)
 		return
 	}
+	// This only discards the engine's transaction-local values, which only Dolt's variables have. PostgreSQL
+	// parameters set with SET LOCAL are journaled by core, which restores them when the transaction ends, and discards
+	// the session's OutputConfig if that changes a parameter it is built from.
 	if err = ctx.Session.ClearTransactionLocalVariables(ctx); err != nil {
 		logrus.Warnf("error clearing transaction-local variables: %s", err)
-		return
 	}
-	_ = core.SetDateStyleOutputFormat(ctx, "")
 }
 
 // restoredAutoCommitWithoutTransaction restores autocommit when no engine transaction remains.
