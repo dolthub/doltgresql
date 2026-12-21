@@ -54,3 +54,15 @@ func TestWireRWReadBytesWrappedLengthDoesNotOverflow(t *testing.T) {
 		"wire reader: attempted to read 4294967295 bytes at offset 1, but only 4 bytes are available",
 		func() { rw.ReadBytes(4294967295) })
 }
+
+// TestWireRWRemainingBytes checks that RemainingBytes accurately tracks unread bytes through reads to EOF.
+func TestWireRWRemainingBytes(t *testing.T) {
+	rw := NewWireReader([]byte{1, 2, 3, 4, 5, 6})
+	assert.Equal(t, uint64(6), rw.RemainingBytes())
+
+	_ = rw.ReadUint16()
+	assert.Equal(t, uint64(4), rw.RemainingBytes())
+
+	_ = rw.ReadUint32()
+	assert.Equal(t, uint64(0), rw.RemainingBytes())
+}

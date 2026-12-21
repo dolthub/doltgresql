@@ -15,6 +15,7 @@
 package functions
 
 import (
+	"math"
 	"strings"
 	"unicode"
 
@@ -245,56 +246,189 @@ var array_recv = framework.Function3{
 	Callable:   array_recv_callable,
 }
 
+// firstGenbkiObjectId matches PostgreSQL's FirstGenbkiObjectId threshold for built-in OIDs.
+const firstGenbkiObjectId = 10000
+
 // array_recv_callable is the function definition of array_recv.
 func array_recv_callable(ctx *sql.Context, t [4]*pgtypes.DoltgresType, val1, val2, val3 any) (any, error) {
 	data, err := framework.UnwrapBytes(ctx, val1)
 	if err != nil {
 		return nil, err
 	}
+
 	if data == nil {
 		return nil, nil
 	}
+
 	typeColl, err := core.GetTypesCollectionFromContext(ctx, "")
 	if err != nil {
 		return nil, err
 	}
+
 	reader := utils.NewWireReader(data)
+	if reader.RemainingBytes() < 4 {
+		return nil, pgerror.New(pgcode.ProtocolViolation, "insufficient data left in message")
+	}
+
 	dimensions := reader.ReadInt32()
-	_ = reader.ReadInt32() // Whether the array has a null, doesn't seem useful
-	baseTypeID := id.Type(id.Cache().ToInternal(reader.ReadUint32()))
+	if dimensions < 0 {
+		return nil, pgerror.Newf(pgcode.InvalidBinaryRepresentation, "invalid number of dimensions: %d", dimensions)
+	}
+
+	if dimensions > pgtypes.MaxArrayDims {
+		return nil, pgerror.Newf(pgcode.ProgramLimitExceeded, "number of array dimensions (%d) exceeds the maximum allowed (%d)", dimensions, pgtypes.MaxArrayDims)
+	}
+
+	if reader.RemainingBytes() < 4 {
+		return nil, pgerror.New(pgcode.ProtocolViolation, "insufficient data left in message")
+	}
+
+	flags := reader.ReadInt32()
+	if flags != 0 && flags != 1 {
+		return nil, pgerror.New(pgcode.InvalidBinaryRepresentation, "invalid array flags")
+	}
+
+	if reader.RemainingBytes() < 4 {
+		return nil, pgerror.New(pgcode.ProtocolViolation, "insufficient data left in message")
+	}
+
+	elementOID := reader.ReadUint32()
+	baseTypeID := id.Type(id.Cache().ToInternal(elementOID))
+
+	if specID, ok := val2.(id.Id); ok && specID.IsValid() {
+		specElementID := id.Type(specID)
+		specElementOID := id.Cache().ToOID(specID)
+		if elementOID != specElementOID {
+			if elementOID < firstGenbkiObjectId && specElementOID < firstGenbkiObjectId {
+				gotName, err := FormatType(ctx, baseTypeID.AsId(), int32(-1))
+				if err != nil {
+					gotName = "???"
+				}
+
+				expName, err := FormatType(ctx, specID, int32(-1))
+				if err != nil {
+					expName = "???"
+				}
+
+				return nil, pgerror.Newf(pgcode.DatatypeMismatch, "binary data has array element type %d (%s) instead of expected %d (%s)", elementOID, gotName, specElementOID, expName)
+			}
+
+			baseTypeID = specElementID
+		}
+	}
+
 	baseType, err := typeColl.GetType(ctx, baseTypeID)
 	if err != nil {
 		return nil, err
 	}
+
 	if baseType == nil {
 		return nil, pgtypes.ErrTypeDoesNotExist.New(baseTypeID.TypeName())
 	}
+
+	if reader.RemainingBytes() < uint64(dimensions)*8 {
+		return nil, pgerror.New(pgcode.ProtocolViolation, "insufficient data left in message")
+	}
+
 	dims := make([]int32, dimensions)
-	elementsCount := int32(0)
+	lBounds := make([]int32, dimensions)
 	for dimensionIdx := range dims {
 		dims[dimensionIdx] = reader.ReadInt32()
-		_ = reader.ReadInt32() // Lower bound, not sure what to do with this
-		if dimensionIdx == 0 {
-			elementsCount = dims[dimensionIdx]
-		} else {
-			elementsCount *= dims[dimensionIdx]
-		}
+		lBounds[dimensionIdx] = reader.ReadInt32()
 	}
-	var vals []any
+
+	elementsCount, err := computeArrayElementCount(dims)
+	if err != nil {
+		return nil, err
+	}
+
+	if err = validateArrayBounds(dims, lBounds); err != nil {
+		return nil, err
+	}
+
+	if elementsCount == 0 {
+		if reader.RemainingBytes() != 0 {
+			return nil, pgerror.New(pgcode.InvalidBinaryRepresentation, "incorrect binary data format")
+		}
+
+		return []any{}, nil
+	}
+
+	// Each element requires at least a 4-byte length prefix in the binary wire format.
+	if uint64(elementsCount)*4 > reader.RemainingBytes() {
+		return nil, pgerror.New(pgcode.ProtocolViolation, "insufficient data left in message")
+	}
+
+	vals := make([]any, 0, elementsCount)
 	for i := int32(0); i < elementsCount; i++ {
+		if reader.RemainingBytes() < 4 {
+			return nil, pgerror.New(pgcode.ProtocolViolation, "insufficient data left in message")
+		}
+
 		elementLen := reader.ReadInt32()
-		if elementLen != -1 {
-			valBytes := reader.ReadBytes(uint32(elementLen))
-			val, err := baseType.CallReceive(ctx, valBytes)
-			if err != nil {
-				return nil, err
-			}
-			vals = append(vals, val)
-		} else {
+		if elementLen == -1 {
 			vals = append(vals, nil)
+			continue
+		}
+
+		if elementLen < 0 || uint64(elementLen) > reader.RemainingBytes() {
+			return nil, pgerror.New(pgcode.InvalidBinaryRepresentation, "insufficient data left in message")
+		}
+
+		valBytes := reader.ReadBytes(uint32(elementLen))
+		val, err := baseType.CallReceive(ctx, valBytes)
+		if err != nil {
+			return nil, err
+		}
+
+		vals = append(vals, val)
+	}
+
+	if reader.RemainingBytes() != 0 {
+		return nil, pgerror.New(pgcode.InvalidBinaryRepresentation, "incorrect binary data format")
+	}
+
+	return pgtypes.InflateArray(vals, dims)
+}
+
+// computeArrayElementCount computes the total element count for the given dimensions, rejecting negative dimensions,
+// int32 overflow, and totals exceeding MaxArraySize (matching PostgreSQL's ArrayGetNItemsSafe).
+func computeArrayElementCount(dims []int32) (int32, error) {
+	if len(dims) == 0 {
+		return 0, nil
+	}
+
+	total := int32(1)
+	for _, dim := range dims {
+		if dim < 0 {
+			return 0, pgerror.Newf(pgcode.ProgramLimitExceeded, "array size exceeds the maximum allowed (%d)", pgtypes.MaxArraySize)
+		}
+
+		prod := int64(total) * int64(dim)
+		total = int32(prod)
+		if int64(total) != prod {
+			return 0, pgerror.Newf(pgcode.ProgramLimitExceeded, "array size exceeds the maximum allowed (%d)", pgtypes.MaxArraySize)
 		}
 	}
-	return pgtypes.InflateArray(vals, dims), nil
+
+	if total > pgtypes.MaxArraySize {
+		return 0, pgerror.Newf(pgcode.ProgramLimitExceeded, "array size exceeds the maximum allowed (%d)", pgtypes.MaxArraySize)
+	}
+
+	return total, nil
+}
+
+// validateArrayBounds checks that dim + lBound does not overflow int32 for any dimension (matching PostgreSQL's
+// ArrayCheckBoundsSafe).
+func validateArrayBounds(dims, lBounds []int32) error {
+	for i, dim := range dims {
+		sum := int64(dim) + int64(lBounds[i])
+		if sum > math.MaxInt32 || sum < math.MinInt32 {
+			return pgerror.Newf(pgcode.ProgramLimitExceeded, "array lower bound is too large: %d", lBounds[i])
+		}
+	}
+
+	return nil
 }
 
 // array_send represents the PostgreSQL function of array type IO send.

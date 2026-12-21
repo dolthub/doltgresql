@@ -782,7 +782,11 @@ func reshapeFlattenedArray(fd pgconn.FieldDescription, raw []byte, val any) any 
 		dims[i] = reader.ReadInt32()
 		reader.ReadInt32()
 	}
-	return types.InflateArray(arr, dims)
+	inflated, err := types.InflateArray(arr, dims)
+	if err != nil {
+		panic(err)
+	}
+	return inflated
 }
 
 // NormalizeRows normalizes each value's type within each row, as the tests only want to compare values. Returns a new

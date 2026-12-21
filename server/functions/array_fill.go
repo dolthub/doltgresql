@@ -108,5 +108,5 @@ func fillArray(val, dimensions, lowerBounds any, explicitBounds bool) (any, erro
 		result[i] = val
 	}
 
-	return pgtypes.InflateArray(result, dims), nil
+	return pgtypes.InflateArray(result, dims)
 }
