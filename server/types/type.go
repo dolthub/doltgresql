@@ -108,6 +108,9 @@ type DoltgresType struct {
 	// Cache the received function from globalRegistry
 	outFuncID uint32
 	outFunc   QuickFunction
+	// The send function is only cached for the types that EncodesWithoutSession allows, see getOrResolveSendFunc.
+	sendFuncID uint32
+	sendFunc   QuickFunction
 }
 
 // internalNullType represents a type with a null ID, effectively stating that the field in the parent DoltgresType is
@@ -1367,20 +1370,39 @@ func (t *DoltgresType) CallSend(ctx *sql.Context, val any) ([]byte, error) {
 	if t.TypType == TypeType_Domain {
 		return t.BaseTypeType.CallSend(ctx, val)
 	}
-	var o any
-	var err error
-	if t.ModInFunc != 0 || t.IsArrayType() {
-		send := globalFunctionRegistry.GetFunction(ctx, t.SendFunc)
-		resolvedTypes := slices.Clone(send.ResolvedTypes())
-		resolvedTypes[0] = t
-		o, err = send.WithResolvedTypes(resolvedTypes).(QuickFunction).CallVariadic(ctx, val)
-	} else {
-		o, err = globalFunctionRegistry.GetFunction(ctx, t.SendFunc).CallVariadic(ctx, val)
-	}
+	o, err := t.getOrResolveSendFunc(ctx).CallVariadic(ctx, val)
 	if err != nil || o == nil {
 		return nil, err
 	}
 	return o.([]byte), nil
+}
+
+// getOrResolveSendFunc returns this type's send QuickFunction. It is cached on the type only for the built-in types
+// that EncodesWithoutSession allows; the send functions of other types may be found through the session, so they are
+// resolved for each call.
+func (t *DoltgresType) getOrResolveSendFunc(ctx *sql.Context) QuickFunction {
+	if !t.EncodesWithoutSession() {
+		return t.resolveSendFunc(ctx)
+	}
+	t.mutex.Lock()
+	defer t.mutex.Unlock()
+	if t.sendFunc == nil || t.sendFuncID != t.SendFunc {
+		t.sendFuncID = t.SendFunc
+		t.sendFunc = t.resolveSendFunc(ctx)
+	}
+	return t.sendFunc
+}
+
+// resolveSendFunc finds this type's send QuickFunction in the function registry.
+func (t *DoltgresType) resolveSendFunc(ctx *sql.Context) QuickFunction {
+	send := globalFunctionRegistry.GetFunction(ctx, t.SendFunc)
+	if t.ModInFunc != 0 || t.IsArrayType() {
+		// Keep the resolved-type slice owned by the function registry immutable.
+		resolvedTypes := slices.Clone(send.ResolvedTypes())
+		resolvedTypes[0] = t
+		send = send.WithResolvedTypes(resolvedTypes).(QuickFunction)
+	}
+	return send
 }
 
 // CallReceive is a way to call the `receive` function for this type.

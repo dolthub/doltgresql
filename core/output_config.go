@@ -79,6 +79,9 @@ func GetOutputConfig(ctx *sql.Context) (*OutputConfig, error) {
 	if ctx == nil {
 		return defaultOutputConfig, nil
 	}
+	if s, ok := ctx.Session.(OutputConfigSnapshot); ok {
+		return s.OutputConfigSnapshot(), nil
+	}
 	cv, err := getContextValues(ctx)
 	if err != nil {
 		// A context without a Doltgres session (as used during setup and in some tests) has nowhere to keep the
@@ -89,6 +92,13 @@ func GetOutputConfig(ctx *sql.Context) (*OutputConfig, error) {
 		cv.outputConfig = buildOutputConfig(ctx)
 	}
 	return cv.outputConfig, nil
+}
+
+// OutputConfigSnapshot is implemented by the session of a context that encodes result rows on a goroutine other than
+// the session's. It holds an OutputConfig that was read on the session's goroutine, which GetOutputConfig returns
+// without touching any session.
+type OutputConfigSnapshot interface {
+	OutputConfigSnapshot() *OutputConfig
 }
 
 // invalidateOutputConfigFor discards the session's OutputConfig if the named setting is one it is built from.
