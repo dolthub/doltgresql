@@ -116,7 +116,10 @@ func (h *ConnectionHandler) handleAuthentication(startupMessage *pgproto3.Startu
 		return err
 	}
 	// Even though we can determine whether the role exists at this point, we delay the actual error for additional security.
-	role := auth.GetRole(username)
+	var role auth.Role
+	auth.LockRead(func() {
+		role = auth.GetRole(username)
+	})
 	var saslInitial SASLInitial
 	var saslContinue SASLContinue
 	var saslResponse SASLResponse

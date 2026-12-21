@@ -178,7 +178,7 @@ func (db *Database) removeRoleMemberships(roleID RoleID) {
 }
 
 // GetRole returns the role with the given name. Use RoleExists to determine if the role exists, as this will return a
-// role with the default values set if it does not exist.
+// role with the default values set if it does not exist. The caller must hold LockRead or LockWrite.
 func GetRole(name string) Role {
 	roleID, ok := globalDatabase.rolesByName[name]
 	if !ok {
