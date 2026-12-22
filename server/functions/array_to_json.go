@@ -78,8 +78,12 @@ func arrayToJsonRaw(ctx *sql.Context, arrType *pgtypes.DoltgresType, arr []any) 
 // arrayElementsToJsonRaw converts array elements to a JSON byte slice. PostgreSQL
 // arrays carry one element type regardless of their number of dimensions.
 func arrayElementsToJsonRaw(ctx *sql.Context, elemType *pgtypes.DoltgresType, arr []any) (json.RawMessage, error) {
-	elements := make([]json.RawMessage, len(arr))
+	sb := strings.Builder{}
+	sb.WriteByte('[')
 	for i, el := range arr {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
 		var raw json.RawMessage
 		var err error
 		if nested, ok := el.([]any); ok {
@@ -90,9 +94,10 @@ func arrayElementsToJsonRaw(ctx *sql.Context, elemType *pgtypes.DoltgresType, ar
 		if err != nil {
 			return nil, err
 		}
-		elements[i] = raw
+		sb.Write(raw)
 	}
-	return json.Marshal(elements)
+	sb.WriteByte(']')
+	return json.RawMessage(sb.String()), nil
 }
 
 // valueToJsonRaw converts a single value to a JSON byte slice.
@@ -116,9 +121,9 @@ func valueToJsonRaw(ctx *sql.Context, elemType *pgtypes.DoltgresType, val any) (
 	if conversionType != nil {
 		switch conversionType.ID.TypeName() {
 		case "date":
-			return json.Marshal(FormatDateTimeWithBC(val.(time.Time), dateStyleFormatDateOnly_ISO, false))
+			return marshalJsonString(FormatDateTimeWithBC(val.(time.Time), dateStyleFormatDateOnly_ISO, false))
 		case "timestamp":
-			return json.Marshal(FormatDateTimeWithBC(val.(time.Time), "2006-01-02T15:04:05.999999", false))
+			return marshalJsonString(FormatDateTimeWithBC(val.(time.Time), "2006-01-02T15:04:05.999999", false))
 		case "timestamptz":
 			location, err := GetServerLocation(ctx)
 			if err != nil {
@@ -131,7 +136,7 @@ func valueToJsonRaw(ctx *sql.Context, elemType *pgtypes.DoltgresType, val any) (
 			} else {
 				formatted += t.Format("-07:00")
 			}
-			return json.Marshal(formatted)
+			return marshalJsonString(formatted)
 		case "bool":
 			return json.Marshal(val)
 		case "int2", "int4", "int8", "float4", "float8", "numeric":
@@ -167,6 +172,13 @@ func ValueToJsonRaw(ctx *sql.Context, elemType *pgtypes.DoltgresType, val any) (
 	return valueToJsonRaw(ctx, elemType, val)
 }
 
+// marshalJsonString quotes a string using PostgreSQL's escaping rules. Unlike json.Marshal, this leaves `<`, `>`, `&`,
+// U+2028, and U+2029 as they are.
+func marshalJsonString(str string) (json.RawMessage, error) {
+	quoted, err := types.JSONDocument{Val: str}.JSONString()
+	return json.RawMessage(quoted), err
+}
+
 // marshalJsonNumber formats PostgreSQL numeric types through their output
 // functions. Non-finite float and numeric values are JSON strings because they
 // are not valid JSON number tokens.
@@ -198,7 +210,7 @@ func marshalJsonTypeOutput(ctx *sql.Context, typ *pgtypes.DoltgresType, val any)
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(output)
+	return marshalJsonString(output)
 }
 
 // arrayToJsonPretty produces a pretty-printed JSON array where dimension-1 elements are
