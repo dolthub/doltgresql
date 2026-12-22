@@ -16,6 +16,7 @@ package _go
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"net"
 	"os"
@@ -8406,6 +8407,289 @@ func TestInvalidStartupTimezoneReturnsError(t *testing.T) {
 	var pgErr *pgconn.PgError
 	require.ErrorAs(t, err, &pgErr, "expected an explicit PostgreSQL error, not a bare connection failure like an unexpected EOF")
 	assert.Equal(t, "22023", pgErr.Code)
+}
+
+// TestWireArrayAndRecordRecvBoundsValidation verifies that malformed binary array and record payloads in Bind
+// messages are rejected with explicit PostgreSQL errors rather than allocating unbounded memory or panicking.
+func TestWireArrayAndRecordRecvBoundsValidation(t *testing.T) {
+	port, err := sql.GetEmptyPort()
+	require.NoError(t, err)
+	ctx, conn, controller := CreateServerWithPort(t, "postgres", port)
+	_, err = conn.Exec(ctx, "CREATE TABLE rec_bounds_test (a int4, b text);")
+	require.NoError(t, err)
+	rows, err := conn.Query(ctx, "SELECT oid FROM pg_type WHERE typname = 'rec_bounds_test';")
+	require.NoError(t, err)
+	require.True(t, rows.Next())
+	var recOID uint32
+	err = rows.Scan(&recOID)
+	require.NoError(t, err)
+	rows.Close()
+	require.NoError(t, rows.Err())
+	conn.Close(ctx)
+	defer func() {
+		controller.Stop()
+		require.NoError(t, controller.WaitForStop())
+	}()
+
+	rawConn := NewRawWireConnection(t, "localhost", port, "", "", 10*time.Second)
+	defer rawConn.Close()
+
+	packInt32s := func(vals ...int32) []byte {
+		buf := make([]byte, len(vals)*4)
+		for i, v := range vals {
+			binary.BigEndian.PutUint32(buf[i*4:], uint32(v))
+		}
+		return buf
+	}
+
+	sendBinaryBind := func(t *testing.T, query string, paramOID uint32, payload []byte) (string, *pgproto3.ErrorResponse) {
+		t.Helper()
+		err := rawConn.Send(t, &pgproto3.Parse{
+			Query:         query,
+			ParameterOIDs: []uint32{paramOID},
+		})
+		require.NoError(t, err)
+
+		err = rawConn.Send(t, &pgproto3.Bind{
+			ParameterFormatCodes: []int16{1},
+			Parameters:           [][]byte{payload},
+			ResultFormatCodes:    []int16{0},
+		})
+		require.NoError(t, err)
+
+		err = rawConn.Send(t, &pgproto3.Execute{})
+		require.NoError(t, err)
+
+		err = rawConn.Send(t, &pgproto3.Sync{})
+		require.NoError(t, err)
+
+		var rowVal string
+		var errResp *pgproto3.ErrorResponse
+		for {
+			msg, err := rawConn.Receive(t)
+			require.NoError(t, err)
+			switch m := msg.(type) {
+			case *pgproto3.DataRow:
+				require.Len(t, m.Values, 1)
+				rowVal = string(m.Values[0])
+			case *pgproto3.ErrorResponse:
+				errResp = m
+			case *pgproto3.ReadyForQuery:
+				return rowVal, errResp
+			}
+		}
+	}
+
+	const (
+		int4OID      int32 = 23
+		int4ArrayOID int32 = 1007
+		textOID      int32 = 25
+	)
+
+	arrayErrCases := []struct {
+		name           string
+		payload        []byte
+		expectedCode   string
+		expectedErrSub string
+	}{
+		{
+			name:           "empty payload",
+			payload:        []byte{},
+			expectedCode:   "08P01",
+			expectedErrSub: "insufficient data left in message",
+		},
+		{
+			name:           "truncated header",
+			payload:        packInt32s(0, 0),
+			expectedCode:   "08P01",
+			expectedErrSub: "insufficient data left in message",
+		},
+		{
+			name:           "negative ndim",
+			payload:        packInt32s(-1, 0, int4OID),
+			expectedCode:   "22P03",
+			expectedErrSub: "invalid number of dimensions: -1",
+		},
+		{
+			name:           "ndim exceeds MAXDIM",
+			payload:        packInt32s(7, 0, int4OID),
+			expectedCode:   "54000",
+			expectedErrSub: "number of array dimensions (7) exceeds the maximum allowed (6)",
+		},
+		{
+			name:           "issue 4229 attack A max int32 ndim",
+			payload:        packInt32s(0x7fffffff, 0, int4OID),
+			expectedCode:   "54000",
+			expectedErrSub: "number of array dimensions (2147483647) exceeds the maximum allowed (6)",
+		},
+		{
+			name:           "invalid flags positive",
+			payload:        packInt32s(0, 2, int4OID),
+			expectedCode:   "22P03",
+			expectedErrSub: "invalid array flags",
+		},
+		{
+			name:           "invalid flags negative",
+			payload:        packInt32s(0, -1, int4OID),
+			expectedCode:   "22P03",
+			expectedErrSub: "invalid array flags",
+		},
+		{
+			name:           "issue 4229 attack B mismatched elem OID with overflowing dims",
+			payload:        packInt32s(2, 0, int4ArrayOID, 0x7fffffff, 1, -2, 1, -1, -1),
+			expectedCode:   "42804",
+			expectedErrSub: "binary data has array element type 1007 (integer[]) instead of expected 23 (integer)",
+		},
+		{
+			name:           "issue 4229 attack B variant with matching elem OID",
+			payload:        packInt32s(2, 0, int4OID, 0x7fffffff, 1, -2, 1, -1, -1),
+			expectedCode:   "54000",
+			expectedErrSub: "array size exceeds the maximum allowed (134217727)",
+		},
+		{
+			name:           "element type mismatch text in int4 array",
+			payload:        packInt32s(0, 0, textOID),
+			expectedCode:   "42804",
+			expectedErrSub: "binary data has array element type 25 (text) instead of expected 23 (integer)",
+		},
+		{
+			name:           "truncated dimension headers",
+			payload:        packInt32s(2, 0, int4OID, 1),
+			expectedCode:   "08P01",
+			expectedErrSub: "insufficient data left in message",
+		},
+		{
+			name:           "positive int32 product overflow",
+			payload:        packInt32s(2, 0, int4OID, 0x7fffffff, 1, 2, 1),
+			expectedCode:   "54000",
+			expectedErrSub: "array size exceeds the maximum allowed (134217727)",
+		},
+		{
+			name:           "product wraps int32 to zero",
+			payload:        packInt32s(2, 0, int4OID, 0x40000000, 1, 4, 1),
+			expectedCode:   "54000",
+			expectedErrSub: "array size exceeds the maximum allowed (134217727)",
+		},
+		{
+			name:           "element count exceeds MaxArraySize",
+			payload:        packInt32s(1, 0, int4OID, 134217728, 1),
+			expectedCode:   "54000",
+			expectedErrSub: "array size exceeds the maximum allowed (134217727)",
+		},
+		{
+			name:           "MaxArraySize declared with truncated payload",
+			payload:        packInt32s(1, 0, int4OID, 134217727, 1),
+			expectedCode:   "08P01",
+			expectedErrSub: "insufficient data left in message",
+		},
+		{
+			name:           "lower bound overflow",
+			payload:        packInt32s(1, 0, int4OID, 1, 0x7fffffff, -1),
+			expectedCode:   "54000",
+			expectedErrSub: "array lower bound is too large: 2147483647",
+		},
+		{
+			name:           "large dim with zero dim and lower bound overflow",
+			payload:        packInt32s(2, 0, int4OID, 0x7fffffff, 1, 0, 1),
+			expectedCode:   "54000",
+			expectedErrSub: "array lower bound is too large: 1",
+		},
+		{
+			name:           "negative element length",
+			payload:        packInt32s(1, 0, int4OID, 1, 1, -2),
+			expectedCode:   "22P03",
+			expectedErrSub: "insufficient data left in message",
+		},
+		{
+			name:           "element length exceeds payload",
+			payload:        packInt32s(1, 0, int4OID, 1, 1, 100),
+			expectedCode:   "22P03",
+			expectedErrSub: "insufficient data left in message",
+		},
+		{
+			name:           "trailing bytes after empty array",
+			payload:        packInt32s(0, 0, int4OID, 0),
+			expectedCode:   "22P03",
+			expectedErrSub: "incorrect binary data format",
+		},
+	}
+
+	for _, tc := range arrayErrCases {
+		t.Run("array/"+tc.name, func(t *testing.T) {
+			_, errResp := sendBinaryBind(t, "SELECT $1::int4[];", uint32(int4ArrayOID), tc.payload)
+			require.NotNil(t, errResp, "expected ErrorResponse")
+			assert.Equal(t, tc.expectedCode, errResp.Code)
+			assert.Contains(t, errResp.Message, tc.expectedErrSub)
+		})
+	}
+
+	t.Run("array/valid edge cases after errors", func(t *testing.T) {
+		val, errResp := sendBinaryBind(t, "SELECT $1::int4[];", uint32(int4ArrayOID), packInt32s(2, 0, int4OID, 0x7fffffff, 0, 0, 0))
+		require.Nil(t, errResp)
+		assert.Equal(t, "{}", val)
+
+		val, errResp = sendBinaryBind(t, "SELECT $1::int4[];", uint32(int4ArrayOID), packInt32s(2, 0, int4OID, 2, 1, 2, 1, 4, 1, 4, 2, 4, 3, -1))
+		require.Nil(t, errResp)
+		assert.Equal(t, "{{1,2},{3,NULL}}", val)
+
+		val, errResp = sendBinaryBind(t, "SELECT $1::int4[];", uint32(int4ArrayOID), packInt32s(6, 0, int4OID, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 4, 42))
+		require.Nil(t, errResp)
+		assert.Equal(t, "{{{{{{42}}}}}}", val)
+	})
+
+	recordErrCases := []struct {
+		name           string
+		payload        []byte
+		expectedCode   string
+		expectedErrSub string
+	}{
+		{
+			name:           "empty payload",
+			payload:        []byte{},
+			expectedCode:   "08P01",
+			expectedErrSub: "insufficient data left in message",
+		},
+		{
+			name:           "negative column count",
+			payload:        packInt32s(-1),
+			expectedCode:   "22P03",
+			expectedErrSub: "invalid number of columns: -1",
+		},
+		{
+			name:           "max int32 column count",
+			payload:        packInt32s(0x7fffffff),
+			expectedCode:   "08P01",
+			expectedErrSub: "insufficient data left in message",
+		},
+		{
+			name:           "negative field length",
+			payload:        packInt32s(1, int4OID, -2),
+			expectedCode:   "22P03",
+			expectedErrSub: "insufficient data left in message",
+		},
+		{
+			name:           "field length exceeds payload",
+			payload:        packInt32s(1, int4OID, 100),
+			expectedCode:   "22P03",
+			expectedErrSub: "insufficient data left in message",
+		},
+	}
+
+	for _, tc := range recordErrCases {
+		t.Run("record/"+tc.name, func(t *testing.T) {
+			_, errResp := sendBinaryBind(t, "SELECT $1::rec_bounds_test;", recOID, tc.payload)
+			require.NotNil(t, errResp, "expected ErrorResponse")
+			assert.Equal(t, tc.expectedCode, errResp.Code)
+			assert.Contains(t, errResp.Message, tc.expectedErrSub)
+		})
+	}
+
+	t.Run("record/valid after errors", func(t *testing.T) {
+		validRec := append(packInt32s(2, int4OID, 4, 42, textOID, 2), []byte("hi")...)
+		val, errResp := sendBinaryBind(t, "SELECT $1::rec_bounds_test;", recOID, validRec)
+		require.Nil(t, errResp)
+		assert.Equal(t, "(42,hi)", val)
+	})
 }
 
 // WireScriptTest is used to test wire messages, ensuring that our wire protocol behaves as expected.

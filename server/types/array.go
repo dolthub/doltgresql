@@ -28,6 +28,13 @@ import (
 	"github.com/dolthub/doltgresql/postgres/parser/pgerror"
 )
 
+const (
+	// MaxArrayDims is the maximum number of dimensions allowed in an array (PostgreSQL MAXDIM).
+	MaxArrayDims = 6
+	// MaxArraySize is the maximum total number of elements allowed in an array (PostgreSQL MaxArraySize).
+	MaxArraySize = 134217727
+)
+
 // CreateArrayTypeFromBaseType create array type from given type. This also sets the `Array` on the given base type if
 // it has not already been set.
 func CreateArrayTypeFromBaseType(baseType *DoltgresType) *DoltgresType {
@@ -188,7 +195,7 @@ func deserializeArray(ctx *sql.Context, data []byte, baseType *DoltgresType) ([]
 	for i := range dims {
 		dims[i] = int32(binary.LittleEndian.Uint32(data[dimsOffset+uint32(i)*4:]))
 	}
-	return InflateArray(output, dims), nil
+	return InflateArray(output, dims)
 }
 
 // ArrayDims returns the length of each dimension of the given array value, which is empty for an empty array.
@@ -258,15 +265,59 @@ func appendFlattened(flattened []any, vals []any) []any {
 }
 
 // InflateArray nests the given row-major elements into an array value with the given dimensions.
-func InflateArray(flattened []any, dims []int32) []any {
+func InflateArray(flattened []any, dims []int32) ([]any, error) {
+	if len(dims) == 0 {
+		return flattened, nil
+	}
+
+	if len(flattened) == 0 {
+		hasZero := false
+		for _, dim := range dims {
+			if dim < 0 {
+				return nil, pgerror.Newf(pgcode.InvalidBinaryRepresentation, "invalid array dimension: %d", dim)
+			}
+
+			if dim == 0 {
+				hasZero = true
+			}
+		}
+
+		if !hasZero {
+			return nil, pgerror.New(pgcode.InvalidBinaryRepresentation, "array dimensions do not match element count")
+		}
+
+		return flattened, nil
+	}
+
+	product := int64(1)
+	for _, dim := range dims {
+		if dim <= 0 || product > int64(len(flattened))/int64(dim) {
+			return nil, pgerror.New(pgcode.InvalidBinaryRepresentation, "array dimensions do not match element count")
+		}
+
+		product *= int64(dim)
+	}
+
+	if product != int64(len(flattened)) {
+		return nil, pgerror.New(pgcode.InvalidBinaryRepresentation, "array dimensions do not match element count")
+	}
+
+	return inflateArray(flattened, dims), nil
+}
+
+// inflateArray nests the given row-major elements into an array value with validated dimensions whose product equals
+// len(flattened).
+func inflateArray(flattened []any, dims []int32) []any {
 	if len(dims) <= 1 || len(flattened) == 0 {
 		return flattened
 	}
+
 	subArrayLength := len(flattened) / int(dims[0])
 	vals := make([]any, dims[0])
 	for i := range vals {
-		vals[i] = InflateArray(flattened[i*subArrayLength:(i+1)*subArrayLength], dims[1:])
+		vals[i] = inflateArray(flattened[i*subArrayLength:(i+1)*subArrayLength], dims[1:])
 	}
+
 	return vals
 }
 
