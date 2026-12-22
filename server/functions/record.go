@@ -20,8 +20,9 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/expression"
 
 	"github.com/dolthub/doltgresql/core"
-
 	"github.com/dolthub/doltgresql/core/id"
+	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
+	"github.com/dolthub/doltgresql/postgres/parser/pgerror"
 	pgexprs "github.com/dolthub/doltgresql/server/expression"
 	"github.com/dolthub/doltgresql/server/functions/framework"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
@@ -88,31 +89,60 @@ func record_recv_callable(ctx *sql.Context, _ [4]*pgtypes.DoltgresType, val1, va
 		return nil, err
 	}
 	reader := utils.NewWireReader(data)
+	if reader.RemainingBytes() < 4 {
+		return nil, pgerror.New(pgcode.ProtocolViolation, "insufficient data left in message")
+	}
+
 	count := reader.ReadInt32()
+	if count < 0 {
+		return nil, pgerror.Newf(pgcode.InvalidBinaryRepresentation, "invalid number of columns: %d", count)
+	}
+
+	// Each column requires at least a 4-byte type OID and a 4-byte length prefix in the binary wire format.
+	if uint64(count)*8 > reader.RemainingBytes() {
+		return nil, pgerror.New(pgcode.ProtocolViolation, "insufficient data left in message")
+	}
+
 	recordVals := make([]pgtypes.RecordValue, count)
 	for i := range recordVals {
+		if reader.RemainingBytes() < 8 {
+			return nil, pgerror.New(pgcode.ProtocolViolation, "insufficient data left in message")
+		}
+
 		typeID := id.Type(id.Cache().ToInternal(reader.ReadUint32()))
 		recordType, err := typeColl.GetType(ctx, typeID)
 		if err != nil {
 			return nil, err
 		}
+
 		if recordType == nil {
 			return nil, pgtypes.ErrTypeDoesNotExist.New(typeID.TypeName())
 		}
+
 		valLen := reader.ReadInt32()
 		var recordVal any
 		if valLen != -1 {
+			if valLen < 0 || uint64(valLen) > reader.RemainingBytes() {
+				return nil, pgerror.New(pgcode.InvalidBinaryRepresentation, "insufficient data left in message")
+			}
+
 			valBytes := reader.ReadBytes(uint32(valLen))
 			recordVal, err = recordType.CallReceive(ctx, valBytes)
 			if err != nil {
 				return nil, err
 			}
 		}
+
 		recordVals[i] = pgtypes.RecordValue{
 			Value: recordVal,
 			Type:  recordType,
 		}
 	}
+
+	if reader.RemainingBytes() != 0 {
+		return nil, pgerror.New(pgcode.InvalidBinaryRepresentation, "incorrect binary data format")
+	}
+
 	return recordVals, nil
 }
 

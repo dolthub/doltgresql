@@ -2348,7 +2348,7 @@ func TestAuthDoltProcedures(t *testing.T) {
 				// TODO(elianddb): unsupported type int
 				authTestSkipAssertAsBasic("select dolt_stash('push', 'to_rm');", []sql.Row{{int64(0)}}, ""),
 
-				authTestAssertAsBasic("select dolt_tag('-m', 'dolt_rm procedure', 'to_rm', 'HEAD');", []sql.Row{{int64(0)}}, ""),
+				authTestAssertAsBasic("select dolt_tag('-m', 'dolt_rm procedure', 'to_rm', 'HEAD');", nil, functions.ErrDoltProcedurePermissionDenied.Error()),
 				authTestAssertAsBasic("select dolt_verify_constraints('--all');", []sql.Row{{int64(0)}}, ""),
 
 				// TODO(elianddb): provider does not implement ExtendedStatsProvider

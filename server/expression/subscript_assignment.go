@@ -308,5 +308,5 @@ func replaceArrayRegion(vals, replacements []any, baseType *types.DoltgresType, 
 		}
 	}
 
-	return types.InflateArray(flat, dims), nil
+	return types.InflateArray(flat, dims)
 }
