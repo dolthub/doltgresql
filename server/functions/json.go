@@ -19,7 +19,6 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/cockroachdb/apd/v3"
 	"github.com/cockroachdb/errors"
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
@@ -75,7 +74,9 @@ func initJson() {
 	framework.RegisterFunction(json_recv)
 	framework.RegisterFunction(json_send)
 	framework.RegisterFunction(json_build_array)
+	framework.RegisterFunction(json_build_array_noargs)
 	framework.RegisterFunction(json_build_object)
+	framework.RegisterFunction(json_build_object_noargs)
 }
 
 // json_in represents the PostgreSQL function of json type IO input.
@@ -230,131 +231,118 @@ var json_send = framework.Function1{
 	},
 }
 
-// json_build_array represents the PostgreSQL function json_build_array(VARIADIC "any").
+// json_build_array represents the PostgreSQL function json_build_array.
 var json_build_array = framework.Function1N{
-	Name:       "json_build_array",
-	Return:     pgtypes.Json,
-	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Any},
-	Callable: func(ctx *sql.Context, t []*pgtypes.DoltgresType, val1 any, vals []any) (any, error) {
-		sb := strings.Builder{}
-		sb.WriteByte('[')
-		for i, val := range append([]any{val1}, vals...) {
-			if i > 0 {
-				sb.WriteString(", ")
-			}
-			raw, err := valueToJsonRaw(ctx, t[i], val)
-			if err != nil {
-				return nil, err
-			}
-			sb.Write(raw)
-		}
-		sb.WriteByte(']')
-		return sb.String(), nil
+	Name:               "json_build_array",
+	Return:             pgtypes.Json,
+	Parameters:         [1]*pgtypes.DoltgresType{pgtypes.Any},
+	IsNonDeterministic: true,
+	Callable: func(ctx *sql.Context, paramsAndReturn []*pgtypes.DoltgresType, val1 any, vals []any) (any, error) {
+		return buildJsonArray(ctx, paramsAndReturn, append([]any{val1}, vals...))
 	},
 }
 
-// json_build_object represents the PostgreSQL function json_build_object(VARIADIC "any"). Similar to PostgreSQL, the
-// order of the keys and any duplicate keys are retained, as the result is JSON text rather than a parsed document.
+// json_build_array_noargs represents the PostgreSQL function json_build_array, taking no arguments.
+var json_build_array_noargs = framework.Function0{
+	Name:   "json_build_array",
+	Return: pgtypes.Json,
+	Callable: func(ctx *sql.Context) (any, error) {
+		return "[]", nil
+	},
+}
+
+// json_build_object represents the PostgreSQL function json_build_object.
 var json_build_object = framework.Function1N{
-	Name:       "json_build_object",
-	Return:     pgtypes.Json,
-	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Any},
-	Callable: func(ctx *sql.Context, t []*pgtypes.DoltgresType, val1 any, vals []any) (any, error) {
-		args := append([]any{val1}, vals...)
-		if len(args)%2 != 0 {
-			return nil, errOddJsonObjectArguments
+	Name:               "json_build_object",
+	Return:             pgtypes.Json,
+	Parameters:         [1]*pgtypes.DoltgresType{pgtypes.Any},
+	IsNonDeterministic: true,
+	Callable: func(ctx *sql.Context, paramsAndReturn []*pgtypes.DoltgresType, val1 any, vals []any) (any, error) {
+		nullKeyError := func(argNumber int) error {
+			return errors.WithHint(
+				pgerror.Newf(pgcode.InvalidParameterValue, "argument %d cannot be null", argNumber),
+				"Object keys should be text.")
 		}
-		sb := strings.Builder{}
-		sb.WriteByte('{')
-		for i := 0; i < len(args); i += 2 {
-			if i > 0 {
-				sb.WriteString(", ")
-			}
-			key, err := jsonObjectKey(ctx, t[i], args[i], i+1)
-			if err != nil {
-				return nil, err
-			}
-			keyBytes, err := marshalJson(key)
-			if err != nil {
-				return nil, err
-			}
-			raw, err := valueToJsonRaw(ctx, t[i+1], args[i+1])
-			if err != nil {
-				return nil, err
-			}
-			sb.Write(keyBytes)
-			sb.WriteString(" : ")
-			sb.Write(raw)
-		}
-		sb.WriteByte('}')
-		return sb.String(), nil
+		return buildJsonObject(ctx, "json_build_object", paramsAndReturn, append([]any{val1}, vals...), nullKeyError)
 	},
 }
 
-// errOddJsonObjectArguments is returned when a key does not have a value in json_build_object or jsonb_build_object.
-var errOddJsonObjectArguments = pgerror.New(pgcode.InvalidParameterValue, "argument list must have even number of elements")
-
-// jsonObjectKey returns the text of an argument that is used as an object key in json_build_object and
-// jsonb_build_object. The position is the 1-based position of the argument, which is used in the error message.
-func jsonObjectKey(ctx *sql.Context, typ *pgtypes.DoltgresType, val any, position int) (string, error) {
-	if val == nil {
-		return "", pgerror.Newf(pgcode.InvalidParameterValue, "argument %d cannot be null", position)
-	}
-	keyType := typ
-	if keyType.TypType == pgtypes.TypeType_Domain {
-		keyType = keyType.DomainUnderlyingBaseType()
-	}
-	if keyType.IsArrayType() || keyType.IsCompositeType() || keyType.ID == pgtypes.Json.ID || keyType.ID == pgtypes.JsonB.ID {
-		return "", pgerror.New(pgcode.InvalidParameterValue, "key value must be scalar, not array, composite, or json")
-	}
-	raw, err := valueToJsonRaw(ctx, typ, val)
-	if err != nil {
-		return "", err
-	}
-	// Numbers and booleans are the only scalars that are not already JSON strings
-	if raw[0] != '"' {
-		return string(raw), nil
-	}
-	var key string
-	err = json.Unmarshal(raw, &key)
-	return key, err
+// json_build_object_noargs represents the PostgreSQL function json_build_object, taking no arguments.
+var json_build_object_noargs = framework.Function0{
+	Name:   "json_build_object",
+	Return: pgtypes.Json,
+	Callable: func(ctx *sql.Context) (any, error) {
+		return "{}", nil
+	},
 }
 
-// valueToJsonInterface converts a value to the plain Go representation that it has inside of a JSONB document. This
-// follows the same rules as valueToJsonRaw. A NUMERIC is returned as it is, since a float64 cannot hold all of its digits.
-func valueToJsonInterface(ctx *sql.Context, typ *pgtypes.DoltgresType, val any) (any, error) {
-	if val == nil {
-		return nil, nil
-	}
-	if arr, ok := val.([]any); ok {
-		// Nested slices are the inner dimensions of the same array, so they share the element type
-		elemType := typ
-		if elemType.TypType == pgtypes.TypeType_Domain {
-			elemType = elemType.DomainUnderlyingBaseType()
+// buildJsonArray renders the values as a JSON array, converting each one according to its own type.
+func buildJsonArray(ctx *sql.Context, argTypes []*pgtypes.DoltgresType, args []any) (string, error) {
+	sb := strings.Builder{}
+	sb.WriteByte('[')
+	for i, arg := range args {
+		if i > 0 {
+			sb.WriteString(", ")
 		}
-		if elemType.IsArrayType() {
-			elemType = elemType.ArrayBaseType()
+		value, err := valueToJsonRaw(ctx, argTypes[i], arg)
+		if err != nil {
+			return "", err
 		}
-		elements := make([]any, len(arr))
-		for i, el := range arr {
-			var err error
-			if elements[i], err = valueToJsonInterface(ctx, elemType, el); err != nil {
-				return nil, err
-			}
+		sb.Write(value)
+	}
+	sb.WriteByte(']')
+	return sb.String(), nil
+}
+
+// buildJsonObject renders alternating keys and values as a JSON object. As in PostgreSQL, the order of the keys and any
+// duplicates are retained. nullKeyError receives the 1-based position of the offending argument.
+func buildJsonObject(ctx *sql.Context, fnName string, argTypes []*pgtypes.DoltgresType, args []any, nullKeyError func(argNumber int) error) (string, error) {
+	if len(args)%2 != 0 {
+		return "", errors.WithHintf(
+			pgerror.New(pgcode.InvalidParameterValue, "argument list must have even number of elements"),
+			"The arguments of %s() must consist of alternating keys and values.", fnName)
+	}
+	sb := strings.Builder{}
+	sb.WriteByte('{')
+	for i := 0; i < len(args); i += 2 {
+		if i > 0 {
+			sb.WriteString(", ")
 		}
-		return elements, nil
+		if args[i] == nil {
+			return "", nullKeyError(i + 1)
+		}
+		key, err := jsonObjectKey(ctx, argTypes[i], args[i])
+		if err != nil {
+			return "", err
+		}
+		value, err := valueToJsonRaw(ctx, argTypes[i+1], args[i+1])
+		if err != nil {
+			return "", err
+		}
+		sb.Write(key)
+		sb.WriteString(" : ")
+		sb.Write(value)
 	}
-	if doc, ok := val.(sql.JSONWrapper); ok {
-		return doc.ToInterface(ctx)
+	sb.WriteByte('}')
+	return sb.String(), nil
+}
+
+// jsonObjectKey renders a non-NULL scalar as a quoted JSON object key.
+func jsonObjectKey(ctx *sql.Context, keyType *pgtypes.DoltgresType, key any) (json.RawMessage, error) {
+	baseType := keyType
+	if baseType.TypType == pgtypes.TypeType_Domain {
+		baseType = baseType.DomainUnderlyingBaseType()
 	}
-	raw, err := valueToJsonRaw(ctx, typ, val)
+	if baseType.IsArrayType() || baseType.IsCompositeType() ||
+		baseType.ID == pgtypes.Json.ID || baseType.ID == pgtypes.JsonB.ID {
+		return nil, pgerror.New(pgcode.InvalidParameterValue, "key value must be scalar, not array, composite, or json")
+	}
+	raw, err := valueToJsonRaw(ctx, keyType, key)
 	if err != nil {
 		return nil, err
 	}
-	if decimal, ok := val.(*apd.Decimal); ok && decimal.Form == apd.Finite {
-		return decimal, nil
+	if raw[0] == '"' {
+		return raw, nil
 	}
-	var res any
-	err = types.JsonUnmarshal(raw, &res)
-	return res, err
+	return marshalJsonString(string(raw))
 }

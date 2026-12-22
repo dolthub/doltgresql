@@ -15,11 +15,18 @@
 package functions
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
+	"strconv"
+	"strings"
 
+	"github.com/cockroachdb/apd/v3"
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
 
+	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
+	"github.com/dolthub/doltgresql/postgres/parser/pgerror"
 	"github.com/dolthub/doltgresql/server/functions/framework"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 	"github.com/dolthub/doltgresql/utils"
@@ -33,8 +40,9 @@ func initJsonB() {
 	framework.RegisterFunction(jsonb_send)
 	framework.RegisterFunction(jsonb_cmp)
 	framework.RegisterFunction(jsonb_build_array)
+	framework.RegisterFunction(jsonb_build_array_noargs)
 	framework.RegisterFunction(jsonb_build_object)
-
+	framework.RegisterFunction(jsonb_build_object_noargs)
 }
 
 // jsonb_in represents the PostgreSQL function of jsonb type IO input.
@@ -121,43 +129,98 @@ var jsonb_cmp = framework.Function2{
 	},
 }
 
-// jsonb_build_array represents the PostgreSQL function jsonb_build_array(VARIADIC "any").
+// jsonb_build_array represents the PostgreSQL function jsonb_build_array.
 var jsonb_build_array = framework.Function1N{
-	Name:       "jsonb_build_array",
-	Return:     pgtypes.JsonB,
-	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Any},
-	Callable: func(ctx *sql.Context, t []*pgtypes.DoltgresType, val1 any, vals []any) (any, error) {
-		elements := make([]any, len(vals)+1)
-		for i, val := range append([]any{val1}, vals...) {
-			var err error
-			if elements[i], err = valueToJsonInterface(ctx, t[i], val); err != nil {
-				return nil, err
-			}
+	Name:               "jsonb_build_array",
+	Return:             pgtypes.JsonB,
+	Parameters:         [1]*pgtypes.DoltgresType{pgtypes.Any},
+	IsNonDeterministic: true,
+	Callable: func(ctx *sql.Context, paramsAndReturn []*pgtypes.DoltgresType, val1 any, vals []any) (any, error) {
+		array, err := buildJsonArray(ctx, paramsAndReturn, append([]any{val1}, vals...))
+		if err != nil {
+			return nil, err
 		}
-		return types.JSONDocument{Val: elements}, nil
+		return parseJsonbPreservingNumerics(array)
 	},
 }
 
-// jsonb_build_object represents the PostgreSQL function jsonb_build_object(VARIADIC "any").
-var jsonb_build_object = framework.Function1N{
-	Name:       "jsonb_build_object",
-	Return:     pgtypes.JsonB,
-	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Any},
-	Callable: func(ctx *sql.Context, t []*pgtypes.DoltgresType, val1 any, vals []any) (any, error) {
-		args := append([]any{val1}, vals...)
-		if len(args)%2 != 0 {
-			return nil, errOddJsonObjectArguments
-		}
-		object := make(map[string]any, len(args)/2)
-		for i := 0; i < len(args); i += 2 {
-			key, err := jsonObjectKey(ctx, t[i], args[i], i+1)
-			if err != nil {
-				return nil, err
-			}
-			if object[key], err = valueToJsonInterface(ctx, t[i+1], args[i+1]); err != nil {
-				return nil, err
-			}
-		}
-		return types.JSONDocument{Val: object}, nil
+// jsonb_build_array_noargs represents the PostgreSQL function jsonb_build_array, taking no arguments.
+var jsonb_build_array_noargs = framework.Function0{
+	Name:   "jsonb_build_array",
+	Return: pgtypes.JsonB,
+	Callable: func(ctx *sql.Context) (any, error) {
+		return types.JSONDocument{Val: []any{}}, nil
 	},
+}
+
+// jsonb_build_object represents the PostgreSQL function jsonb_build_object.
+var jsonb_build_object = framework.Function1N{
+	Name:               "jsonb_build_object",
+	Return:             pgtypes.JsonB,
+	Parameters:         [1]*pgtypes.DoltgresType{pgtypes.Any},
+	IsNonDeterministic: true,
+	Callable: func(ctx *sql.Context, paramsAndReturn []*pgtypes.DoltgresType, val1 any, vals []any) (any, error) {
+		nullKeyError := func(argNumber int) error {
+			return pgerror.Newf(pgcode.InvalidParameterValue, "argument %d: key must not be null", argNumber)
+		}
+		object, err := buildJsonObject(ctx, "jsonb_build_object", paramsAndReturn, append([]any{val1}, vals...), nullKeyError)
+		if err != nil {
+			return nil, err
+		}
+		return parseJsonbPreservingNumerics(object)
+	},
+}
+
+// jsonb_build_object_noargs represents the PostgreSQL function jsonb_build_object, taking no arguments.
+var jsonb_build_object_noargs = framework.Function0{
+	Name:   "jsonb_build_object",
+	Return: pgtypes.JsonB,
+	Callable: func(ctx *sql.Context) (any, error) {
+		return types.JSONDocument{Val: map[string]any{}}, nil
+	},
+}
+
+// parseJsonbPreservingNumerics parses JSON text without the loss of scale and precision that comes from reading every
+// number as a float64.
+func parseJsonbPreservingNumerics(input string) (types.JSONDocument, error) {
+	decoder := json.NewDecoder(strings.NewReader(input))
+	decoder.UseNumber()
+	var val any
+	if err := decoder.Decode(&val); err != nil {
+		return types.JSONDocument{}, err
+	}
+	val, err := convertJsonNumbers(val)
+	if err != nil {
+		return types.JSONDocument{}, err
+	}
+	return types.JSONDocument{Val: val}, nil
+}
+
+// convertJsonNumbers replaces every json.Number within val, in place where possible. Numbers become a float64, which is
+// how jsonb documents represent them elsewhere, unless that would print differently, in which case they become decimals.
+func convertJsonNumbers(val any) (any, error) {
+	var err error
+	switch v := val.(type) {
+	case map[string]any:
+		for key, element := range v {
+			if v[key], err = convertJsonNumbers(element); err != nil {
+				return nil, err
+			}
+		}
+	case []any:
+		for i, element := range v {
+			if v[i], err = convertJsonNumbers(element); err != nil {
+				return nil, err
+			}
+		}
+	case json.Number:
+		const maxExactFloatInteger = 1 << 53
+		f, err := v.Float64()
+		if err == nil && math.Abs(f) < maxExactFloatInteger && strconv.FormatFloat(f, 'f', -1, 64) == v.String() {
+			return f, nil
+		}
+		decimal, _, err := apd.NewFromString(v.String())
+		return decimal, err
+	}
+	return val, nil
 }

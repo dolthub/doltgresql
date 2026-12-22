@@ -2738,7 +2738,6 @@ func TestJsonFunctions(t *testing.T) {
 				},
 				{
 					Query:            `SELECT json_build_array();`,
-					Skip:             true, // variadic functions can't handle 0 arguments right now
 					ExpectedColNames: []string{"json_build_array"},
 					Expected:         []sql.Row{{`[]`}},
 				},
@@ -2812,7 +2811,6 @@ func TestJsonFunctions(t *testing.T) {
 				},
 				{
 					Query:            `SELECT jsonb_build_array();`,
-					Skip:             true, // variadic functions can't handle 0 arguments right now
 					ExpectedColNames: []string{"jsonb_build_array"},
 					Expected:         []sql.Row{{`[]`}},
 				},
@@ -2834,6 +2832,87 @@ func TestJsonFunctions(t *testing.T) {
 					Query:            `SELECT jsonb_build_object(1, 2, 'b', 3);`,
 					ExpectedColNames: []string{"jsonb_build_object"},
 					Expected:         []sql.Row{{`{"1": 2, "b": 3}`}},
+				},
+			},
+		},
+		{
+			Name: "json_build functions with mixed argument types",
+			SetUpScript: []string{
+				`SET TIME ZONE 'UTC';`,
+				`CREATE TABLE people (id INT PRIMARY KEY, name TEXT, n NUMERIC(10,2), ts TIMESTAMP, d DATE, jb JSONB, arr INT[], b BOOL, vc VARCHAR(10));`,
+				`INSERT INTO people VALUES (1, 'ann', 12.50, '2024-01-02 03:04:05', '2024-01-02', '{"b":1,"a":2}', '{1,2}', true, 'v<&>'), (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);`,
+				`CREATE TABLE docs (pk INT PRIMARY KEY, v JSONB);`,
+				`INSERT INTO docs SELECT id, jsonb_build_object('id', id, 'price', n, 'half', 1.5, 'float', 2.5::float8, 'name', name) FROM people;`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT json_build_object('id', id, 'name', name)::text FROM people ORDER BY id;`,
+					Expected: []sql.Row{{`{"id" : 1, "name" : "ann"}`}, {`{"id" : 2, "name" : null}`}},
+				},
+				{
+					Query:    `SELECT jsonb_build_object('id', id, 'name', name)::text FROM people ORDER BY id;`,
+					Expected: []sql.Row{{`{"id": 1, "name": "ann"}`}, {`{"id": 2, "name": null}`}},
+				},
+				{
+					Query:    `SELECT json_build_array(id, name, n, ts, d, jb, arr, b, vc)::text FROM people WHERE id = 1;`,
+					Expected: []sql.Row{{`[1, "ann", 12.50, "2024-01-02T03:04:05", "2024-01-02", {"a": 2, "b": 1}, [1,2], true, "v<&>"]`}},
+				},
+				{
+					Query:    `SELECT jsonb_build_array(id, name, n, ts, d, jb, arr, b, vc)::text FROM people WHERE id = 1;`,
+					Expected: []sql.Row{{`[1, "ann", 12.50, "2024-01-02T03:04:05", "2024-01-02", {"a": 2, "b": 1}, [1, 2], true, "v<&>"]`}},
+				},
+				{
+					Query:    `SELECT json_build_object('z', 1, 'a', 'x', 'z', true, 'n', NULL)::text;`,
+					Expected: []sql.Row{{`{"z" : 1, "a" : "x", "z" : true, "n" : null}`}},
+				},
+				{
+					Query:    `SELECT jsonb_build_object('z', 1, 'a', 'x', 'z', true, 'n', NULL)::text;`,
+					Expected: []sql.Row{{`{"a": "x", "n": null, "z": true}`}},
+				},
+				{
+					Query:    `SELECT json_build_object(true, 1, 2.50, 'x', '2024-01-02'::date, 3)::text;`,
+					Expected: []sql.Row{{`{"true" : 1, "2.50" : "x", "2024-01-02" : 3}`}},
+				},
+				{
+					Query:    `SELECT jsonb_build_array('a', 9007199254740993, 12345678901234567890.123, 1.10)::text;`,
+					Expected: []sql.Row{{`["a", 9007199254740993, 12345678901234567890.123, 1.10]`}},
+				},
+				{
+					Query:    `SELECT json_build_array(NULL, 1, interval '1 day', time '01:02')::text;`,
+					Expected: []sql.Row{{`[null, 1, "1 day", "01:02:00"]`}},
+				},
+				{
+					Query:    `SELECT json_build_object()::text, jsonb_build_object()::text;`,
+					Expected: []sql.Row{{`{}`, `{}`}},
+				},
+				{
+					// TODO: numbers read from storage lose their scale, so Postgres returns 12.50 for the price
+					Query:    `SELECT jsonb_typeof(v->'price'), jsonb_typeof(v->'half'), jsonb_typeof(v->'float'), v::text FROM docs WHERE pk = 1;`,
+					Expected: []sql.Row{{`number`, `number`, `number`, `{"id": 1, "half": 1.5, "name": "ann", "float": 2.5, "price": 12.5}`}},
+				},
+				{
+					Query:       `SELECT json_build_object(name, id) FROM people;`,
+					ExpectedErr: "argument 1 cannot be null",
+				},
+				{
+					Query:       `SELECT jsonb_build_object('a', 1, NULL, 1);`,
+					ExpectedErr: "argument 3: key must not be null",
+				},
+				{
+					Query:       `SELECT json_build_object('{a}'::text[], 1);`,
+					ExpectedErr: "key value must be scalar, not array, composite, or json",
+				},
+				{
+					Query:       `SELECT json_build_object('{}'::json, 1);`,
+					ExpectedErr: "key value must be scalar, not array, composite, or json",
+				},
+				{
+					Query:       `SELECT json_build_object(ROW(1), 1);`,
+					ExpectedErr: "key value must be scalar, not array, composite, or json",
+				},
+				{
+					Query:    `SELECT to_json('<a>&'::text)::text, array_to_json(ARRAY['<a>&'])::text, row_to_json(ROW('<a>&'))::text;`,
+					Expected: []sql.Row{{`"<a>&"`, `["<a>&"]`, `{"f1":"<a>&"}`}},
 				},
 			},
 		},

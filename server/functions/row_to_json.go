@@ -19,7 +19,6 @@ import (
 	"strings"
 
 	"github.com/dolthub/go-mysql-server/sql"
-	"github.com/goccy/go-json"
 
 	"github.com/dolthub/doltgresql/server/functions/framework"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
@@ -71,7 +70,7 @@ func rowToJson(ctx *sql.Context, rowType *pgtypes.DoltgresType, values []pgtypes
 			}
 		}
 
-		keyBytes, err := json.Marshal(keys[i])
+		keyBytes, err := marshalJsonString(keys[i])
 		if err != nil {
 			return "", err
 		}
