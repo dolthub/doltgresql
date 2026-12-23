@@ -21,7 +21,6 @@ import (
 	"strings"
 
 	"github.com/cockroachdb/errors"
-	"github.com/dolthub/dolt/go/libraries/doltcore/sqle/dsess"
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/planbuilder"
 	"github.com/dolthub/vitess/go/vt/sqlparser"
@@ -167,8 +166,9 @@ func (h *ConnectionHandler) spoolRowsCallback(query ConvertedQuery, rows *int32,
 	reportsRowsAffected := query.StatementTag == "INSERT" || query.StatementTag == "UPDATE" || query.StatementTag == "DELETE" || query.StatementTag == "MOVE"
 	hasSentRowDescription := false
 	return func(ctx *sql.Context, res *Result) error {
-		sess := dsess.DSessFromSess(ctx.Session)
-		for _, notice := range sess.Notices() {
+		// This may run on a goroutine other than the session's, so it doesn't use the session: the notices queued while
+		// the result's rows were produced come with the result.
+		for _, notice := range res.notices {
 			backendMsg, ok := notice.(pgproto3.BackendMessage)
 			if !ok {
 				return fmt.Errorf("unexpected notice message type: %T", notice)
@@ -177,7 +177,6 @@ func (h *ConnectionHandler) spoolRowsCallback(query ConvertedQuery, rows *int32,
 				return err
 			}
 		}
-		sess.ClearNotices()
 
 		callWithRowReturned := query.StatementTag == "CALL" && res.RowsAffected != 0
 		if returnsRow(query) || callWithRowReturned {

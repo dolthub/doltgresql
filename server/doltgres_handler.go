@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/cockroachdb/errors"
+	"github.com/dolthub/dolt/go/libraries/doltcore/sqle/dsess"
 	sqle "github.com/dolthub/go-mysql-server"
 	"github.com/dolthub/go-mysql-server/server"
 	"github.com/dolthub/go-mysql-server/sql"
@@ -82,21 +83,33 @@ type Result struct {
 	Fields       []pgproto3.FieldDescription `json:"fields"`
 	Rows         []Row                       `json:"rows"`
 	RowsAffected uint64                      `json:"rows_affected"`
-	// availableRowValueCells is the unused tail of the current batch-owned metadata chunk.
-	availableRowValueCells [][]byte
+	// notices are the notices the session queued before the result's rows were produced. They are taken from the
+	// session on the goroutine that uses it, since the result may be sent from another goroutine.
+	notices []any
 }
 
-// nextRowValues returns isolated, batch-owned column metadata for the next row.
-// It carves rows from geometrically grown chunks and caps speculative capacity
-// for wide rows. Returned row slices retain their chunks until the batch is done.
-func (r *Result) nextRowValues(columnCount int) [][]byte {
-	if columnCount <= 0 || len(r.Rows) >= rowsBatch {
+// rowValueArena hands out isolated column metadata for result rows. It carves rows from geometrically grown chunks
+// and caps speculative capacity for wide rows. It starts over every rowsBatch rows, so a chunk only holds rows of one
+// batch.
+type rowValueArena struct {
+	// rows is the number of rows handed out since the arena last started over.
+	rows int
+	// cells is the unused tail of the current chunk.
+	cells [][]byte
+}
+
+// next returns column metadata for the next row.
+func (a *rowValueArena) next(columnCount int) [][]byte {
+	if columnCount <= 0 {
 		return nil
 	}
-	if len(r.availableRowValueCells) < columnCount {
-		remainingRows := rowsBatch - len(r.Rows)
+	if a.rows >= rowsBatch {
+		*a = rowValueArena{}
+	}
+	if len(a.cells) < columnCount {
+		remainingRows := rowsBatch - a.rows
 		// Match the next chunk to the rows already covered, doubling total capacity.
-		chunkRows := len(r.Rows) + 1
+		chunkRows := a.rows + 1
 		// Consume the remainder when another geometric chunk would leave a small tail.
 		if chunkRows*2 > remainingRows {
 			chunkRows = remainingRows
@@ -109,11 +122,12 @@ func (r *Result) nextRowValues(columnCount int) [][]byte {
 		if chunkRows > maxChunkRows {
 			chunkRows = maxChunkRows
 		}
-		r.availableRowValueCells = make([][]byte, chunkRows*columnCount)
+		a.cells = make([][]byte, chunkRows*columnCount)
 	}
 	// Clamp capacity so appending cannot overwrite the following row's metadata.
-	rowValues := r.availableRowValueCells[:columnCount:columnCount]
-	r.availableRowValueCells = r.availableRowValueCells[columnCount:]
+	rowValues := a.cells[:columnCount:columnCount]
+	a.cells = a.cells[columnCount:]
+	a.rows++
 	return rowValues
 }
 
@@ -518,6 +532,9 @@ func (h *DoltgresHandler) doQuery(ctx context.Context, c *mysql.Conn, query stri
 		return nil
 	}
 
+	if r != nil {
+		r.notices = append(r.notices, takeNotices(sqlCtx)...)
+	}
 	return callback(sqlCtx, r)
 }
 
@@ -785,16 +802,29 @@ func (h *DoltgresHandler) resultForDefaultIter(ctx *sql.Context, schema sql.Sche
 		}
 	}
 
+	// The session isn't safe for concurrent use, so the goroutine that reads the row iterator is the only one here that
+	// may use it. Rows are encoded on the batching goroutine when every column can be encoded without the session, and
+	// on the iterator's goroutine otherwise. This is decided before any row is read.
+	encodeOffSession := encodesWithoutSession(ctx, schema, formatCodes)
+
 	wg := sync.WaitGroup{}
 	wg.Add(3)
 	eg, ctx := ctx.NewErrgroup()
+	// The batching and sending goroutines get contexts whose sessions fail any use, rather than racing with the
+	// iterator's goroutine.
+	encodeSess := &sessionlessEncoding{logger: ctx.GetLogger()}
+	encodeCtx := ctx.WithContext(ctx.Context)
+	encodeCtx.Session = encodeSess
+	sendCtx := ctx.WithContext(ctx.Context)
+	sendCtx.Session = &sessionlessEncoding{logger: encodeSess.logger}
 
-	// Read rows off the row iterator and send them to the row channel.
-	var rowChan = make(chan sql.Row, 512)
+	// Read rows off the row iterator and send them to the row channel, encoded unless encodeOffSession is set.
+	var rowChan = make(chan spooledRow, 512)
 	eg.Go(func() (err error) {
 		defer pan2err(&err)
 		defer wg.Done()
 		defer close(rowChan)
+		var arena rowValueArena
 		for {
 			select {
 			case <-ctx.Done():
@@ -807,8 +837,26 @@ func (h *DoltgresHandler) resultForDefaultIter(ctx *sql.Context, schema sql.Sche
 				if iErr != nil {
 					return iErr
 				}
+				r := spooledRow{notices: takeNotices(ctx)}
+				if types.IsOkResult(row) {
+					result := row[0].(types.OkResult)
+					r.ok = &result
+				} else if encodeOffSession {
+					// Each row is encoded with the settings in effect when it was produced, as Postgres does, since
+					// the row's own expressions may have changed them.
+					if r.cfg, err = core.GetOutputConfig(ctx); err != nil {
+						return err
+					}
+					r.row = row
+				} else {
+					r.encoded = arena.next(len(schema))
+					if err = rowToBytesInto(ctx, schema, row, formatCodes, r.encoded); err != nil {
+						return err
+					}
+					ctx.GetLogger().Tracef("spooling result row %s", r.encoded)
+				}
 				select {
-				case rowChan <- row:
+				case rowChan <- r:
 				case <-ctx.Done():
 					return nil
 				}
@@ -827,13 +875,14 @@ func (h *DoltgresHandler) resultForDefaultIter(ctx *sql.Context, schema sql.Sche
 	timer := time.NewTimer(waitTime)
 	defer timer.Stop()
 
-	// Drain rows from rowChan, convert to wire format, and send to resChan
+	// Drain rows from rowChan, convert any that aren't yet to wire format, and send them to resChan
 	var resChan = make(chan *Result, 4)
 	var res *Result
 	eg.Go(func() (err error) {
 		defer pan2err(&err)
 		defer wg.Done()
 		defer close(resChan)
+		var arena rowValueArena
 		for {
 			if res == nil {
 				res = &Result{
@@ -843,46 +892,48 @@ func (h *DoltgresHandler) resultForDefaultIter(ctx *sql.Context, schema sql.Sche
 			}
 
 			select {
-			case <-ctx.Done():
-				return context.Cause(ctx)
+			case <-encodeCtx.Done():
+				return context.Cause(encodeCtx)
 
 			case <-timer.C:
 				if h.readTimeout != 0 {
 					// Cancel and return so Vitess can call the CloseConnection callback
-					ctx.GetLogger().Tracef("connection timeout")
+					encodeCtx.GetLogger().Tracef("connection timeout")
 					return errors.Errorf("row read wait bigger than connection timeout")
 				}
 
-			case row, ok := <-rowChan:
+			case r, ok := <-rowChan:
 				if !ok {
 					return nil
 				}
 
-				if types.IsOkResult(row) {
+				res.notices = append(res.notices, r.notices...)
+				if r.ok != nil {
 					if res.RowsAffected > 0 {
 						panic("Got OkResult mixed with RowResult")
 					}
-					result := row[0].(types.OkResult)
 					res.Fields = nil
 					res.Rows = nil
-					res.RowsAffected = result.RowsAffected
+					res.RowsAffected = r.ok.RowsAffected
 					continue
 				}
 
-				outputRow := res.nextRowValues(len(schema))
-				rErr := rowToBytesInto(ctx, schema, row, formatCodes, outputRow)
-				if rErr != nil {
-					return rErr
+				outputRow := r.encoded
+				if r.cfg != nil {
+					outputRow = arena.next(len(schema))
+					encodeSess.cfg = r.cfg
+					if rErr := rowToBytesInto(encodeCtx, schema, r.row, formatCodes, outputRow); rErr != nil {
+						return rErr
+					}
+					encodeCtx.GetLogger().Tracef("spooling result row %s", outputRow)
 				}
-
-				ctx.GetLogger().Tracef("spooling result row %s", outputRow)
 				res.Rows = append(res.Rows, Row{outputRow})
 				res.RowsAffected++
 
 				if res.RowsAffected == rowsBatch {
 					select {
-					case <-ctx.Done():
-						return context.Cause(ctx)
+					case <-encodeCtx.Done():
+						return context.Cause(encodeCtx)
 					case resChan <- res:
 						res = nil
 					}
@@ -899,14 +950,14 @@ func (h *DoltgresHandler) resultForDefaultIter(ctx *sql.Context, schema sql.Sche
 		defer wg.Done()
 		for {
 			select {
-			case <-ctx.Done():
-				return context.Cause(ctx)
+			case <-sendCtx.Done():
+				return context.Cause(sendCtx)
 			case r, ok := <-resChan:
 				if !ok {
 					return nil
 				}
 				processedAtLeastOneBatch = true
-				cErr := callback(ctx, r)
+				cErr := callback(sendCtx, r)
 				if cErr != nil {
 					return cErr
 				}
@@ -924,6 +975,7 @@ func (h *DoltgresHandler) resultForDefaultIter(ctx *sql.Context, schema sql.Sche
 
 	err := eg.Wait()
 	if err != nil {
+		requeueUnsentNotices(ctx, resChan, res, rowChan)
 		if printErrorStackTraces {
 			fmt.Printf("error running query: %+v\n", err)
 		}
@@ -932,6 +984,124 @@ func (h *DoltgresHandler) resultForDefaultIter(ctx *sql.Context, schema sql.Sche
 	}
 
 	return res, processedAtLeastOneBatch, nil
+}
+
+// requeueUnsentNotices puts the notices of rows that were never sent back in the session, ahead of any queued since,
+// as if they had never been taken. It must run on the goroutine that uses the session, once the spooling goroutines
+// have closed |resChan| and |rowChan|.
+func requeueUnsentNotices(ctx *sql.Context, resChan <-chan *Result, res *Result, rowChan <-chan spooledRow) {
+	var notices []any
+	for r := range resChan {
+		notices = append(notices, r.notices...)
+	}
+	if res != nil {
+		notices = append(notices, res.notices...)
+	}
+	for r := range rowChan {
+		notices = append(notices, r.notices...)
+	}
+	sess, ok := ctx.Session.(*dsess.DoltSession)
+	if !ok || len(notices) == 0 {
+		return
+	}
+	notices = append(notices, sess.Notices()...)
+	sess.ClearNotices()
+	for _, notice := range notices {
+		sess.Notice(notice)
+	}
+}
+
+// spooledRow is a result row read from the row iterator, along with the notices the session queued while it was
+// produced. It is an OK result that replaces the current batch, a row in wire format, or a row to be encoded with the
+// OutputConfig the session had when it was produced.
+type spooledRow struct {
+	ok      *types.OkResult
+	encoded [][]byte
+	row     sql.Row
+	cfg     *core.OutputConfig
+	notices []any
+}
+
+// encodesWithoutSession returns whether every column of a result can be encoded without the session, given the
+// OutputConfig in effect when each row was produced. When it returns true, it has resolved each column's output or send
+// function, which may use the session. It must be called on the goroutine that uses the session.
+func encodesWithoutSession(ctx *sql.Context, schema sql.Schema, formatCodes []int16) bool {
+	if len(schema) == 0 || len(formatCodes) != len(schema) {
+		return false
+	}
+	for _, col := range schema {
+		if !columnEncodesWithoutSession(col.Type) {
+			return false
+		}
+	}
+	for i, col := range schema {
+		t, ok := col.Type.(*pgtypes.DoltgresType)
+		if !ok {
+			// A GMS number type is written as text without any function, and in binary with the send function of the
+			// Doltgres type it is converted to.
+			if formatCodes[i] != 1 {
+				continue
+			}
+			t = pgtypes.FromGmsType(col.Type)
+		}
+		if formatCodes[i] == 1 {
+			t.WarmSend(ctx)
+		} else {
+			t.WarmOutput(ctx)
+		}
+	}
+	return true
+}
+
+// columnEncodesWithoutSession returns whether values of a result column's type can be encoded without the session.
+// Besides the Doltgres types that allow it, GMS number types can: they read nothing from the session as text, and in
+// binary they are converted to Doltgres number types. Other GMS types can't, since GMS string types read the session's
+// character set.
+func columnEncodesWithoutSession(typ sql.Type) bool {
+	switch t := typ.(type) {
+	case *pgtypes.DoltgresType:
+		return t.EncodesWithoutSession()
+	case types.NumberTypeImpl_, types.DecimalType_:
+		return true
+	default:
+		return false
+	}
+}
+
+// takeNotices removes and returns the notices queued in the session. It must run on the goroutine that uses the
+// session.
+func takeNotices(ctx *sql.Context) []any {
+	sess, ok := ctx.Session.(*dsess.DoltSession)
+	if !ok {
+		return nil
+	}
+	notices := sess.Notices()
+	if len(notices) > 0 {
+		sess.ClearNotices()
+	}
+	return notices
+}
+
+// sessionlessEncoding is the session of the contexts that result rows are encoded and sent with on goroutines other
+// than the session's. It answers only with its logger and with the OutputConfig of the row being encoded. Every other
+// use panics, since the embedded Session is nil: using the real session there would race with the goroutine that
+// does. Such a panic means encodesWithoutSession allowed a type it shouldn't have, and is handled like any other.
+type sessionlessEncoding struct {
+	sql.Session
+	cfg    *core.OutputConfig
+	logger *logrus.Entry
+}
+
+var _ core.OutputConfigSnapshot = (*sessionlessEncoding)(nil)
+
+// OutputConfigSnapshot implements core.OutputConfigSnapshot.
+func (s *sessionlessEncoding) OutputConfigSnapshot() *core.OutputConfig {
+	return s.cfg
+}
+
+// GetLogger implements sql.Session.
+func (s *sessionlessEncoding) GetLogger() *logrus.Entry {
+	return s.logger
 }
 
 func rowToBytes(ctx *sql.Context, s sql.Schema, row sql.Row, formatCodes []int16) ([][]byte, error) {

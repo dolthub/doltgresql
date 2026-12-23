@@ -98,6 +98,86 @@ func TestArrayVersionZeroRejectsMultidimensional(t *testing.T) {
 	require.Equal(t, nested, deserialized)
 }
 
+func TestInflateArrayValidation(t *testing.T) {
+	t.Run("valid shapes", func(t *testing.T) {
+		res, err := InflateArray([]any{}, nil)
+		require.NoError(t, err)
+		require.Equal(t, []any{}, res)
+
+		res, err = InflateArray([]any{}, []int32{0})
+		require.NoError(t, err)
+		require.Equal(t, []any{}, res)
+
+		res, err = InflateArray([]any{}, []int32{2, 0})
+		require.NoError(t, err)
+		require.Equal(t, []any{}, res)
+
+		res, err = InflateArray([]any{1, 2, 3}, []int32{3})
+		require.NoError(t, err)
+		require.Equal(t, []any{1, 2, 3}, res)
+
+		res, err = InflateArray([]any{1, 2, 3, 4}, []int32{2, 2})
+		require.NoError(t, err)
+		require.Equal(t, []any{[]any{1, 2}, []any{3, 4}}, res)
+	})
+
+	t.Run("invalid shapes rejected without excessive allocation", func(t *testing.T) {
+		cases := []struct {
+			name      string
+			flattened []any
+			dims      []int32
+		}{
+			{
+				name:      "huge first dim with negative second dim",
+				flattened: []any{nil, nil},
+				dims:      []int32{0x7fffffff, -2},
+			},
+			{
+				name:      "first dim larger than flattened length",
+				flattened: []any{1, 2},
+				dims:      []int32{0x7fffffff, 1},
+			},
+			{
+				name:      "negative first dim",
+				flattened: []any{1, 2},
+				dims:      []int32{-2, -1},
+			},
+			{
+				name:      "negative dim with empty flattened",
+				flattened: []any{},
+				dims:      []int32{-1},
+			},
+			{
+				name:      "non-zero dims with empty flattened",
+				flattened: []any{},
+				dims:      []int32{2, 3},
+			},
+			{
+				name:      "zero dim with non-empty flattened",
+				flattened: []any{1, 2},
+				dims:      []int32{0, 2},
+			},
+			{
+				name:      "product mismatch",
+				flattened: []any{1, 2, 3},
+				dims:      []int32{2, 2},
+			},
+			{
+				name:      "int64 multiplication overflow",
+				flattened: []any{1},
+				dims:      []int32{0x7fffffff, 0x7fffffff, 0x7fffffff},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := InflateArray(tc.flattened, tc.dims)
+				require.Error(t, err)
+			})
+		}
+	})
+}
+
 func TestOnlyArrayTypesUseArrayTypeVersion(t *testing.T) {
 	for _, typ := range GetAllBuitInTypes() {
 		expectedVersion := byte(0)

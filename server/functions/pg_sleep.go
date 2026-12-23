@@ -33,11 +33,11 @@ func initPgSleep() {
 
 // pg_sleep_float64 represents the PostgreSQL function of the same name, taking the same parameters.
 var pg_sleep_float64 = framework.Function1{
-	Name:               "pg_sleep",
-	Return:             pgtypes.Void,
-	Parameters:         [1]*pgtypes.DoltgresType{pgtypes.Float64},
-	IsNonDeterministic: true,
-	Strict:             true,
+	Name:       "pg_sleep",
+	Return:     pgtypes.Void,
+	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Float64},
+	Volatile:   true,
+	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val any) (any, error) {
 		f := val.(float64)
 		return nil, sleep(ctx, time.Duration(f*float64(time.Second)))
@@ -46,11 +46,11 @@ var pg_sleep_float64 = framework.Function1{
 
 // pg_sleep_for_interval represents the PostgreSQL function of the same name, taking the same parameters.
 var pg_sleep_for_interval = framework.Function1{
-	Name:               "pg_sleep_for",
-	Return:             pgtypes.Void,
-	Parameters:         [1]*pgtypes.DoltgresType{pgtypes.Interval},
-	IsNonDeterministic: true,
-	Strict:             true,
+	Name:       "pg_sleep_for",
+	Return:     pgtypes.Void,
+	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Interval},
+	Volatile:   true,
+	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val any) (any, error) {
 		d := val.(duration.Duration)
 		return nil, sleep(ctx, time.Duration(d.Nanos()))

@@ -76,7 +76,7 @@ var oidvectorrecv = framework.Function1{
 	Strict:     true,
 	Callable: func(ctx *sql.Context, t [2]*pgtypes.DoltgresType, val any) (any, error) {
 		tArr := [4]*pgtypes.DoltgresType{t[0], pgtypes.Oid, pgtypes.Int32, t[1]}
-		return array_recv.Callable(ctx, tArr, val, id.Cache().ToOID(t[1].ID.AsId()), -1)
+		return array_recv.Callable(ctx, tArr, val, pgtypes.Oid.ID.AsId(), int32(-1))
 	},
 }
 

@@ -15,13 +15,12 @@
 package functions
 
 import (
-	"strings"
 	"time"
 
 	"github.com/dolthub/go-mysql-server/sql"
 
+	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/postgres/parser/duration"
-	"github.com/dolthub/doltgresql/postgres/parser/pgdate"
 	"github.com/dolthub/doltgresql/postgres/parser/timeofday"
 	"github.com/dolthub/doltgresql/postgres/parser/timetz"
 	"github.com/dolthub/doltgresql/server/functions/framework"
@@ -166,31 +165,10 @@ var timezone_interval_timestamp = framework.Function2{
 // It returns location, offset of the given timezone.
 // It also returns true if given timezone is offset; false if named timezone.
 func convertTzToOffsetSecs(t time.Time, tz string) (*time.Location, int32, bool, error) {
-	if strings.ToLower(tz) == "utc" {
-		tz = "UTC"
-	}
-	loc, err := time.LoadLocation(tz)
-	if err == nil {
-		_, offsetSecsUnconverted := t.In(loc).Zone()
-		return loc, int32(offsetSecsUnconverted), false, nil
-	}
-
-	if abbr, tzid := pgdate.GetTimezoneIdentifier(tz); tzid != "" {
-		loc, err = time.LoadLocation(tzid)
-		if err == nil {
-			_, offsetSecsUnconverted := t.In(loc).Zone()
-			return loc, int32(offsetSecsUnconverted), false, nil
-		}
-	} else if abbr != "" {
-		tz = abbr
-	}
-
-	if t, err = time.Parse("Z07", tz); err == nil {
-	} else if t, err = time.Parse("Z07:00", tz); err == nil {
-	} else if t, err = time.Parse("Z07:00:00", tz); err != nil {
+	loc, fixed, err := core.LoadTimeZoneWithKind(tz)
+	if err != nil {
 		return nil, 0, false, err
 	}
-
-	_, offsetSecsUnconverted := t.Zone()
-	return time.FixedZone("", -offsetSecsUnconverted), int32(-offsetSecsUnconverted), true, nil
+	_, offsetSecs := t.In(loc).Zone()
+	return loc, int32(offsetSecs), fixed, nil
 }

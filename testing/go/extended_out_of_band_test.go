@@ -185,6 +185,26 @@ func TestExtendedTypesOutOfBand(t *testing.T) {
 			},
 		},
 		{
+			Name: "dolt_patch",
+			SetUpScript: []string{
+				"CREATE TABLE t (id bigint PRIMARY KEY, vals bigint[], n int);",
+				"SELECT dolt_commit('-Am', 'create table');",
+				"INSERT INTO t SELECT 1, array_agg(i), 0 FROM generate_series(1,1000) i;",
+				"SELECT dolt_commit('-Am', 'add row');",
+				"UPDATE t SET n = 1;",
+				"SELECT dolt_commit('-Am', 'update other column');",
+				"UPDATE t SET vals[1] = 7;",
+			},
+			Assertions: []ScriptTestAssertion{
+				query("SELECT statement FROM dolt_patch('HEAD~2', 'HEAD~1', 't') WHERE diff_type = 'data';",
+					sql.Row{"INSERT INTO \"t\" (\"id\",\"vals\",\"n\") VALUES (1,'" + arrayText + "',0);"}),
+				query("SELECT statement FROM dolt_patch('HEAD~1', 'HEAD', 't') WHERE diff_type = 'data';",
+					sql.Row{"UPDATE \"t\" SET \"n\"=1 WHERE \"id\"=1;"}),
+				query("SELECT statement FROM dolt_patch('HEAD', 'WORKING', 't') WHERE diff_type = 'data';",
+					sql.Row{"UPDATE \"t\" SET \"vals\"='{7," + csv[2:] + "}' WHERE \"id\"=1;"}),
+			},
+		},
+		{
 			Name: "extension types",
 			SetUpScript: []string{
 				"CREATE EXTENSION vector;",

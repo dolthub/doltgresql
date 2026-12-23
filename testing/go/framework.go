@@ -759,8 +759,12 @@ func ReadRows(rows pgx.Rows, normalizeRows bool) (readRows []sql.Row, readRawRow
 			return nil, nil, err
 		}
 		for i := range row {
-			row[i] = reshapeFlattenedArray(rows.FieldDescriptions()[i], rawSlice[i], row[i])
+			row[i], err = reshapeFlattenedArray(rows.FieldDescriptions()[i], rawSlice[i], row[i])
+			if err != nil {
+				return nil, nil, err
+			}
 		}
+
 		slices = append(slices, row)
 	}
 	return NormalizeRows(rows.FieldDescriptions(), slices, normalizeRows), rawSlices, nil
@@ -768,12 +772,13 @@ func ReadRows(rows pgx.Rows, normalizeRows bool) (readRows []sql.Row, readRawRow
 
 // reshapeFlattenedArray restores the dimensions of a multidimensional array value, which pgx flattens when decoding
 // the binary format.
-func reshapeFlattenedArray(fd pgconn.FieldDescription, raw []byte, val any) any {
+func reshapeFlattenedArray(fd pgconn.FieldDescription, raw []byte, val any) (any, error) {
 	arr, ok := val.([]any)
 	dt, isBuiltIn := types.IDToBuiltInDoltgresType[id.Type(id.Cache().ToInternal(fd.DataTypeOID))]
 	if !ok || !isBuiltIn || !dt.IsArrayType() || fd.Format != pgtype.BinaryFormatCode {
-		return val
+		return val, nil
 	}
+
 	reader := utils.NewWireReader(raw)
 	dims := make([]int32, reader.ReadInt32())
 	reader.ReadInt32()
@@ -782,6 +787,7 @@ func reshapeFlattenedArray(fd pgconn.FieldDescription, raw []byte, val any) any 
 		dims[i] = reader.ReadInt32()
 		reader.ReadInt32()
 	}
+
 	return types.InflateArray(arr, dims)
 }
 

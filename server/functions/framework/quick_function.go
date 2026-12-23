@@ -89,7 +89,12 @@ func (q *QuickFunction1) IsNullable(ctx *sql.Context) bool {
 
 // IsNonDeterministic implements the interface sql.NonDeterministicExpression.
 func (q *QuickFunction1) IsNonDeterministic() bool {
-	return q.function.IsNonDeterministic
+	return q.function.NonDeterministic()
+}
+
+// IsVolatile implements [sql.VolatileExpression].
+func (q *QuickFunction1) IsVolatile() bool {
+	return q.function.IsVolatile()
 }
 
 // Eval implements the interface sql.Expression.
@@ -223,7 +228,12 @@ func (q *QuickFunction2) IsNullable(ctx *sql.Context) bool {
 
 // IsNonDeterministic implements the interface sql.NonDeterministicExpression.
 func (q *QuickFunction2) IsNonDeterministic() bool {
-	return q.function.IsNonDeterministic
+	return q.function.NonDeterministic()
+}
+
+// IsVolatile implements [sql.VolatileExpression].
+func (q *QuickFunction2) IsVolatile() bool {
+	return q.function.IsVolatile()
 }
 
 // Eval implements the interface sql.Expression.
@@ -362,7 +372,12 @@ func (q *QuickFunction3) IsNullable(ctx *sql.Context) bool {
 
 // IsNonDeterministic implements the interface sql.NonDeterministicExpression.
 func (q *QuickFunction3) IsNonDeterministic() bool {
-	return q.function.IsNonDeterministic
+	return q.function.NonDeterministic()
+}
+
+// IsVolatile implements [sql.VolatileExpression].
+func (q *QuickFunction3) IsVolatile() bool {
+	return q.function.IsVolatile()
 }
 
 // Eval implements the interface sql.Expression.

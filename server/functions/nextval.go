@@ -91,11 +91,11 @@ func nextvalOfSequence(ctx *sql.Context, ait *sequences.SequenceTracker, sequenc
 // that takes a text param directly, in addition to the function form that takes a regclass. Once we can optimize
 // the regclass to text conversion, we can potentially remove this overload.
 var nextval_text = framework.Function1{
-	Name:               "nextval",
-	Return:             pgtypes.Int64,
-	Parameters:         [1]*pgtypes.DoltgresType{pgtypes.Text},
-	IsNonDeterministic: true,
-	Strict:             true,
+	Name:       "nextval",
+	Return:     pgtypes.Int64,
+	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Text},
+	Volatile:   true,
+	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val any) (any, error) {
 		ait, err := getWritableSequenceTracker(ctx)
 		if err != nil {
@@ -111,11 +111,11 @@ var nextval_text = framework.Function1{
 
 // nextval_regclass represents the PostgreSQL function of the same name, taking the same parameters.
 var nextval_regclass = framework.Function1{
-	Name:               "nextval",
-	Return:             pgtypes.Int64,
-	Parameters:         [1]*pgtypes.DoltgresType{pgtypes.Regclass},
-	IsNonDeterministic: true,
-	Strict:             true,
+	Name:       "nextval",
+	Return:     pgtypes.Int64,
+	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Regclass},
+	Volatile:   true,
+	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val any) (any, error) {
 		ait, err := getWritableSequenceTracker(ctx)
 		if err != nil {

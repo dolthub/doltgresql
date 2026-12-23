@@ -235,6 +235,17 @@ func (rw *WireRW) BufferSize() uint64 {
 	return uint64(rw.buf.Len())
 }
 
+// RemainingBytes returns the number of unread bytes remaining in the buffer.
+func (rw *WireRW) RemainingBytes() uint64 {
+	bufLen := uint64(rw.buf.Len())
+	readIdx := uint64(rw.readIdx)
+	if readIdx >= bufLen {
+		return 0
+	}
+
+	return bufLen - readIdx
+}
+
 // BufferData returns the data in the buffer. This does not make a copy.
 func (rw *WireRW) BufferData() []byte {
 	return rw.buf.Bytes()

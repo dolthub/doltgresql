@@ -31,7 +31,6 @@ import (
 func Set(ctx *sql.Context, name string, value any, reset, local bool) error {
 	name = strings.ToLower(name)
 	if config.IsValidPostgresConfigParameterInRegistry(ctx.SystemVariables(), name) {
-		_ = core.SetDateStyleOutputFormat(ctx, "")
 		if reset {
 			var err error
 			value, err = ResetValue(ctx, name, true)
