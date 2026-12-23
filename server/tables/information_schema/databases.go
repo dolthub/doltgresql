@@ -18,11 +18,10 @@ import (
 	"github.com/dolthub/dolt/go/libraries/doltcore/doltdb"
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/information_schema"
-	"github.com/dolthub/go-mysql-server/sql/mysql_db"
 )
 
 // allDatabasesWithNames returns the current database(s) and their catalog and schema names.
-func allDatabasesWithNames(ctx *sql.Context, cat sql.Catalog, privCheck bool) ([]information_schema.DbWithNames, error) {
+func allDatabasesWithNames(ctx *sql.Context, cat sql.Catalog) ([]information_schema.DbWithNames, error) {
 	var dbs []information_schema.DbWithNames
 
 	currentDB := ctx.GetCurrentDatabase()
@@ -30,13 +29,6 @@ func allDatabasesWithNames(ctx *sql.Context, cat sql.Catalog, privCheck bool) ([
 
 	allDbs := cat.AllDatabases(ctx)
 	for _, db := range allDbs {
-		// Always unwrap PrivilegedDatabase to reach the underlying SchemaDatabase implementation.
-		// PrivilegedDatabase does not implement sql.SchemaDatabase; unwrapping is required for
-		// schema iteration regardless of privilege-check mode.
-		if privDatabase, ok := db.(mysql_db.PrivilegedDatabase); ok {
-			db = privDatabase.Unwrap()
-		}
-
 		// Some databases (e.g. the dolt_cluster system database) satisfy sql.SchemaDatabase
 		// without actually supporting schemas, and panic if AllSchemas is called.
 		sdb, ok := db.(sql.SchemaDatabase)
