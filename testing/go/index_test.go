@@ -2527,6 +2527,96 @@ func TestBasicIndexing(t *testing.T) {
 				},
 			},
 		},
+		{
+			Name: "index range with a bound outside of the column type's range (issue 4143)",
+			SetUpScript: []string{
+				"CREATE TABLE t_i4 (a INT PRIMARY KEY, b INT);",
+				"INSERT INTO t_i4 VALUES (-128, 1), (2, 2), (255, 3);",
+				"CREATE TABLE t_i2 (pk INT PRIMARY KEY, a SMALLINT);",
+				"INSERT INTO t_i2 VALUES (1, -32768), (2, 0), (3, 32767), (4, NULL);",
+				"CREATE INDEX ON t_i2 (a);",
+				"CREATE TABLE t_n3 (n NUMERIC(3,0) PRIMARY KEY);",
+				"INSERT INTO t_n3 VALUES (-999), (0), (999);",
+			},
+			Assertions: []ScriptTestAssertion{
+				// Below the range, so every value in the column is greater than the bound
+				{
+					Query:    "SELECT a, b FROM t_i4 WHERE a <= CAST(-1099511627776 AS BIGINT) ORDER BY a;",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    "SELECT a, b FROM t_i4 WHERE a < CAST(-1099511627776 AS BIGINT) ORDER BY a;",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    "SELECT a, b FROM t_i4 WHERE a >= CAST(-1099511627776 AS BIGINT) ORDER BY a;",
+					Expected: []sql.Row{{-128, 1}, {2, 2}, {255, 3}},
+				},
+				{
+					Query:    "SELECT a, b FROM t_i4 WHERE a > CAST(-1099511627776 AS BIGINT) ORDER BY a;",
+					Expected: []sql.Row{{-128, 1}, {2, 2}, {255, 3}},
+				},
+				{
+					Query:    "SELECT a, b FROM t_i4 WHERE a = CAST(-1099511627776 AS BIGINT) ORDER BY a;",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    "SELECT a, b FROM t_i4 WHERE a BETWEEN -3000000000 AND 2 ORDER BY a;",
+					Expected: []sql.Row{{-128, 1}, {2, 2}},
+				},
+				// Above the range, so every value in the column is less than the bound
+				{
+					Query:    "SELECT a, b FROM t_i4 WHERE a <= CAST(1099511627776 AS BIGINT) ORDER BY a;",
+					Expected: []sql.Row{{-128, 1}, {2, 2}, {255, 3}},
+				},
+				{
+					Query:    "SELECT a, b FROM t_i4 WHERE a < CAST(1099511627776 AS BIGINT) ORDER BY a;",
+					Expected: []sql.Row{{-128, 1}, {2, 2}, {255, 3}},
+				},
+				{
+					Query:    "SELECT a, b FROM t_i4 WHERE a >= CAST(1099511627776 AS BIGINT) ORDER BY a;",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    "SELECT a, b FROM t_i4 WHERE a > CAST(1099511627776 AS BIGINT) ORDER BY a;",
+					Expected: []sql.Row{},
+				},
+				// NULL is never part of the range
+				{
+					Query:    "SELECT pk FROM t_i2 WHERE a < -40000 ORDER BY pk;",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    "SELECT pk FROM t_i2 WHERE a > -40000 ORDER BY pk;",
+					Expected: []sql.Row{{1}, {2}, {3}},
+				},
+				{
+					Query:    "SELECT pk FROM t_i2 WHERE a < 40000 ORDER BY pk;",
+					Expected: []sql.Row{{1}, {2}, {3}},
+				},
+				{
+					Query:    "SELECT pk FROM t_i2 WHERE a > 40000 ORDER BY pk;",
+					Expected: []sql.Row{},
+				},
+				// Bounds of the other numeric types
+				{
+					Query:    "SELECT a FROM t_i4 WHERE a > CAST('-1e30' AS NUMERIC) ORDER BY a;",
+					Expected: []sql.Row{{-128}, {2}, {255}},
+				},
+				{
+					Query:    "SELECT a FROM t_i4 WHERE a > CAST('-1e30' AS DOUBLE PRECISION) ORDER BY a;",
+					Expected: []sql.Row{{-128}, {2}, {255}},
+				},
+				{
+					Query:    "SELECT a FROM t_i4 WHERE a > CAST('-1e30' AS REAL) ORDER BY a;",
+					Expected: []sql.Row{{-128}, {2}, {255}},
+				},
+				{
+					Query:    "SELECT count(*) FROM t_n3 WHERE n > CAST(-5000 AS SMALLINT);",
+					Expected: []sql.Row{{3}},
+				},
+			},
+		},
 	})
 }
 

@@ -671,13 +671,37 @@ func (t *DoltgresType) ConvertToType(ctx *sql.Context, typ sql.ExtendedType, val
 
 	castResult, err := cast.Eval(ctx, val, dt, t)
 	if err != nil && errors.Is(err, ErrCastOutOfRange) {
-		// TODO: this could be either an overflow or an underflow, we should distinguish
+		// All numeric types include zero, so a negative value that is out of range is below the range rather than above it
+		if isNegative(val) {
+			return castResult, sql.Underflow, nil
+		}
 		return castResult, sql.Overflow, nil
 	} else if err != nil {
 		return nil, sql.InRange, err
 	}
 
 	return castResult, sql.InRange, nil
+}
+
+// isNegative returns whether the given value is a number that is less than zero. Returns false for values that are not
+// numbers.
+func isNegative(val any) bool {
+	switch val := val.(type) {
+	case int16:
+		return val < 0
+	case int32:
+		return val < 0
+	case int64:
+		return val < 0
+	case float32:
+		return val < 0
+	case float64:
+		return val < 0
+	case *apd.Decimal:
+		return val.Sign() < 0
+	default:
+		return false
+	}
 }
 
 // getOrBuildCast returns the cached Cast for converting to |dt|, building and caching it first if necessary.
