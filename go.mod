@@ -11,10 +11,10 @@ require (
 	github.com/dolthub/dolt/go v0.40.5-0.20261222224513-f29f74cfcf7b
 	github.com/dolthub/eventsapi_schema v0.0.0-20261119125135-6b30707d614f
 	github.com/dolthub/flatbuffers/v23 v23.3.3-dh.2
-	github.com/dolthub/go-mysql-server v0.22.1-0.20261222220623-4c1dd0b18f06
+	github.com/dolthub/go-mysql-server v0.22.1-0.20261223001440-1fc228bc6994
 	github.com/dolthub/pg_query_go/v6 v6.0.0-20260922094746-ae7577e21dfe
 	github.com/dolthub/sqllogictest/go v0.0.0-20260624223518-788480b24166
-	github.com/dolthub/vitess v0.0.0-20261217000049-fab100f61921
+	github.com/dolthub/vitess v0.0.0-20261222010247-eab89c3d1bb0
 	github.com/fatih/color v1.13.0
 	github.com/go-sql-driver/mysql v1.9.3
 	github.com/goccy/go-json v0.10.2
