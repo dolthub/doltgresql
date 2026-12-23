@@ -752,7 +752,8 @@ func TestExplainJson(t *testing.T) {
           ]
         },
         {
-          "Node Type": "Seq Scan",
+          "Node Type": "Index Scan",
+          "Index Name": "idx_tasks_user",
           "Parent Relationship": "Inner",
           "Relation Name": "tasks",
           "Alias": "tasks",
