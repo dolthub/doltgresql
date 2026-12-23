@@ -112,6 +112,11 @@ func (b *Backend) ID() uint32 {
 	return b.id
 }
 
+// RemoteAddr returns the address of the backend's client.
+func (b *Backend) RemoteAddr() net.Addr {
+	return b.conn.RemoteAddr()
+}
+
 // SecretKey returns the key that a client must supply in a CancelRequest for this backend.
 func (b *Backend) SecretKey() []byte {
 	return b.secretKey

@@ -57,8 +57,9 @@ type contextValues struct {
 	pgCatalogCache any
 	runner         sql.StatementRunner
 
-	// cache the dateOutputFormat, this is refreshed on SET
-	dateOutputFormat string
+	// outputConfig is built from the session's settings when first needed, and discarded when one of the settings it
+	// is built from changes. See OutputConfig.
+	outputConfig *OutputConfig
 
 	transactionEndCallbacks   []func()
 	sessionAdvisoryLockCounts map[string]int
@@ -195,7 +196,7 @@ func (cv *contextValues) DoltgresSessionCacheClear() {
 	cv.colls = nil
 	cv.pgCatalogCache = nil
 	cv.runner = nil
-	cv.dateOutputFormat = ""
+	cv.outputConfig = nil
 }
 
 // DoltgresTransactionEnd releases resources whose lifetime is the current
@@ -684,25 +685,6 @@ func CloseContextRootFinalizer(ctx *sql.Context) error {
 			return err
 		}
 	}
-	return nil
-}
-
-// GetDateStyleOutputFormat returns the cached DateOutputFormat
-func GetDateStyleOutputFormat(ctx *sql.Context) (string, error) {
-	cv, err := getContextValues(ctx)
-	if err != nil {
-		return "", err
-	}
-	return cv.dateOutputFormat, nil
-}
-
-// SetDateStyleOutputFormat cached the provided dateOutputFormat
-func SetDateStyleOutputFormat(ctx *sql.Context, dateOutputFormat string) error {
-	cv, err := getContextValues(ctx)
-	if err != nil {
-		return err
-	}
-	cv.dateOutputFormat = dateOutputFormat
 	return nil
 }
 

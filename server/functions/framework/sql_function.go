@@ -110,6 +110,11 @@ func (sqlFunc SQLFunction) NonDeterministic() bool {
 	return sqlFunc.IsNonDeterministic
 }
 
+// IsVolatile implements FunctionInterface.
+func (sqlFunc SQLFunction) IsVolatile() bool {
+	return sqlFunc.NonDeterministic()
+}
+
 // IsCVariadic implements the FunctionInterface interface.
 func (sqlFunc SQLFunction) IsCVariadic() bool {
 	return false

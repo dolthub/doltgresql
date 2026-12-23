@@ -29,11 +29,11 @@ func initPgRelationSize() {
 
 // pg_relation_size_regclass represents the PostgreSQL function of the same name, taking the same parameters.
 var pg_relation_size_regclass = framework.Function1{
-	Name:               "pg_relation_size",
-	Return:             pgtypes.Int64,
-	Parameters:         [1]*pgtypes.DoltgresType{pgtypes.Regclass},
-	IsNonDeterministic: true,
-	Strict:             true,
+	Name:       "pg_relation_size",
+	Return:     pgtypes.Int64,
+	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Regclass},
+	Volatile:   true,
+	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [2]*pgtypes.DoltgresType, val any) (any, error) {
 		// TODO: on-disk size in bytes of one fork of that relation
 		//  used by 'main' by default.
@@ -43,11 +43,11 @@ var pg_relation_size_regclass = framework.Function1{
 
 // pg_relation_size_regclass_text represents the PostgreSQL function of the same name, taking the same parameters.
 var pg_relation_size_regclass_text = framework.Function2{
-	Name:               "pg_relation_size",
-	Return:             pgtypes.Int64,
-	Parameters:         [2]*pgtypes.DoltgresType{pgtypes.Regclass, pgtypes.Text},
-	IsNonDeterministic: true,
-	Strict:             true,
+	Name:       "pg_relation_size",
+	Return:     pgtypes.Int64,
+	Parameters: [2]*pgtypes.DoltgresType{pgtypes.Regclass, pgtypes.Text},
+	Volatile:   true,
+	Strict:     true,
 	Callable: func(ctx *sql.Context, _ [3]*pgtypes.DoltgresType, val1, val2 any) (any, error) {
 		// TODO: on-disk size in bytes of one fork of that relation
 		//  used by the specified fork ('main', 'fsm', 'vm', or 'init')

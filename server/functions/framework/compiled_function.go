@@ -41,7 +41,7 @@ var ErrFunctionDoesNotExist = errors.NewKind(`function %s does not exist`)
 // Function is an expression that represents either a CompiledFunction or a QuickFunction.
 type Function interface {
 	sql.FunctionExpression
-	sql.NonDeterministicExpression
+	sql.VolatileExpression
 	specificFuncImpl()
 }
 
@@ -68,7 +68,7 @@ type distinctWindowCall struct {
 }
 
 var _ sql.FunctionExpression = (*CompiledFunction)(nil)
-var _ sql.NonDeterministicExpression = (*CompiledFunction)(nil)
+var _ sql.VolatileExpression = (*CompiledFunction)(nil)
 var _ procedures.InterpreterExpr = (*CompiledFunction)(nil)
 var _ sql.RowIterExpression = (*CompiledFunction)(nil)
 var _ sql.ExtendedTableFunction = (*CompiledFunction)(nil)
@@ -429,6 +429,14 @@ func (c *CompiledFunction) IsNonDeterministic() bool {
 		return c.overload.Function().NonDeterministic()
 	}
 	// Compilation must have errored, so we'll just return true
+	return true
+}
+
+// IsVolatile implements [sql.VolatileExpression].
+func (c *CompiledFunction) IsVolatile() bool {
+	if c.overload.Valid() {
+		return c.overload.Function().IsVolatile()
+	}
 	return true
 }
 

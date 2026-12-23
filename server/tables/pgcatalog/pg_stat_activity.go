@@ -23,6 +23,8 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 
 	"github.com/dolthub/doltgresql/core/id"
+	"github.com/dolthub/doltgresql/server/auth"
+	"github.com/dolthub/doltgresql/server/backends"
 	"github.com/dolthub/doltgresql/server/tables"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
@@ -56,8 +58,39 @@ func (p PgStatActivityHandler) RowIter(ctx *sql.Context, partition sql.Partition
 	sort.Slice(processes, func(i, j int) bool {
 		return processes[i].Connection < processes[j].Connection
 	})
+	// As in Postgres, a backend's details are shown only to roles that have the privileges of the backend's role, and
+	// to superusers. Others see that the backend exists and whose it is.
+	// TODO: also show everything to members of pg_read_all_stats.
+	users := make([]string, len(processes))
+	addrs := make([]net.Addr, len(processes))
+	visible := make([]bool, len(processes))
+	var err error
+	auth.LockRead(func() {
+		var viewer auth.Role
+		viewer, err = auth.CurrentRoleLocked(ctx)
+		if err != nil {
+			return
+		}
+		for i, process := range processes {
+			if b, ok := backends.Get(process.Connection); ok {
+				// The role's current name, which may have changed since the backend authenticated
+				roleID := auth.RoleID(b.RoleID())
+				users[i] = auth.GetRoleName(roleID)
+				addrs[i] = b.RemoteAddr()
+				visible[i] = auth.HasPrivsOfRole(viewer, roleID)
+			} else {
+				visible[i] = viewer.IsSuperUser
+			}
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
 	return &pgStatActivityRowIter{
 		processes: processes,
+		users:     users,
+		addrs:     addrs,
+		visible:   visible,
 		idx:       0,
 	}, nil
 }
@@ -99,7 +132,14 @@ var pgStatActivitySchema = sql.Schema{
 // pgStatActivityRowIter is the sql.RowIter for the pg_stat_activity table.
 type pgStatActivityRowIter struct {
 	processes []sql.Process
-	idx       int
+	// users holds each process's authenticated role name, or "" if it has not authenticated.
+	users []string
+	// addrs holds each process's client address, or nil if it has not authenticated. The process list has only the
+	// client's host once the connection has authenticated, so the address comes from the connection.
+	addrs []net.Addr
+	// visible holds whether the viewer may see each process's details.
+	visible []bool
+	idx     int
 }
 
 var _ sql.RowIter = (*pgStatActivityRowIter)(nil)
@@ -111,6 +151,7 @@ func (iter *pgStatActivityRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 	}
 	iter.idx++
 	process := iter.processes[iter.idx-1]
+	user := iter.users[iter.idx-1]
 
 	var datid any
 	var datname any
@@ -120,20 +161,55 @@ func (iter *pgStatActivityRowIter) Next(ctx *sql.Context) (sql.Row, error) {
 	}
 	var usesysid any
 	var usename any
-	if process.User != "" {
-		usesysid = roleOid(process.User)
-		usename = process.User
+	if user != "" {
+		usesysid = roleOid(user)
+		usename = user
+	}
+	if !iter.visible[iter.idx-1] {
+		return sql.Row{
+			datid,                      // datid
+			datname,                    // datname
+			int32(process.Connection),  // pid
+			nil,                        // leader_pid
+			usesysid,                   // usesysid
+			usename,                    // usename
+			"",                         // application_name (TODO: not tracked)
+			nil,                        // client_addr
+			nil,                        // client_hostname
+			nil,                        // client_port
+			nil,                        // backend_start
+			nil,                        // xact_start
+			nil,                        // query_start
+			nil,                        // state_change
+			nil,                        // wait_event_type
+			nil,                        // wait_event
+			nil,                        // state
+			nil,                        // backend_xid
+			nil,                        // backend_xmin
+			nil,                        // query_id
+			"<insufficient privilege>", // query
+			nil,                        // backend_type
+		}, nil
 	}
 	// The host is usually in address:port form, but may be a bare address
 	var clientAddr any
 	var clientPort any
-	if host, port, err := net.SplitHostPort(process.Host); err == nil {
+	hostPort := process.Host
+	if addr := iter.addrs[iter.idx-1]; addr != nil {
+		hostPort = addr.String()
+		if addr.Network() == "unix" {
+			// As in Postgres, a connection over a Unix socket has no client address, and its port is -1
+			hostPort = ""
+			clientPort = int32(-1)
+		}
+	}
+	if host, port, err := net.SplitHostPort(hostPort); err == nil {
 		clientAddr = host
 		if portNum, err := strconv.Atoi(port); err == nil {
 			clientPort = int32(portNum)
 		}
-	} else if process.Host != "" {
-		clientAddr = process.Host
+	} else if hostPort != "" {
+		clientAddr = hostPort
 	}
 	state := "idle"
 	query := process.Query

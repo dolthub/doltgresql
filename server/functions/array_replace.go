@@ -56,6 +56,6 @@ var array_replace = framework.Function3{
 			}
 		}
 
-		return pgtypes.InflateArray(result, dims), nil
+		return pgtypes.InflateArray(result, dims)
 	},
 }

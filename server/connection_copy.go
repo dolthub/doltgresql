@@ -92,20 +92,6 @@ func (h *ConnectionHandler) handleCopyTo(copyTo *node.CopyTo) (err error) {
 		return err
 	}
 
-	if copyTo.TableName.Schema != "" {
-		originalSchema, err := sqlCtx.GetSessionVariable(sqlCtx, "search_path")
-		if err != nil {
-			return err
-		}
-		err = sqlCtx.SetSessionVariable(sqlCtx, "search_path", copyTo.TableName.Schema)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			_ = sqlCtx.SetSessionVariable(sqlCtx, "search_path", originalSchema)
-		}()
-	}
-
 	// Build and analyze the plan for the SELECT statement underlying this COPY TO statement.
 	builder := planbuilder.New(sqlCtx, h.doltgresHandler.e.Analyzer.Catalog, nil)
 	builder.SetSubqueryEvaluator(h.doltgresHandler.e.Analyzer.EvalSubquery)
@@ -283,20 +269,6 @@ func (h *ConnectionHandler) loadCopyFromData(state *copyFromState, data io.Reade
 	}
 	if err = startTransactionIfNecessary(sqlCtx); err != nil {
 		return err
-	}
-
-	if state.statement.TableName.Schema != "" {
-		originalSchema, err := sqlCtx.GetSessionVariable(sqlCtx, "search_path")
-		if err != nil {
-			return err
-		}
-		err = sqlCtx.SetSessionVariable(sqlCtx, "search_path", state.statement.TableName.Schema)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			_ = sqlCtx.SetSessionVariable(sqlCtx, "search_path", originalSchema)
-		}()
 	}
 
 	dataLoader := state.dataLoader
