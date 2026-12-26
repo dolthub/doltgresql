@@ -722,6 +722,19 @@ func TestSubscript(t *testing.T) {
 func TestCoalesce(t *testing.T) {
 	RunScripts(t, []ScriptTest{
 		{
+			Name: "COALESCE folded to NULL in a left join condition",
+			SetUpScript: []string{
+				`CREATE TABLE t (k INT PRIMARY KEY)`,
+				`INSERT INTO t VALUES (1)`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT a.k, b.k FROM t AS a LEFT JOIN t AS b ON COALESCE(NULL::boolean OR FALSE, NULL::boolean)`,
+					Expected: []sql.Row{{1, nil}},
+				},
+			},
+		},
+		{
 			// https://github.com/dolthub/doltgresql/issues/2332
 			Name: "COALESCE(NULL, col) in UPDATE",
 			SetUpScript: []string{
