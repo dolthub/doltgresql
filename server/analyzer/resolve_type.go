@@ -64,6 +64,16 @@ func ResolveTypeForNodes(ctx *sql.Context, a *analyzer.Analyzer, node sql.Node, 
 				same = transform.NewTree
 				col.Type = dt
 			}
+			// ADD COLUMN must backfill existing rows before any INSERT or UPDATE is analyzed.
+			if dt, ok := col.Type.(*pgtypes.DoltgresType); ok && dt.TypType == pgtypes.TypeType_Domain &&
+				dt.Default != "" && col.Default == nil && col.Generated == nil {
+				def, err := getDomainDefault(ctx, a, dt.Default, dt, col.Nullable)
+				if err != nil {
+					return nil, transform.NewTree, err
+				}
+				col.Default = def
+				same = transform.NewTree
+			}
 			// Defaults retain their own output type, which must be resolved before validation.
 			resolvedDefault, err := resolveDefaultColumnType(ctx, db, col.Default)
 			if err != nil {
