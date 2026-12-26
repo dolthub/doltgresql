@@ -362,6 +362,9 @@ func typeSanitizerLiterals(ctx *sql.Context, gmsLiteral *expression.Literal) (sq
 		}
 		return pgexprs.NewRawLiteralTimestamp(newVal.(time.Time)), transform.NewTree, nil
 	case query.Type_CHAR, query.Type_VARCHAR, query.Type_TEXT:
+		if gmsLiteral.Value() == nil {
+			return pgexprs.NewNullLiteral(), transform.NewTree, nil
+		}
 		str, ok := gmsLiteral.Value().(string)
 		if !ok {
 			return nil, transform.NewTree, errors.Errorf("SANITIZER: expected string type: %T", gmsLiteral.Value())
