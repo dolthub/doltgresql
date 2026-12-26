@@ -159,6 +159,81 @@ func TestDomain(t *testing.T) {
 			},
 		},
 		{
+			Name: "update aliased table with domain default",
+			SetUpScript: []string{
+				`CREATE TABLE t0 (i INT PRIMARY KEY);`,
+				`INSERT INTO t0 VALUES (1);`,
+				`CREATE DOMAIN dom0 AS INT DEFAULT 7;`,
+				`ALTER TABLE t0 ADD COLUMN c_dom dom0;`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `UPDATE t0 AS u0 SET i = 2 WHERE u0.i = 1;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT * FROM t0;`,
+					Expected: []sql.Row{{2, 7}},
+				},
+				{
+					Query:    `UPDATE t0 AS u0 SET c_dom = 5 WHERE u0.i = 2;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `UPDATE t0 AS u0 SET c_dom = DEFAULT WHERE u0.i = 2;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT * FROM t0;`,
+					Expected: []sql.Row{{2, 7}},
+				},
+			},
+		},
+		{
+			Name: "update aliased table with domain check",
+			SetUpScript: []string{
+				`CREATE SCHEMA other;`,
+				`CREATE TABLE other.t (i INT PRIMARY KEY);`,
+				`INSERT INTO other.t VALUES (1);`,
+				`CREATE DOMAIN positive AS INT DEFAULT 7 CONSTRAINT positive_check CHECK (VALUE > 0);`,
+				`ALTER TABLE other.t ADD COLUMN v positive DEFAULT 9;`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `UPDATE other.t AS u SET i = 2 WHERE u.i = 1;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:       `UPDATE other.t AS u SET v = -1 WHERE u.i = 2;`,
+					ExpectedErr: `constraint "positive_check"`,
+				},
+				{
+					Query:    `UPDATE other.t SET i = 3 WHERE i = 2;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT * FROM other.t;`,
+					Expected: []sql.Row{{3, 9}},
+				},
+				{
+					Query:    `UPDATE other.t AS u SET v = 5 WHERE u.i = 3;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT * FROM other.t;`,
+					Expected: []sql.Row{{3, 5}},
+				},
+				{
+					Query:    `UPDATE other.t AS u SET v = DEFAULT WHERE u.i = 3;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT * FROM other.t;`,
+					Expected: []sql.Row{{3, 9}},
+				},
+			},
+		},
+		{
 			Name: "create table with domain type with not null constraint",
 			SetUpScript: []string{
 				`CREATE DOMAIN year AS integer NOT NULL;`,

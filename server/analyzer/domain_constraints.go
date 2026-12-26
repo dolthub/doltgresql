@@ -58,14 +58,16 @@ func loadDomainConstraints(ctx *sql.Context, a *analyzer.Analyzer, c sql.CheckCo
 		if dt, ok := col.Type.(*pgtypes.DoltgresType); ok && dt.TypType == pgtypes.TypeType_Domain {
 			// assign column nullable
 			col.Nullable = !dt.NotNull
-			// get domain default value and assign to the column default value
-			defVal, err := getDomainDefault(ctx, a, dt.Default, col.Source, col.Type, col.Nullable)
-			if err != nil {
-				return nil, transform.SameTree, err
+			// An explicit column default takes precedence over the domain default.
+			if col.Default == nil {
+				defVal, err := getDomainDefault(ctx, a, dt.Default, col.Type, col.Nullable)
+				if err != nil {
+					return nil, transform.SameTree, err
+				}
+				col.Default = defVal
 			}
-			col.Default = defVal
 			// get domain checks
-			colChecks, err := getDomainCheckConstraintsForTable(ctx, a, col.Name, col.Source, dt.Checks)
+			colChecks, err := getDomainCheckConstraintsForTable(ctx, a, c, col.Name, col.Source, dt.Checks)
 			if err != nil {
 				return nil, transform.SameTree, err
 			}
@@ -80,11 +82,12 @@ func loadDomainConstraints(ctx *sql.Context, a *analyzer.Analyzer, c sql.CheckCo
 }
 
 // getDomainDefault takes the default value definition, parses, builds and returns sql.ColumnDefaultValue.
-func getDomainDefault(ctx *sql.Context, a *analyzer.Analyzer, defExpr, tblName string, typ sql.Type, nullable bool) (*sql.ColumnDefaultValue, error) {
+func getDomainDefault(ctx *sql.Context, a *analyzer.Analyzer, defExpr string, typ sql.Type, nullable bool) (*sql.ColumnDefaultValue, error) {
 	if defExpr == "" {
 		return nil, nil
 	}
-	parsed, err := a.Parser.ParseSimple(fmt.Sprintf("select %s from %s", defExpr, tblName))
+	// Domain defaults cannot refer to table columns. In particular, an UPDATE alias is not a catalog table.
+	parsed, err := a.Parser.ParseSimple("select " + defExpr)
 	if err != nil {
 		return nil, err
 	}
@@ -98,14 +101,49 @@ func getDomainDefault(ctx *sql.Context, a *analyzer.Analyzer, defExpr, tblName s
 		return nil, sql.ErrInvalidColumnDefaultValue.New(defExpr)
 	}
 	builder := planbuilder.New(ctx, a.Catalog, nil)
-	return builder.BuildColumnDefaultValueWithTable(ae.Expr, selectStmt.From[0], typ, nullable), nil
+	return builder.BuildColumnDefaultValueWithTable(ae.Expr, nil, typ, nullable), nil
+}
+
+// domainCheckSource binds the column's visible name to the actual table when rebuilding an UPDATE check.
+func domainCheckSource(n sql.Node, source string) string {
+	from := tree.NameString(source)
+	if _, ok := n.(*plan.Update); !ok {
+		return from
+	}
+	var table *plan.ResolvedTable
+	transform.Inspect(n, func(child sql.Node) bool {
+		switch t := child.(type) {
+		case *plan.SubqueryAlias:
+			return false
+		case *plan.TableAlias:
+			if t.Name() == source {
+				table = getResolvedTable(t)
+			}
+			return false
+		case *plan.ResolvedTable:
+			if t.Name() == source {
+				table = t
+			}
+		}
+		return table == nil
+	})
+	if table == nil {
+		return from
+	}
+	if table.Name() != source {
+		from = tree.NameString(table.Name()) + " AS " + from
+	}
+	if db, ok := table.Database().(sql.DatabaseSchema); ok && db.SchemaName() != "" {
+		from = tree.NameString(db.SchemaName()) + "." + from
+	}
+	return from
 }
 
 // getDomainCheckConstraintsForTable takes the check constraint definitions, parses, builds and returns sql.CheckConstraints.
-func getDomainCheckConstraintsForTable(ctx *sql.Context, a *analyzer.Analyzer, colName string, tblName string, checkDefs []*sql.CheckDefinition) (sql.CheckConstraints, error) {
+func getDomainCheckConstraintsForTable(ctx *sql.Context, a *analyzer.Analyzer, n sql.Node, colName string, tblName string, checkDefs []*sql.CheckDefinition) (sql.CheckConstraints, error) {
 	checks := make(sql.CheckConstraints, len(checkDefs))
 	for i, check := range checkDefs {
-		q := fmt.Sprintf("select %s from %s", check.CheckExpression, tblName)
+		q := fmt.Sprintf("select %s from %s", check.CheckExpression, domainCheckSource(n, tblName))
 		checkExpr, err := parseAndReplaceDomainCheckConstraint(ctx, a, check.CheckExpression, q, &tree.ColumnItem{
 			ColumnName: tree.Name(colName),
 			TableName:  &tree.UnresolvedObjectName{NumParts: 1, Parts: [3]string{tblName}},
