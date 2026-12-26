@@ -523,6 +523,43 @@ func TestAlterTable(t *testing.T) {
 			},
 		},
 		{
+			Name: "Set Column Default Null",
+			SetUpScript: []string{
+				"CREATE TABLE d (id INT PRIMARY KEY, a INT NOT NULL, b INT DEFAULT 7);",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "ALTER TABLE d ALTER COLUMN a SET DEFAULT NULL;",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    "ALTER TABLE d ALTER COLUMN b SET DEFAULT NULL;",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    "SELECT column_name, column_default, is_nullable FROM information_schema.columns WHERE table_name = 'd' AND column_name IN ('a', 'b') ORDER BY column_name;",
+					Expected: []sql.Row{{"a", nil, "NO"}, {"b", nil, "YES"}},
+				},
+				{
+					Query:           "INSERT INTO d (id) VALUES (1);",
+					ExpectedErr:     "Field 'a' doesn't have a default value",
+					ExpectedErrCode: "23502",
+				},
+				{
+					Query:    "INSERT INTO d (id, a) VALUES (1, 2);",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    "SELECT * FROM d;",
+					Expected: []sql.Row{{1, 2, nil}},
+				},
+				{
+					Query:       "ALTER TABLE d ALTER COLUMN a SET DEFAULT 'bad';",
+					ExpectedErr: "invalid input syntax",
+				},
+			},
+		},
+		{
 			Name: "Set Column Default",
 			SetUpScript: []string{
 				"CREATE TABLE test1 (a INT, b INT DEFAULT 42, c INT);",

@@ -20,10 +20,12 @@ import (
 	"github.com/cockroachdb/errors"
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/analyzer"
+	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/transform"
 
 	"github.com/dolthub/doltgresql/server/tables/pgcatalog"
+	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
 
 // validateCreateTable validates that a table can be created as specified
@@ -331,13 +333,28 @@ func resolveAlterColumn(ctx *sql.Context, a *analyzer.Analyzer, n sql.Node, scop
 			}
 			return n, transform.NewTree, nil
 		case *plan.AlterDefaultSet:
-			n, err := nn.WithTargetSchema(sch.Copy())
+			target := sch.Copy()
+			n, err := nn.WithTargetSchema(target)
 			if err != nil {
 				return nil, transform.SameTree, err
 			}
 			sch, err = analyzer.ValidateAlterDefault(ctx, initialSch, sch, n.(*plan.AlterDefaultSet))
 			if err != nil {
 				return nil, transform.SameTree, err
+			}
+			// PostgreSQL discards a literal NULL default, even on NOT NULL columns.
+			// A domain column must keep it to override any inherited default.
+			if nn.Default == nil || !nn.Default.Literal {
+				return n, transform.NewTree, nil
+			}
+			if lit, ok := nn.Default.Expr.(*expression.Literal); ok && lit.Value() == nil {
+				col := sch[sch.IndexOfColName(nn.ColumnName)]
+				if typ, ok := col.Type.(*pgtypes.DoltgresType); ok && typ.TypType != pgtypes.TypeType_Domain {
+					col.Default = nil
+					drop := plan.NewAlterDefaultDrop(nn.Database(), nn.Table, nn.ColumnName)
+					n, err = drop.WithTargetSchema(target)
+					return n, transform.NewTree, err
+				}
 			}
 			return n, transform.NewTree, nil
 		case *plan.AlterDefaultDrop:
