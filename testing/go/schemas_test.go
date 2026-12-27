@@ -394,8 +394,8 @@ var SchemaTests = []ScriptTest{
 			{
 				Query: "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE contype = 'c' ORDER BY conname;",
 				Expected: []sql.Row{
-					{"chk_abs", `chk_abs CHECK abs("a") >= 0 ENFORCED`},
-					{"chk_len", "chk_len CHECK length('abc'::text) = 3 ENFORCED"},
+					{"chk_abs", "CHECK ((abs(a) >= 0))"},
+					{"chk_len", "CHECK ((length('abc'::text) = 3))"},
 				},
 			},
 			{

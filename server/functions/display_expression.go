@@ -25,6 +25,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/transform"
 
+	"github.com/dolthub/doltgresql/postgres/parser/lex"
 	pgexprs "github.com/dolthub/doltgresql/server/expression"
 	"github.com/dolthub/doltgresql/server/functions/framework"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
@@ -51,17 +52,58 @@ func DisplayCheckExpression(ctx *sql.Context, tableName doltdb.TableName, checkE
 
 	// Check expressions are persisted without table names, and with their column names quoted
 	formatter := overrides.SchemaFormatterFromContext(ctx)
-	expr, _, err = transform.Expr(ctx, expr, func(ctx *sql.Context, e sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
-		if field, ok := e.(*expression.GetField); ok {
-			return field.WithTable("").WithQuotedNames(formatter, true), transform.NewTree, nil
-		}
-		return e, transform.SameTree, nil
-	})
+	expr, err = displayColumns(ctx, formatter, expr, func(string) bool { return true })
 	if err != nil {
 		return checkExpression
 	}
 
 	return formatter.FormatExpression(ctx, expr)
+}
+
+// postgresCheckString returns the text that Postgres shows between the parentheses of a CHECK clause for the persisted
+// expression of a check constraint on the named table. The persisted text is returned when it cannot be resolved.
+// TODO: Postgres also encloses each nested operator in parentheses, and shows the type of string constants
+func postgresCheckString(ctx *sql.Context, tableName doltdb.TableName, checkExpression string) string {
+	expr, err := expranalysis.ResolveExpression(ctx, tableName, checkExpression)
+	if err != nil {
+		return checkExpression
+	}
+
+	formatter := overrides.SchemaFormatterFromContext(ctx)
+	displayed, err := displayColumns(ctx, formatter, expr, func(name string) bool {
+		return lex.QuoteIdentIfNeeded(name) != name
+	})
+	if err != nil {
+		return checkExpression
+	}
+
+	text := formatter.FormatExpression(ctx, displayed)
+	if cast, ok := expr.(*pgexprs.GMSCast); ok {
+		expr = cast.Child()
+	}
+	switch expr.(type) {
+	case *expression.GetField, *expression.Literal, *expression.Case, *pgexprs.ExplicitCast, *pgexprs.PgCoalesce,
+		*framework.CompiledFunction, framework.QuickFunction:
+		return text
+	case *expression.And, *expression.Or, *expression.Not:
+		// The text of these is already enclosed in parentheses
+		return text
+	default:
+		// Postgres encloses an operator in parentheses, but not a column, a constant, or a function call
+		return "(" + text + ")"
+	}
+}
+
+// displayColumns returns the given expression with its columns shown without their table names, and quoted when
+// `quoted` returns true for the column name.
+func displayColumns(ctx *sql.Context, formatter sql.SchemaFormatter, expr sql.Expression, quoted func(name string) bool) (sql.Expression, error) {
+	expr, _, err := transform.Expr(ctx, expr, func(ctx *sql.Context, e sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
+		if field, ok := e.(*expression.GetField); ok {
+			return field.WithTable("").WithQuotedNames(formatter, quoted(field.Name())), transform.NewTree, nil
+		}
+		return e, transform.SameTree, nil
+	})
+	return expr, err
 }
 
 // PostgresDefaultString returns the text that Postgres shows for a default built from constants and casts, where a string

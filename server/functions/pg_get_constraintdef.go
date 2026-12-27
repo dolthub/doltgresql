@@ -70,17 +70,13 @@ func getConstraintDef(ctx *sql.Context, oidVal id.Id) (string, error) {
 	var result string
 	err := RunCallback(ctx, oidVal, Callbacks{
 		Check: func(ctx *sql.Context, schema ItemSchema, table ItemTable, check ItemCheck) (cont bool, err error) {
-			name := check.Item.Name
-			if len(name) > 0 {
-				name += " "
-			}
-			not := ""
-			if !check.Item.Enforced {
-				not = "not "
-			}
+			// Note that postgres doesn't include the name of a check when printing it via pg_get_constraintdef
 			tableName := doltdb.TableName{Schema: schema.Item.SchemaName(), Name: table.Item.Name()}
-			checkExpression := DisplayCheckExpression(ctx, tableName, check.Item.CheckExpression)
-			result = fmt.Sprintf("%sCHECK %s %sENFORCED", name, checkExpression, not)
+			result = fmt.Sprintf("CHECK (%s)", postgresCheckString(ctx, tableName, check.Item.CheckExpression))
+			// TODO: show NOT VALID, once VALIDATE CONSTRAINT clears IsNotValid for check constraints
+			if !check.Item.Enforced {
+				result += " NOT ENFORCED"
+			}
 			return false, nil
 		},
 		ForeignKey: func(ctx *sql.Context, schema ItemSchema, table ItemTable, fk ItemForeignKey) (cont bool, err error) {
@@ -92,6 +88,8 @@ func getConstraintDef(ctx *sql.Context, oidVal id.Id) (string, error) {
 				fk.Item.ParentTable,
 				getColumnNamesString(fk.Item.ParentColumns),
 			)
+			result += foreignKeyActionString("ON UPDATE", fk.Item.OnUpdate)
+			result += foreignKeyActionString("ON DELETE", fk.Item.OnDelete)
 			if fk.Item.IsNotValid {
 				result += " NOT VALID"
 			}
@@ -113,6 +111,20 @@ func getConstraintDef(ctx *sql.Context, oidVal id.Id) (string, error) {
 		return "", err
 	}
 	return result, nil
+}
+
+// foreignKeyActionString returns the clause that shows the referential action for the given event, such as
+// " ON DELETE CASCADE". This is empty for NO ACTION, which is the default that postgres does not show.
+func foreignKeyActionString(event string, action sql.ForeignKeyReferentialAction) string {
+	switch action {
+	case sql.ForeignKeyReferentialAction_Restrict,
+		sql.ForeignKeyReferentialAction_Cascade,
+		sql.ForeignKeyReferentialAction_SetNull,
+		sql.ForeignKeyReferentialAction_SetDefault:
+		return fmt.Sprintf(" %s %s", event, action)
+	default:
+		return ""
+	}
 }
 
 // getColumnNamesString returns a comma-separated string of column names with

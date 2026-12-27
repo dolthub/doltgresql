@@ -18,10 +18,13 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 
 	"github.com/dolthub/go-mysql-server/sql"
 
 	"github.com/dolthub/doltgresql/core/id"
+	"github.com/dolthub/doltgresql/postgres/parser/parser"
+	"github.com/dolthub/doltgresql/postgres/parser/sem/tree"
 	"github.com/dolthub/doltgresql/server/functions"
 	"github.com/dolthub/doltgresql/server/tables"
 	pgtypes "github.com/dolthub/doltgresql/server/types"
@@ -383,6 +386,32 @@ func (p PgConstraintHandler) getIndexScanRange(rng sql.Range, index sql.Index) (
 	return gte, hasLowerBound, lt, hasUpperBound
 }
 
+// getCheckConKey returns the numbers of the columns that the persisted expression of a check constraint uses, in the
+// order that they first appear. This is empty when the expression uses no columns, or when it cannot be parsed. The
+// expression is only parsed, rather than resolved, as this runs for every check constraint in the database.
+func getCheckConKey(tableSchema sql.Schema, checkExpression string) []any {
+	expr, err := parser.ParseExpr(checkExpression)
+	if err != nil {
+		return nil
+	}
+	var conKey []any
+	_, err = tree.SimpleVisit(expr, func(visitingExpr tree.Expr) (recurse bool, newExpr tree.Expr, err error) {
+		if name, ok := visitingExpr.(*tree.UnresolvedName); ok && !name.Star {
+			if idx := tableSchema.IndexOfColName(name.Parts[0]); idx >= 0 {
+				attnum := int16(idx + 1)
+				if !slices.Contains(conKey, any(attnum)) {
+					conKey = append(conKey, attnum)
+				}
+			}
+		}
+		return true, visitingExpr, nil
+	})
+	if err != nil {
+		return nil
+	}
+	return conKey
+}
+
 // cachePgConstraints caches the pg_constraint data for the current database in the session.
 func cachePgConstraints(ctx *sql.Context, pgCatalogCache *pgCatalogCache) error {
 	var constraints []*pgConstraint
@@ -425,6 +454,7 @@ func cachePgConstraints(ctx *sql.Context, pgCatalogCache *pgCatalogCache) error 
 				conType:         "c",
 				tableOid:        table.OID.AsId(),
 				tableOidNative:  id.Cache().ToOID(table.OID.AsId()),
+				conKey:          getCheckConKey(table.Item.Schema(ctx), check.Item.CheckExpression),
 				typeOid:         id.Id(id.NewOID(0)),
 				convalidated:    !check.Item.IsNotValid,
 			}

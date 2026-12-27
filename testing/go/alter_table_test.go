@@ -1824,8 +1824,7 @@ JOIN pg_catalog.pg_class cl ON con.conrelid = cl.oid
 JOIN pg_catalog.pg_namespace ns ON cl.relnamespace = ns.oid
 WHERE con.contype = 'c'
 ORDER BY schema_name, table_name;`,
-					// TODO: the check should `CHECK ((b > 10))`
-					Expected: []sql.Row{{"public", "attmp3", "b_greater_than_ten", `b_greater_than_ten CHECK "b" > 10 ENFORCED`}},
+					Expected: []sql.Row{{"public", "attmp3", "b_greater_than_ten", `CHECK ((b > 10))`}},
 				},
 			},
 		},
@@ -2289,7 +2288,7 @@ ORDER BY schema_name, table_name;`,
 				},
 				{
 					Query:    "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'chk_k';",
-					Expected: []sql.Row{{`chk_k CHECK "k" <> 'a\b' ENFORCED`}},
+					Expected: []sql.Row{{`CHECK ((k <> 'a\b'))`}},
 				},
 				{
 					Query:       `INSERT INTO t (id, k) VALUES (2, 'a\b');`,

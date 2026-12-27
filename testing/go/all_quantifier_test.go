@@ -404,8 +404,6 @@ WHERE  nsp.oid = 2200::OID;`,
 func TestAnyAllSerialization(t *testing.T) {
 	RunScripts(t, []ScriptTest{
 		{
-			// Note: the `<name> CHECK <expr> ENFORCED` shape of these results is a separate pg_get_constraintdef
-			// defect (Postgres renders `CHECK (<expr>)`); what matters here is the comparison operator inside.
 			Name: "ANY/ALL check constraint round trip",
 			SetUpScript: []string{
 				`CREATE TABLE t_all (id int, v text, CONSTRAINT ck_all CHECK (v <> ALL (ARRAY['no','nope'])));`,
@@ -416,19 +414,19 @@ func TestAnyAllSerialization(t *testing.T) {
 			Assertions: []ScriptTestAssertion{
 				{
 					Query:    `SELECT pg_get_constraintdef(oid) FROM pg_catalog.pg_constraint WHERE conname = 'ck_all';`,
-					Expected: []sql.Row{{`ck_all CHECK "v" <> ALL (ARRAY['no', 'nope']) ENFORCED`}},
+					Expected: []sql.Row{{`CHECK ((v <> ALL (ARRAY['no', 'nope'])))`}},
 				},
 				{
 					Query:    `SELECT pg_get_constraintdef(oid) FROM pg_catalog.pg_constraint WHERE conname = 'ck_any';`,
-					Expected: []sql.Row{{`ck_any CHECK "v" <> ANY (ARRAY['no', 'nope']) ENFORCED`}},
+					Expected: []sql.Row{{`CHECK ((v <> ANY (ARRAY['no', 'nope'])))`}},
 				},
 				{
 					Query:    `SELECT pg_get_constraintdef(oid) FROM pg_catalog.pg_constraint WHERE conname = 'ck_some';`,
-					Expected: []sql.Row{{`ck_some CHECK "v" > SOME (ARRAY[1, 2]) ENFORCED`}},
+					Expected: []sql.Row{{`CHECK ((v > SOME (ARRAY[1, 2])))`}},
 				},
 				{
 					Query:    `SELECT pg_get_constraintdef(oid) FROM pg_catalog.pg_constraint WHERE conname = 'ck_eq';`,
-					Expected: []sql.Row{{`ck_eq CHECK "v" = ANY (ARRAY['yes', 'yep']) ENFORCED`}},
+					Expected: []sql.Row{{`CHECK ((v = ANY (ARRAY['yes', 'yep'])))`}},
 				},
 				{
 					// The stored constraint is re-parsed on every write, so a row the constraint permits must insert.

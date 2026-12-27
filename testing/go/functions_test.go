@@ -2495,6 +2495,67 @@ func TestSystemInformationFunctions(t *testing.T) {
 			},
 		},
 		{
+			Name: "pg_get_constraintdef and conkey for check constraints",
+			SetUpScript: []string{
+				`CREATE TABLE ck (id int, k int, f boolean, s text, "Mixed" int, "order" int, CONSTRAINT k_pos CHECK (k > 0));`,
+				`ALTER TABLE ck ADD CONSTRAINT ck_bool CHECK (f);`,
+				`ALTER TABLE ck ADD CONSTRAINT ck_const CHECK (true);`,
+				`ALTER TABLE ck ADD CONSTRAINT ck_dup CHECK (k > 0 AND k < 10);`,
+				`ALTER TABLE ck ADD CONSTRAINT ck_func CHECK (starts_with(s, 'k'));`,
+				`ALTER TABLE ck ADD CONSTRAINT ck_null CHECK (s IS NOT NULL);`,
+				`ALTER TABLE ck ADD CONSTRAINT ck_order CHECK (k > id);`,
+				`ALTER TABLE ck ADD CONSTRAINT ck_quoted CHECK ("Mixed" > "order");`,
+				`ALTER TABLE ck ADD CONSTRAINT ck_string CHECK (s <> 'k > "id"');`,
+				`CREATE SCHEMA other;`,
+				`CREATE TABLE other.ck (k int, CONSTRAINT other_pos CHECK (k > 0));`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: `SELECT conname, conkey, pg_get_constraintdef(oid) FROM pg_constraint WHERE contype = 'c' ORDER BY conname;`,
+					Expected: []sql.Row{
+						{"ck_bool", "{3}", "CHECK (f)"},
+						{"ck_const", nil, "CHECK (true)"},
+						// TODO: should be `CHECK (((k > 0) AND (k < 10)))`
+						{"ck_dup", "{2}", "CHECK ((k > 0 AND k < 10))"},
+						{"ck_func", "{4}", "CHECK (starts_with(s, 'k'::text))"},
+						{"ck_null", "{4}", "CHECK ((s IS NOT NULL))"},
+						{"ck_order", "{2,1}", "CHECK ((k > id))"},
+						{"ck_quoted", "{5,6}", `CHECK (("Mixed" > "order"))`},
+						// TODO: should be `CHECK ((s <> 'k > "id"'::text))`
+						{"ck_string", "{4}", `CHECK ((s <> 'k > "id"'))`},
+						{"k_pos", "{2}", "CHECK ((k > 0))"},
+						{"other_pos", "{1}", "CHECK ((k > 0))"},
+					},
+				},
+			},
+		},
+		{
+			Name: "pg_get_constraintdef for foreign key actions",
+			SetUpScript: []string{
+				`CREATE TABLE fk_p (id int PRIMARY KEY);`,
+				`CREATE TABLE fk_c (a int, b int, c int, d int DEFAULT 1, e int, f int,
+					CONSTRAINT fk_cascade FOREIGN KEY (a) REFERENCES fk_p (id) ON DELETE CASCADE,
+					CONSTRAINT fk_both FOREIGN KEY (b) REFERENCES fk_p (id) ON DELETE SET NULL ON UPDATE CASCADE,
+					CONSTRAINT fk_restrict FOREIGN KEY (c) REFERENCES fk_p (id) ON DELETE RESTRICT,
+					CONSTRAINT fk_no_action FOREIGN KEY (e) REFERENCES fk_p (id) ON DELETE NO ACTION ON UPDATE NO ACTION,
+					CONSTRAINT fk_none FOREIGN KEY (f) REFERENCES fk_p (id));`,
+				`ALTER TABLE fk_c ADD CONSTRAINT fk_not_valid FOREIGN KEY (d) REFERENCES fk_p (id) ON DELETE SET DEFAULT NOT VALID;`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: `SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE contype = 'f' ORDER BY conname;`,
+					Expected: []sql.Row{
+						{"fk_both", "FOREIGN KEY (b) REFERENCES fk_p(id) ON UPDATE CASCADE ON DELETE SET NULL"},
+						{"fk_cascade", "FOREIGN KEY (a) REFERENCES fk_p(id) ON DELETE CASCADE"},
+						{"fk_no_action", "FOREIGN KEY (e) REFERENCES fk_p(id)"},
+						{"fk_none", "FOREIGN KEY (f) REFERENCES fk_p(id)"},
+						{"fk_not_valid", "FOREIGN KEY (d) REFERENCES fk_p(id) ON DELETE SET DEFAULT NOT VALID"},
+						{"fk_restrict", "FOREIGN KEY (c) REFERENCES fk_p(id) ON DELETE RESTRICT"},
+					},
+				},
+			},
+		},
+		{
 			Name: "pg_get_ruledef",
 			Assertions: []ScriptTestAssertion{
 				{
