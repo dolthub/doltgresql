@@ -517,5 +517,50 @@ func TestDomain(t *testing.T) {
 				},
 			},
 		},
+		{
+			Name: "domain defaults that need a cast",
+			SetUpScript: []string{
+				`CREATE SEQUENCE seq1;`,
+				`CREATE DOMAIN dom_seq AS INT DEFAULT nextval('seq1');`,
+				`CREATE DOMAIN dom_date AS DATE DEFAULT '2020-01-02';`,
+				`CREATE DOMAIN dom_json AS JSONB DEFAULT '{"a": 1}';`,
+				`CREATE DOMAIN dom_arr AS INT[] DEFAULT '{1,2}';`,
+				`CREATE TABLE t (pk INT PRIMARY KEY, s dom_seq, d dom_date, j dom_json, a dom_arr);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: `INSERT INTO t (pk) VALUES (1), (2);`,
+				},
+				{
+					Query: `SELECT pk, s, d::text, j::text, a::text FROM t ORDER BY pk;`,
+					Expected: []sql.Row{
+						{1, 1, "2020-01-02", `{"a": 1}`, "{1,2}"},
+						{2, 2, "2020-01-02", `{"a": 1}`, "{1,2}"},
+					},
+				},
+			},
+		},
+		{
+			Name: "domain check on a table with its own check",
+			SetUpScript: []string{
+				`CREATE DOMAIN dom_neg AS INT CONSTRAINT neg CHECK (VALUE < 0);`,
+				`CREATE TABLE t (pk INT PRIMARY KEY CHECK (pk > 0), v dom_neg);`,
+				`INSERT INTO t VALUES (1, -1);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:       `INSERT INTO t VALUES (2, 1);`,
+					ExpectedErr: `Check constraint "neg" violated`,
+				},
+				{
+					Query:       `UPDATE t SET v = 1;`,
+					ExpectedErr: `Check constraint "neg" violated`,
+				},
+				{
+					Query:    `SELECT * FROM t;`,
+					Expected: []sql.Row{{1, -1}},
+				},
+			},
+		},
 	})
 }
