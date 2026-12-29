@@ -15,6 +15,8 @@
 package node
 
 import (
+	"io"
+
 	"github.com/cockroachdb/errors"
 	"github.com/dolthub/dolt/go/libraries/doltcore/doltdb"
 	"github.com/dolthub/go-mysql-server/sql"
@@ -22,6 +24,7 @@ import (
 
 	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/core/id"
+	"github.com/dolthub/doltgresql/server/auth"
 )
 
 // DropTable is a node that implements functionality specifically relevant to Doltgres' table dropping needs.
@@ -101,7 +104,47 @@ func (c *DropTable) BuildRowIter(ctx *sql.Context, b sql.NodeExecBuilder, r sql.
 			return nil, err
 		}
 	}
-	return dropTableIter, nil
+	return &dropTablePrivsIter{
+		inner:    dropTableIter,
+		dbNames:  dbNames,
+		tableIDs: tableIDs,
+	}, nil
+}
+
+type dropTablePrivsIter struct {
+	inner    sql.RowIter
+	dbNames  []string
+	tableIDs []id.Table
+	cleaned  bool
+}
+
+func (i *dropTablePrivsIter) Next(ctx *sql.Context) (sql.Row, error) {
+	row, err := i.inner.Next(ctx)
+	if err == io.EOF && !i.cleaned {
+		i.cleaned = true
+		var persistErr error
+		var rsc doltdb.ReplicationStatusController
+		auth.LockWrite(func() {
+			removed := false
+			for idx, tableID := range i.tableIDs {
+				if auth.RemoveAllTablePrivileges(i.dbNames[idx], tableID.SchemaName(), tableID.TableName()) {
+					removed = true
+				}
+			}
+			if removed {
+				persistErr = auth.PersistChanges(ctx, &rsc)
+			}
+		})
+		if persistErr != nil {
+			return nil, persistErr
+		}
+		auth.WaitForReplication(ctx, rsc)
+	}
+	return row, err
+}
+
+func (i *dropTablePrivsIter) Close(ctx *sql.Context) error {
+	return i.inner.Close(ctx)
 }
 
 // Schema implements the interface sql.ExecBuilderNode.

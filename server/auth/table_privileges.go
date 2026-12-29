@@ -89,6 +89,59 @@ func GrantTableOwnerPrivileges(ownerRoleID RoleID, database, schemaName, tableNa
 	return true
 }
 
+// RemoveAllTablePrivileges removes every table-scoped privilege entry for the given table across
+// all roles, leaving schema-wide (empty table name) privileges intact. Returns true if any entry
+// was removed. Must be called under LockWrite.
+func RemoveAllTablePrivileges(database, schemaName, tableName string) bool {
+	database = NormalizeDatabaseName(database)
+	if len(database) == 0 || len(tableName) == 0 {
+		return false
+	}
+	target := doltdb.TableName{Name: tableName, Schema: schemaName}
+	removed := false
+	for key := range globalDatabase.tablePrivileges.Data {
+		if key.Database == database && key.Table == target {
+			delete(globalDatabase.tablePrivileges.Data, key)
+			removed = true
+		}
+	}
+	return removed
+}
+
+// RenameTablePrivileges migrates every table-scoped privilege entry from the old table name to
+// the new table name across all roles, clearing any stale entries at the destination first.
+// Returns true if any entry was modified. Must be called under LockWrite.
+func RenameTablePrivileges(database, oldSchema, oldName, newSchema, newName string) bool {
+	database = NormalizeDatabaseName(database)
+	if len(database) == 0 || len(oldName) == 0 || len(newName) == 0 {
+		return false
+	}
+	oldTable := doltdb.TableName{Name: oldName, Schema: oldSchema}
+	newTable := doltdb.TableName{Name: newName, Schema: newSchema}
+	if oldTable == newTable {
+		return false
+	}
+	changed := RemoveAllTablePrivileges(database, newSchema, newName)
+	var moved []TablePrivilegeValue
+	for key, val := range globalDatabase.tablePrivileges.Data {
+		if key.Database == database && key.Table == oldTable {
+			delete(globalDatabase.tablePrivileges.Data, key)
+			newKey := TablePrivilegeKey{
+				Role:     key.Role,
+				Database: key.Database,
+				Table:    newTable,
+			}
+			val.Key = newKey
+			moved = append(moved, val)
+			changed = true
+		}
+	}
+	for _, val := range moved {
+		globalDatabase.tablePrivileges.Data[val.Key] = val
+	}
+	return changed
+}
+
 // HasTablePrivilege checks whether the user has the given privilege on the associated table.
 func HasTablePrivilege(key TablePrivilegeKey, privilege Privilege) bool {
 	key.Database = NormalizeDatabaseName(key.Database)

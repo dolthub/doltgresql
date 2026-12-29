@@ -108,5 +108,146 @@ func TestTableCreatorPrivileges(t *testing.T) {
 				},
 			},
 		},
+		{
+			Name: "DROP TABLE clears creator privileges so name reuse by another role does not leak access",
+			SetUpScript: []string{
+				`CREATE USER creator_a LOGIN PASSWORD 'repro-only';`,
+				`CREATE USER creator_b LOGIN PASSWORD 'repro-only';`,
+				`CREATE SCHEMA shared_s;`,
+				`GRANT USAGE, CREATE ON SCHEMA shared_s TO creator_a, creator_b;`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `CREATE TABLE shared_s.reused (id integer PRIMARY KEY);`,
+					Username: `creator_a`,
+					Password: `repro-only`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `DROP TABLE shared_s.reused;`,
+					Username: `creator_a`,
+					Password: `repro-only`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CREATE TABLE shared_s.reused (id integer PRIMARY KEY);`,
+					Username: `creator_b`,
+					Password: `repro-only`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `INSERT INTO shared_s.reused VALUES (42);`,
+					Username: `creator_b`,
+					Password: `repro-only`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:       `SELECT id FROM shared_s.reused;`,
+					Username:    `creator_a`,
+					Password:    `repro-only`,
+					ExpectedErr: `permission denied for table reused`,
+				},
+				{
+					Query:       `DROP TABLE shared_s.reused;`,
+					Username:    `creator_a`,
+					Password:    `repro-only`,
+					ExpectedErr: `permission denied for table reused`,
+				},
+			},
+		},
+		{
+			Name: "ALTER TABLE RENAME TO migrates creator privileges to the new name and clears the old name",
+			SetUpScript: []string{
+				`CREATE USER ren_a LOGIN PASSWORD 'repro-only';`,
+				`CREATE USER ren_b LOGIN PASSWORD 'repro-only';`,
+				`CREATE SCHEMA ren_s;`,
+				`GRANT USAGE, CREATE ON SCHEMA ren_s TO ren_a, ren_b;`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `CREATE TABLE ren_s.t1 (id integer PRIMARY KEY);`,
+					Username: `ren_a`,
+					Password: `repro-only`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `ALTER TABLE ren_s.t1 RENAME TO t2;`,
+					Username: `ren_a`,
+					Password: `repro-only`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `INSERT INTO ren_s.t2 VALUES (7);`,
+					Username: `ren_a`,
+					Password: `repro-only`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT id FROM ren_s.t2;`,
+					Username: `ren_a`,
+					Password: `repro-only`,
+					Expected: []sql.Row{{7}},
+				},
+				{
+					Query:    `CREATE TABLE ren_s.t1 (id integer PRIMARY KEY);`,
+					Username: `ren_b`,
+					Password: `repro-only`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:       `SELECT id FROM ren_s.t1;`,
+					Username:    `ren_a`,
+					Password:    `repro-only`,
+					ExpectedErr: `permission denied for table t1`,
+				},
+			},
+		},
+		{
+			Name: "rolled back CREATE TABLE does not leak creator privileges to a subsequent creator of the same name",
+			SetUpScript: []string{
+				`CREATE USER rb_a LOGIN PASSWORD 'repro-only';`,
+				`CREATE USER rb_b LOGIN PASSWORD 'repro-only';`,
+				`CREATE SCHEMA rb_s;`,
+				`GRANT USAGE, CREATE ON SCHEMA rb_s TO rb_a, rb_b;`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `BEGIN;`,
+					Username: `rb_a`,
+					Password: `repro-only`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CREATE TABLE rb_s.rolled (id integer PRIMARY KEY);`,
+					Username: `rb_a`,
+					Password: `repro-only`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `ROLLBACK;`,
+					Username: `rb_a`,
+					Password: `repro-only`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `CREATE TABLE rb_s.rolled (id integer PRIMARY KEY);`,
+					Username: `rb_b`,
+					Password: `repro-only`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `INSERT INTO rb_s.rolled VALUES (99);`,
+					Username: `rb_b`,
+					Password: `repro-only`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:       `SELECT id FROM rb_s.rolled;`,
+					Username:    `rb_a`,
+					Password:    `repro-only`,
+					ExpectedErr: `permission denied for table rolled`,
+				},
+			},
+		},
 	})
 }

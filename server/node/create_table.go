@@ -142,9 +142,11 @@ func (i *createTableDefaultPrivsIter) Next(ctx *sql.Context) (sql.Row, error) {
 	if err == io.EOF && !i.applied {
 		i.applied = true
 		applyErr := applyDefaultPrivilegesForNewObject(ctx, func(owner auth.RoleID) bool {
+			// Clear any stale table-level privileges left over from a prior dropped or rolled-back table of the same name.
+			cleared := auth.RemoveAllTablePrivileges(i.database, i.schemaName, i.tableName)
 			ownerGranted := auth.GrantTableOwnerPrivileges(owner, i.database, i.schemaName, i.tableName)
 			defaultsApplied := auth.ApplyDefaultPrivilegesForNewTable(owner, i.database, i.schemaName, i.tableName)
-			return ownerGranted || defaultsApplied
+			return cleared || ownerGranted || defaultsApplied
 		})
 		if applyErr != nil {
 			return nil, applyErr

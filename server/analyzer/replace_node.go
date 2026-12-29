@@ -30,6 +30,8 @@ func ReplaceNode(ctx *sql.Context, a *analyzer.Analyzer, node sql.Node, scope *p
 	switch node := node.(type) {
 	case *plan.DropTable:
 		return pgnodes.NewDropTable(node), transform.NewTree, nil
+	case *plan.RenameTable:
+		return pgnodes.NewRenameTable(node), transform.NewTree, nil
 	default:
 		return node, transform.SameTree, nil
 	}
