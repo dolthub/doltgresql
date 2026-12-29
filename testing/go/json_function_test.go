@@ -2512,3 +2512,65 @@ func TestJsonTable(t *testing.T) {
 		},
 	})
 }
+
+// TestJsonExtractPathEdgeCases covers paths that a MySQL JSON path lookup resolves differently than Postgres:
+// integer elements applied to non-arrays, and keys that need escaping.
+func TestJsonExtractPathEdgeCases(t *testing.T) {
+	RunScripts(t, []ScriptTest{
+		{
+			Name: "integer path elements on non-arrays",
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT '{"a":1}'::jsonb #> '{a,0}';`,
+					Expected: []sql.Row{{nil}},
+				},
+				{
+					Query:    `SELECT '{"a":"hello"}'::json #>> '{a,0}';`,
+					Expected: []sql.Row{{nil}},
+				},
+				{
+					Query:    `SELECT '{"a":{"b":2}}'::jsonb #> '{a,0}';`,
+					Expected: []sql.Row{{nil}},
+				},
+				{
+					Query:    `SELECT '{"0":"zero","b":2}'::jsonb #> '{0}';`,
+					Expected: []sql.Row{{`"zero"`}},
+				},
+				{
+					Query:    `SELECT jsonb_build_object('a', 1) #> '{a,0}';`,
+					Expected: []sql.Row{{nil}},
+				},
+			},
+		},
+		{
+			Name: "integer path elements larger than a uint32",
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT '{"9999999999":"id"}'::jsonb #> '{9999999999}';`,
+					Expected: []sql.Row{{`"id"`}},
+				},
+				{
+					Query:    `SELECT '[1,2]'::jsonb #> '{9999999999}';`,
+					Expected: []sql.Row{{nil}},
+				},
+			},
+		},
+		{
+			Name: "keys with backslashes and control characters",
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT '{"a\\b":1}'::jsonb #> ARRAY['a\b'];`,
+					Expected: []sql.Row{{`1`}},
+				},
+				{
+					Query:    `SELECT '{"C:\\dir":1}'::jsonb #> ARRAY['C:\dir'];`,
+					Expected: []sql.Row{{`1`}},
+				},
+				{
+					Query:    `SELECT '{"a\nb":1}'::jsonb #> ARRAY[E'a\nb'];`,
+					Expected: []sql.Row{{`1`}},
+				},
+			},
+		},
+	})
+}
