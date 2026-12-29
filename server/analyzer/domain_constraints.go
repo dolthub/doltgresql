@@ -21,6 +21,7 @@ import (
 	"github.com/cockroachdb/errors"
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/analyzer"
+	sqlexpr "github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/planbuilder"
 	"github.com/dolthub/go-mysql-server/sql/transform"
@@ -40,9 +41,10 @@ import (
 func AddDomainConstraints(ctx *sql.Context, a *analyzer.Analyzer, node sql.Node, scope *plan.Scope, selector analyzer.RuleSelector, qFlags *sql.QueryFlags) (sql.Node, transform.TreeIdentity, error) {
 	switch n := node.(type) {
 	case *plan.InsertInto:
-		return loadDomainConstraints(ctx, a, n, n.Schema(ctx))
+		return loadDomainConstraints(ctx, a, n, n.Destination.Schema(ctx))
 	case *plan.Update:
-		return loadDomainConstraints(ctx, a, n, n.Schema(ctx))
+		sch := n.Child.Schema(ctx)
+		return loadDomainConstraints(ctx, a, n, sch[:len(sch)/2])
 	default:
 		return node, transform.SameTree, nil
 	}
@@ -54,18 +56,24 @@ func loadDomainConstraints(ctx *sql.Context, a *analyzer.Analyzer, c sql.CheckCo
 	// get current checks to append the domain checks to.
 	checks := c.Checks()
 	var same = transform.SameTree
-	for _, col := range schema {
+	for i, col := range schema {
 		if dt, ok := col.Type.(*pgtypes.DoltgresType); ok && dt.TypType == pgtypes.TypeType_Domain {
-			// assign column nullable
-			col.Nullable = !dt.NotNull
-			// get domain default value and assign to the column default value
-			defVal, err := getDomainDefault(ctx, a, dt.Default, col.Source, col.Type, col.Nullable)
-			if err != nil {
-				return nil, transform.SameTree, err
+			// A NOT NULL domain tightens column nullability, without clearing an explicit column NOT NULL.
+			if dt.NotNull {
+				col.Nullable = false
 			}
-			col.Default = defVal
+			// An explicit column default takes precedence over the domain default.
+			if col.Default == nil {
+				defVal, err := getDomainDefault(ctx, a, dt.Default, col.Type, col.Nullable)
+				if err != nil {
+					return nil, transform.SameTree, err
+				}
+				col.Default = defVal
+			}
 			// get domain checks
-			colChecks, err := getDomainCheckConstraintsForTable(ctx, a, col.Name, col.Source, dt.Checks)
+			// GMS ColumnIds are 1-based; assignExecIndexes maps exprId (or table.column name) to the row index.
+			colRef := sqlexpr.NewGetFieldWithTable(i+1, 0, col.Type, col.DatabaseSource, col.Source, col.Name, col.Nullable)
+			colChecks, err := getDomainCheckConstraints(ctx, a, dt.Checks, colRef)
 			if err != nil {
 				return nil, transform.SameTree, err
 			}
@@ -80,11 +88,12 @@ func loadDomainConstraints(ctx *sql.Context, a *analyzer.Analyzer, c sql.CheckCo
 }
 
 // getDomainDefault takes the default value definition, parses, builds and returns sql.ColumnDefaultValue.
-func getDomainDefault(ctx *sql.Context, a *analyzer.Analyzer, defExpr, tblName string, typ sql.Type, nullable bool) (*sql.ColumnDefaultValue, error) {
+func getDomainDefault(ctx *sql.Context, a *analyzer.Analyzer, defExpr string, typ sql.Type, nullable bool) (*sql.ColumnDefaultValue, error) {
 	if defExpr == "" {
 		return nil, nil
 	}
-	parsed, err := a.Parser.ParseSimple(fmt.Sprintf("select %s from %s", defExpr, tblName))
+	// Domain defaults cannot reference table columns; parsing without FROM avoids looking up aliases or schemas.
+	parsed, err := a.Parser.ParseSimple("select " + defExpr)
 	if err != nil {
 		return nil, err
 	}
@@ -98,30 +107,7 @@ func getDomainDefault(ctx *sql.Context, a *analyzer.Analyzer, defExpr, tblName s
 		return nil, sql.ErrInvalidColumnDefaultValue.New(defExpr)
 	}
 	builder := planbuilder.New(ctx, a.Catalog, nil)
-	return builder.BuildColumnDefaultValueWithTable(ae.Expr, selectStmt.From[0], typ, nullable), nil
-}
-
-// getDomainCheckConstraintsForTable takes the check constraint definitions, parses, builds and returns sql.CheckConstraints.
-func getDomainCheckConstraintsForTable(ctx *sql.Context, a *analyzer.Analyzer, colName string, tblName string, checkDefs []*sql.CheckDefinition) (sql.CheckConstraints, error) {
-	checks := make(sql.CheckConstraints, len(checkDefs))
-	for i, check := range checkDefs {
-		q := fmt.Sprintf("select %s from %s", check.CheckExpression, tblName)
-		checkExpr, err := parseAndReplaceDomainCheckConstraint(ctx, a, check.CheckExpression, q, &tree.ColumnItem{
-			ColumnName: tree.Name(colName),
-			TableName:  &tree.UnresolvedObjectName{NumParts: 1, Parts: [3]string{tblName}},
-		})
-		if err != nil {
-			return nil, err
-		}
-
-		checks[i] = &sql.CheckConstraint{
-			Name:     check.Name,
-			Expr:     checkExpr,
-			Enforced: true,
-		}
-	}
-
-	return checks, nil
+	return builder.BuildColumnDefaultValueWithTable(ae.Expr, nil, typ, nullable), nil
 }
 
 // AddDomainConstraintsToCasts adds domain type's constraints to cast expressions.
@@ -132,7 +118,7 @@ func AddDomainConstraintsToCasts(ctx *sql.Context, a *analyzer.Analyzer, node sq
 		case *expression.ExplicitCast:
 			if rt, ok := e.Type(ctx).(*pgtypes.DoltgresType); ok && rt.TypType == pgtypes.TypeType_Domain {
 				// the domain type should be resolved by this point
-				colChecks, err := getDomainCheckConstraintsForCast(ctx, a, rt.Checks, e.Child())
+				colChecks, err := getDomainCheckConstraints(ctx, a, rt.Checks, e.Child())
 				if err != nil {
 					return nil, transform.NewTree, err
 				}
@@ -147,12 +133,12 @@ func AddDomainConstraintsToCasts(ctx *sql.Context, a *analyzer.Analyzer, node sq
 	})
 }
 
-// getDomainCheckConstraintsForCast takes the check constraint definitions, parses, builds and returns sql.CheckConstraints.
-func getDomainCheckConstraintsForCast(ctx *sql.Context, a *analyzer.Analyzer, checkDefs []*sql.CheckDefinition, value sql.Expression) (sql.CheckConstraints, error) {
+// getDomainCheckConstraints takes the check constraint definitions, parses, builds and returns sql.CheckConstraints
+// with `VALUE` replaced by the given sql.Expression.
+func getDomainCheckConstraints(ctx *sql.Context, a *analyzer.Analyzer, checkDefs []*sql.CheckDefinition, value sql.Expression) (sql.CheckConstraints, error) {
 	checks := make(sql.CheckConstraints, len(checkDefs))
 	for i, check := range checkDefs {
-		q := fmt.Sprintf("select %s", check.CheckExpression)
-		checkExpr, err := parseAndReplaceDomainCheckConstraint(ctx, a, check.CheckExpression, q, tree.DomainColumn{})
+		checkExpr, err := parseAndReplaceDomainCheckConstraint(ctx, a, check.CheckExpression)
 		if err != nil {
 			return nil, err
 		}
@@ -176,11 +162,10 @@ func getDomainCheckConstraintsForCast(ctx *sql.Context, a *analyzer.Analyzer, ch
 	return checks, nil
 }
 
-// parseAndReplaceDomainCheckConstraint parses check constraint and replaces the `VALUE` column
-// reference with given Expr including resolved column given table and column names or DomainColumn.
-// It returns built check expression.
-func parseAndReplaceDomainCheckConstraint(ctx *sql.Context, a *analyzer.Analyzer, checkExpr, query string, replacesValue tree.Expr) (sql.Expression, error) {
-	stmt, err := parser.ParseOne(query)
+// parseAndReplaceDomainCheckConstraint parses a domain check constraint and replaces `VALUE` references
+// with a DomainColumn placeholder. It returns the built check expression.
+func parseAndReplaceDomainCheckConstraint(ctx *sql.Context, a *analyzer.Analyzer, checkExpr string) (sql.Expression, error) {
+	stmt, err := parser.ParseOne(fmt.Sprintf("select %s", checkExpr))
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +189,7 @@ func parseAndReplaceDomainCheckConstraint(ctx *sql.Context, a *analyzer.Analyzer
 			if strings.ToLower(v.String()) != "value" {
 				return false, nil, errors.Errorf(`column "%s" does not exist`, v.String())
 			}
-			return false, replacesValue, nil
+			return false, tree.DomainColumn{}, nil
 		}
 		return true, visitingExpr, nil
 	})
@@ -229,9 +214,5 @@ func parseAndReplaceDomainCheckConstraint(ctx *sql.Context, a *analyzer.Analyzer
 	}
 
 	builder := planbuilder.New(ctx, a.Catalog, nil)
-	var tblExpr vitess.TableExpr
-	if len(convertedSelectStmt.From) == 1 {
-		tblExpr = convertedSelectStmt.From[0]
-	}
-	return builder.BuildScalarWithTable(ae.Expr, tblExpr), nil
+	return builder.BuildScalarWithTable(ae.Expr, nil), nil
 }

@@ -159,6 +159,96 @@ func TestDomain(t *testing.T) {
 			},
 		},
 		{
+			Name: "update aliased table with domain default",
+			SetUpScript: []string{
+				`CREATE TABLE t0 (i INT PRIMARY KEY);`,
+				`INSERT INTO t0 VALUES (1);`,
+				`CREATE DOMAIN dom0 AS INT DEFAULT 7;`,
+				`ALTER TABLE t0 ADD COLUMN c_dom dom0;`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `UPDATE t0 AS u0 SET i = 2 WHERE u0.i = 1;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT * FROM t0;`,
+					Expected: []sql.Row{{2, 7}},
+				},
+				{
+					Query:    `UPDATE t0 AS u0 SET c_dom = 5 WHERE u0.i = 2;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `UPDATE t0 AS u0 SET c_dom = DEFAULT WHERE u0.i = 2;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT * FROM t0;`,
+					Expected: []sql.Row{{2, 7}},
+				},
+			},
+		},
+		{
+			Name: "domain constraints with aliases, schemas, explicit column attributes, and returning",
+			SetUpScript: []string{
+				`CREATE SCHEMA other;`,
+				`CREATE DOMAIN pos AS INT DEFAULT 7 CONSTRAINT pos_check CHECK (VALUE > 0);`,
+				`CREATE DOMAIN d_nullable AS INT;`,
+				`CREATE TABLE other.t (i INT PRIMARY KEY, v pos DEFAULT 9, n d_nullable NOT NULL DEFAULT 3);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `INSERT INTO other.t(i) VALUES (1);`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT * FROM other.t;`,
+					Expected: []sql.Row{{1, 9, 3}},
+				},
+				{
+					Query:       `INSERT INTO other.t VALUES (2, -1, 1);`,
+					ExpectedErr: `constraint "pos_check"`,
+				},
+				{
+					Query:       `INSERT INTO other.t VALUES (2, 1, NULL);`,
+					ExpectedErr: `non-nullable`,
+				},
+				{
+					Query:    `UPDATE other.t AS u SET i = 2 WHERE u.i = 1;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:       `UPDATE other.t AS u SET v = -1 WHERE u.i = 2;`,
+					ExpectedErr: `constraint "pos_check"`,
+				},
+				{
+					Query:       `UPDATE other.t AS u SET v = -1 WHERE u.i = 2 RETURNING u.i;`,
+					ExpectedErr: `constraint "pos_check"`,
+				},
+				{
+					Query:       `INSERT INTO other.t VALUES (3, -1, 1) RETURNING i;`,
+					ExpectedErr: `constraint "pos_check"`,
+				},
+				{
+					Query:    `INSERT INTO other.t(i) VALUES (3) RETURNING i, v, n;`,
+					Expected: []sql.Row{{3, 9, 3}},
+				},
+				{
+					Query:    `UPDATE other.t AS u SET v = 5 WHERE u.i = 2 RETURNING u.i, u.v;`,
+					Expected: []sql.Row{{2, 5}},
+				},
+				{
+					Query:    `UPDATE other.t AS u SET v = DEFAULT WHERE u.i = 2;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT * FROM other.t ORDER BY i;`,
+					Expected: []sql.Row{{2, 9, 3}, {3, 9, 3}},
+				},
+			},
+		},
+		{
 			Name: "create table with domain type with not null constraint",
 			SetUpScript: []string{
 				`CREATE DOMAIN year AS integer NOT NULL;`,
