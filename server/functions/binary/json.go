@@ -478,10 +478,16 @@ func extractJsonPathBySingleLookup(ctx *sql.Context, doc sql.JSONWrapper, paths 
 		}
 
 		if idx, err := strconv.Atoi(textPath); err == nil {
+			// MySQL JSON path auto-wraps non-arrays as single-element arrays for
+			// index 0, so [0] can falsely match scalars or objects instead of
+			// returning NULL or resolving key "0". Fall back to the step-by-step walk.
+			if idx == 0 {
+				return nil, false, nil
+			}
 			// An integer element could be an array index or a numeric object
 			// key (or a negative index), so the lookup result isn't conclusive.
 			ambiguous = true
-			if idx >= 0 {
+			if idx > 0 {
 				sb.WriteString(arrayIndexPathSegment(idx))
 				continue
 			}
