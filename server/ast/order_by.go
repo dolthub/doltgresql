@@ -20,6 +20,8 @@ import (
 
 	vitess "github.com/dolthub/vitess/go/vt/sqlparser"
 
+	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
+	"github.com/dolthub/doltgresql/postgres/parser/pgerror"
 	"github.com/dolthub/doltgresql/postgres/parser/sem/tree"
 	pgexprs "github.com/dolthub/doltgresql/server/expression"
 )
@@ -33,6 +35,11 @@ func nodeOrderBy(ctx *Context, node tree.OrderBy) (vitess.OrderBy, error) {
 	for i := range node {
 		if node[i].OrderType != tree.OrderByColumn {
 			return nil, errors.Errorf("ORDER BY type is not yet supported")
+		}
+		// PostgreSQL only treats integer constants as positional references in ORDER BY.
+		// Boolean literals would otherwise be converted to 1 or 0 and silently treated as column positions.
+		if _, ok := node[i].Expr.(*tree.DBool); ok {
+			return nil, pgerror.New(pgcode.Syntax, "non-integer constant in ORDER BY")
 		}
 		direction := vitess.AscScr
 		nullsOrder := vitess.NullsLastStr
