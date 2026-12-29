@@ -118,13 +118,11 @@ func sanitizeExprType(ctx *sql.Context, n sql.Node, scope *plan.Scope, expr sql.
 			return expr.WithType(dt), transform.NewTree, nil
 		}
 		switch n := n.(type) {
-		case *plan.Project, *plan.Filter, *plan.GroupBy, *plan.JoinNode:
+		case *plan.Project, *plan.Filter, *plan.GroupBy:
 			// Dolt system tables and table functions do not have doltgres types for their columns, so we
 			// convert them here.
-			for _, child := range n.Children() {
-				if getFieldSourceIsSystemTable(child, expr) {
-					return pgexprs.NewGMSCast(expr), transform.NewTree, nil
-				}
+			if getFieldSourceIsSystemTable(n.Children()[0], expr) {
+				return pgexprs.NewGMSCast(expr), transform.NewTree, nil
 			}
 		}
 		return expr, transform.SameTree, nil
@@ -234,30 +232,11 @@ func sanitizeExprType(ctx *sql.Context, n sql.Node, scope *plan.Scope, expr sql.
 	return expr, transform.SameTree, nil
 }
 
-// sanitizedFieldType returns the unambiguous *pgtypes.DoltgresType for |gf| from |n|'s children (or outer |scope|
-// when not present in children), or nil if the column still has a GMS type or is ambiguous.
+// sanitizedFieldType returns the unambiguous *pgtypes.DoltgresType for |gf| from |n|'s children (or from outer |scope|
+// when |gf| is a correlated outer reference), or nil if the column still has a GMS type or is ambiguous.
 func sanitizedFieldType(ctx *sql.Context, n sql.Node, scope *plan.Scope, gf *expression.GetField) *pgtypes.DoltgresType {
-	matchSchema := func(schemas ...sql.Schema) (dt *pgtypes.DoltgresType, found bool) {
-		for _, sch := range schemas {
-			for _, col := range sch {
-				if !strings.EqualFold(col.Name, gf.Name()) {
-					continue
-				}
-				if gf.Table() != "" && !strings.EqualFold(col.Source, gf.Table()) {
-					continue
-				}
-				found = true
-				colType, ok := col.Type.(*pgtypes.DoltgresType)
-				if !ok {
-					return nil, true
-				}
-				if dt != nil && !dt.Equals(colType) {
-					return nil, true
-				}
-				dt = colType
-			}
-		}
-		return dt, found
+	if scope.Correlated().Contains(gf.Id()) {
+		return sanitizedScopeFieldType(ctx, scope, gf)
 	}
 
 	children := n.Children()
@@ -265,15 +244,94 @@ func sanitizedFieldType(ctx *sql.Context, n sql.Node, scope *plan.Scope, gf *exp
 	for _, child := range children {
 		childSchemas = append(childSchemas, child.Schema(ctx))
 	}
-	if dt, found := matchSchema(childSchemas...); found {
-		return dt
+	return matchSanitizedSchema(gf, childSchemas...)
+}
+
+// sanitizedScopeFieldType resolves the sanitized *pgtypes.DoltgresType for a correlated outer-scope GetField |gf|.
+// It prefers exact ColumnId resolution via TableIdNodes in |scope| and falls back to schema matching on |scope|
+// for outer computed expressions (such as outer Project or GroupBy outputs).
+func sanitizedScopeFieldType(ctx *sql.Context, scope *plan.Scope, gf *expression.GetField) *pgtypes.DoltgresType {
+	if scope == nil {
+		return nil
 	}
-	if !scope.IsEmpty() {
-		if dt, _ := matchSchema(scope.Schema(ctx)); dt != nil {
-			return dt
+	for _, scopeNode := range scope.InnerToOuter() {
+		for _, child := range scopeNode.Children() {
+			if dt, found := sanitizedTypeByColId(ctx, child, gf.Id()); found {
+				return dt
+			}
 		}
 	}
-	return nil
+	if scope.InJoin() {
+		for _, sibling := range scope.JoinSiblings() {
+			if dt, found := sanitizedTypeByColId(ctx, sibling, gf.Id()); found {
+				return dt
+			}
+		}
+	}
+	return matchSanitizedSchema(gf, scope.Schema(ctx))
+}
+
+// sanitizedTypeByColId searches TableIdNodes reachable from |node| without crossing a projecting node for |colId|.
+// It returns (dt, true) when the owning TableIdNode is found (with dt nil if that column still has a GMS type), or
+// (nil, false) otherwise.
+func sanitizedTypeByColId(ctx *sql.Context, node sql.Node, colId sql.ColumnId) (*pgtypes.DoltgresType, bool) {
+	if node == nil || colId == 0 {
+		return nil, false
+	}
+	if tid, ok := node.(plan.TableIdNode); ok {
+		if tid.Columns().Contains(colId) {
+			if !tid.Resolved() {
+				return nil, true
+			}
+			sch := tid.Schema(ctx)
+			if tid.Columns().Len() != len(sch) {
+				return nil, false
+			}
+			offset, ok := tid.Columns().Ordinal(colId)
+			if !ok || offset < 0 || offset >= len(sch) {
+				return nil, false
+			}
+			dt, _ := sch[offset].Type.(*pgtypes.DoltgresType)
+			return dt, true
+		}
+		if sql.IsOpaque(node) {
+			return nil, false
+		}
+	}
+	switch node.(type) {
+	case *plan.Project, *plan.GroupBy, *plan.Window:
+		return nil, false
+	}
+	for _, child := range node.Children() {
+		if dt, found := sanitizedTypeByColId(ctx, child, colId); found {
+			return dt, true
+		}
+	}
+	return nil, false
+}
+
+// matchSanitizedSchema finds the unambiguous *pgtypes.DoltgresType matching |gf| across |schemas|.
+func matchSanitizedSchema(gf *expression.GetField, schemas ...sql.Schema) *pgtypes.DoltgresType {
+	var dt *pgtypes.DoltgresType
+	for _, sch := range schemas {
+		for _, col := range sch {
+			if !strings.EqualFold(col.Name, gf.Name()) {
+				continue
+			}
+			if gf.Table() != "" && !strings.EqualFold(col.Source, gf.Table()) {
+				continue
+			}
+			colType, ok := col.Type.(*pgtypes.DoltgresType)
+			if !ok {
+				return nil
+			}
+			if dt != nil && !dt.Equals(colType) {
+				return nil
+			}
+			dt = colType
+		}
+	}
+	return dt
 }
 
 // getFieldSourceIsSystemTable reports whether the given GetField refers to a column supplied by a Dolt
