@@ -142,7 +142,9 @@ func (i *createTableDefaultPrivsIter) Next(ctx *sql.Context) (sql.Row, error) {
 	if err == io.EOF && !i.applied {
 		i.applied = true
 		applyErr := applyDefaultPrivilegesForNewObject(ctx, func(owner auth.RoleID) bool {
-			return auth.ApplyDefaultPrivilegesForNewTable(owner, i.database, i.schemaName, i.tableName)
+			ownerGranted := auth.GrantTableOwnerPrivileges(owner, i.database, i.schemaName, i.tableName)
+			defaultsApplied := auth.ApplyDefaultPrivilegesForNewTable(owner, i.database, i.schemaName, i.tableName)
+			return ownerGranted || defaultsApplied
 		})
 		if applyErr != nil {
 			return nil, applyErr

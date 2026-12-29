@@ -66,6 +66,29 @@ func AddTablePrivilege(key TablePrivilegeKey, privilege GrantedPrivilege, withGr
 	privilegeMap[privilege] = privilegeMap[privilege] || withGrantOption
 }
 
+// GrantTableOwnerPrivileges grants all table privileges (with grant option) to a non-superuser
+// role that created the table, matching PostgreSQL's implicit owner access. Superusers already
+// hold all privileges implicitly, so no explicit entries are written for them.
+// Returns true if any privileges were added. Must be called under LockWrite.
+func GrantTableOwnerPrivileges(ownerRoleID RoleID, database, schemaName, tableName string) bool {
+	database = NormalizeDatabaseName(database)
+	if len(database) == 0 || !ownerRoleID.IsValid() || IsSuperUser(ownerRoleID) {
+		return false
+	}
+	key := TablePrivilegeKey{
+		Role:     ownerRoleID,
+		Database: database,
+		Table:    doltdb.TableName{Name: tableName, Schema: schemaName},
+	}
+	for _, priv := range PrivilegeObject_TABLE.AllPrivileges() {
+		AddTablePrivilege(key, GrantedPrivilege{
+			Privilege: priv,
+			GrantedBy: ownerRoleID,
+		}, true)
+	}
+	return true
+}
+
 // HasTablePrivilege checks whether the user has the given privilege on the associated table.
 func HasTablePrivilege(key TablePrivilegeKey, privilege Privilege) bool {
 	key.Database = NormalizeDatabaseName(key.Database)
