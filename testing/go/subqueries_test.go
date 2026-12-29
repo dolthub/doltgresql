@@ -649,5 +649,68 @@ func TestExistSubquery(t *testing.T) {
 				},
 			},
 		},
+		{
+			Name: "Join and reference sanitized subquery/CTE columns",
+			SetUpScript: []string{
+				`CREATE TABLE t0 (f1 BOOLEAN, i INT);`,
+				`INSERT INTO t0 VALUES (FALSE, 1), (TRUE, 2);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: `SELECT COALESCE(q0.sq_c0, TRUE) AS f1
+FROM (SELECT ((CAST(NULL AS INT) IS DISTINCT FROM 2) AND (q1.f1 IS NOT NULL)) AS sq_c0 FROM t0 AS q1) AS q0(sq_c0)
+INNER JOIN t0 AS q1 ON q0.sq_c0 = q1.f1;`,
+					Expected: []sql.Row{{"t"}, {"t"}},
+				},
+				{
+					Query:    `SELECT q0.sq_c0 FROM (SELECT (q1.f1 AND TRUE) AS sq_c0 FROM t0 AS q1) AS q0 INNER JOIN t0 AS q1 ON q0.sq_c0 = q1.f1 ORDER BY 1;`,
+					Expected: []sql.Row{{"f"}, {"t"}},
+				},
+				{
+					Query:    `SELECT q0.sq_c0 FROM (SELECT (q1.f1 OR FALSE) AS sq_c0 FROM t0 AS q1) AS q0 INNER JOIN t0 AS q1 ON q0.sq_c0 = q1.f1 ORDER BY 1;`,
+					Expected: []sql.Row{{"f"}, {"t"}},
+				},
+				{
+					Query:    `SELECT q0.sq_c0 FROM (SELECT (NOT q1.f1) AS sq_c0 FROM t0 AS q1) AS q0 INNER JOIN t0 AS q1 ON q0.sq_c0 = q1.f1 ORDER BY 1;`,
+					Expected: []sql.Row{{"f"}, {"t"}},
+				},
+				{
+					Query:    `SELECT q0.sq_c0 FROM (SELECT ('a' LIKE 'a') AS sq_c0 FROM t0 AS q1) AS q0 INNER JOIN t0 AS q1 ON q0.sq_c0 = q1.f1;`,
+					Expected: []sql.Row{{"t"}, {"t"}},
+				},
+				{
+					Query:    `SELECT q0.sq_c0 FROM t0 AS q1 INNER JOIN (SELECT (q1.f1 AND TRUE) AS sq_c0 FROM t0 AS q1) AS q0 ON q1.f1 = q0.sq_c0 ORDER BY 1;`,
+					Expected: []sql.Row{{"f"}, {"t"}},
+				},
+				{
+					Query:    `WITH q0 AS (SELECT (f1 AND TRUE) AS sq_c0 FROM t0) SELECT q0.sq_c0 FROM q0 INNER JOIN t0 AS q1 ON q0.sq_c0 = q1.f1 ORDER BY 1;`,
+					Expected: []sql.Row{{"f"}, {"t"}},
+				},
+				{
+					Query:    `SELECT b.sq_c0 FROM (SELECT a.sq_c0 FROM (SELECT (f1 AND TRUE) AS sq_c0 FROM t0) AS a) AS b INNER JOIN t0 ON b.sq_c0 = t0.f1 ORDER BY 1;`,
+					Expected: []sql.Row{{"f"}, {"t"}},
+				},
+				{
+					Query:    `SELECT q0.sq_c0 FROM (SELECT (f1 AND TRUE) AS sq_c0 FROM t0 UNION ALL SELECT (f1 OR FALSE) FROM t0) AS q0 INNER JOIN t0 ON q0.sq_c0 = t0.f1 ORDER BY 1;`,
+					Expected: []sql.Row{{"f"}, {"f"}, {"t"}, {"t"}},
+				},
+				{
+					Query:    `SELECT q0.c FROM (SELECT COALESCE(NULL, i) AS c FROM t0) AS q0 INNER JOIN t0 ON q0.c = t0.i ORDER BY 1;`,
+					Expected: []sql.Row{{1}, {2}},
+				},
+				{
+					Query:    `SELECT pg_typeof(COALESCE(q0.sq_c0, TRUE)) FROM (SELECT (f1 AND TRUE) AS sq_c0 FROM t0) AS q0 LIMIT 1;`,
+					Expected: []sql.Row{{"boolean"}},
+				},
+				{
+					Query:    `SELECT f1 FROM t0 WHERE f1 IN (SELECT (f1 AND TRUE) FROM t0) ORDER BY 1;`,
+					Expected: []sql.Row{{"f"}, {"t"}},
+				},
+				{
+					Query:    `SELECT q0.sq_c0, (SELECT count(*) FROM t0 AS t2 WHERE t2.f1 = q0.sq_c0) FROM (SELECT (f1 AND TRUE) AS sq_c0 FROM t0) AS q0 ORDER BY 1;`,
+					Expected: []sql.Row{{"f", 1}, {"t", 1}},
+				},
+			},
+		},
 	})
 }

@@ -43,19 +43,23 @@ func TypeSanitizer(ctx *sql.Context, a *analyzer.Analyzer, node sql.Node, scope 
 	// TODO: this probably should not be opaque, we should let the analyzer dig into subqueries and analyze them when
 	//  it chooses. Doing all type transformations upfront like this masks bugs where certain tyupe conversion errors
 	//  only manifest in a subquery
-	return pgtransform.NodeWithOpaque(ctx, node, sanitizeNodeExprs)
+	return pgtransform.NodeWithOpaque(ctx, node, func(ctx *sql.Context, n sql.Node) (sql.Node, transform.TreeIdentity, error) {
+		return sanitizeNodeExprs(ctx, n, scope)
+	})
 }
 
 // sanitizeNodeExprs converts every GMS-typed expression held by a single node into its Doltgres equivalent. It's the
 // per-node callback driving TypeSanitizer's single tree walk: sanitizeExtraNodeExprs handles the handful of node
 // types whose Expressions()/WithExpressions() implementation doesn't expose everything they hold, and
 // transform.OneNodeExprsWithNode then handles the node's ordinary Expressions().
-func sanitizeNodeExprs(ctx *sql.Context, n sql.Node) (sql.Node, transform.TreeIdentity, error) {
-	n, sameExtra, err := sanitizeExtraNodeExprs(ctx, n)
+func sanitizeNodeExprs(ctx *sql.Context, n sql.Node, scope *plan.Scope) (sql.Node, transform.TreeIdentity, error) {
+	n, sameExtra, err := sanitizeExtraNodeExprs(ctx, n, scope)
 	if err != nil {
 		return nil, transform.SameTree, err
 	}
-	n, sameOrdinary, err := transform.OneNodeExprsWithNode(ctx, n, sanitizeExprType)
+	n, sameOrdinary, err := transform.OneNodeExprsWithNode(ctx, n, func(ctx *sql.Context, n sql.Node, expr sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
+		return sanitizeExprType(ctx, n, scope, expr)
+	})
 	if err != nil {
 		return nil, transform.SameTree, err
 	}
@@ -65,7 +69,7 @@ func sanitizeNodeExprs(ctx *sql.Context, n sql.Node) (sql.Node, transform.TreeId
 // sanitizeExtraNodeExprs applies sanitizeExprType to expressions that a node holds outside of its ordinary
 // Expressions()/WithExpressions() implementation. This is where to add a case for any future node type with
 // the same shape of problem.
-func sanitizeExtraNodeExprs(ctx *sql.Context, n sql.Node) (sql.Node, transform.TreeIdentity, error) {
+func sanitizeExtraNodeExprs(ctx *sql.Context, n sql.Node, scope *plan.Scope) (sql.Node, transform.TreeIdentity, error) {
 	switch n := n.(type) {
 	case *plan.AlterIndex:
 		if len(n.Columns) == 0 {
@@ -77,7 +81,9 @@ func sanitizeExtraNodeExprs(ctx *sql.Context, n sql.Node) (sql.Node, transform.T
 			if col.Expression == nil {
 				continue
 			}
-			newExpr, same, err := transform.ExprWithNode(ctx, n, col.Expression, sanitizeExprType)
+			newExpr, same, err := transform.ExprWithNode(ctx, n, col.Expression, func(ctx *sql.Context, n sql.Node, expr sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
+				return sanitizeExprType(ctx, n, scope, expr)
+			})
 			if err != nil {
 				return nil, transform.SameTree, err
 			}
@@ -98,17 +104,25 @@ func sanitizeExtraNodeExprs(ctx *sql.Context, n sql.Node) (sql.Node, transform.T
 }
 
 // sanitizeExprType is the per-expression conversion applied by TypeSanitizer.
-func sanitizeExprType(ctx *sql.Context, n sql.Node, expr sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
+func sanitizeExprType(ctx *sql.Context, n sql.Node, scope *plan.Scope, expr sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
 	// This can be updated if we find more expressions that return GMS types.
 	// These should eventually be replaced with Doltgres-equivalents over time, rendering this function unnecessary.
 	switch expr := expr.(type) {
 	case *expression.GetField:
+		if _, ok := expr.Type(ctx).(*pgtypes.DoltgresType); ok {
+			return expr, transform.SameTree, nil
+		}
+		// Refresh GetFields whose child/outer schema was already sanitized from a GMS type to a DoltgresType
+		// (e.g., subquery or CTE columns projecting AND/OR/NOT/LIKE or GMS functions).
+		if dt := sanitizedFieldType(ctx, n, scope, expr); dt != nil {
+			return expr.WithType(dt), transform.NewTree, nil
+		}
 		switch n := n.(type) {
-		case *plan.Project, *plan.Filter, *plan.GroupBy:
+		case *plan.Project, *plan.Filter, *plan.GroupBy, *plan.JoinNode:
 			// Dolt system tables and table functions do not have doltgres types for their columns, so we
 			// convert them here.
-			if _, ok := expr.Type(ctx).(*pgtypes.DoltgresType); !ok {
-				if getFieldSourceIsSystemTable(n.Children()[0], expr) {
+			for _, child := range n.Children() {
+				if getFieldSourceIsSystemTable(child, expr) {
 					return pgexprs.NewGMSCast(expr), transform.NewTree, nil
 				}
 			}
@@ -218,6 +232,48 @@ func sanitizeExprType(ctx *sql.Context, n sql.Node, expr sql.Expression) (sql.Ex
 		}
 	}
 	return expr, transform.SameTree, nil
+}
+
+// sanitizedFieldType returns the unambiguous *pgtypes.DoltgresType for |gf| from |n|'s children (or outer |scope|
+// when not present in children), or nil if the column still has a GMS type or is ambiguous.
+func sanitizedFieldType(ctx *sql.Context, n sql.Node, scope *plan.Scope, gf *expression.GetField) *pgtypes.DoltgresType {
+	matchSchema := func(schemas ...sql.Schema) (dt *pgtypes.DoltgresType, found bool) {
+		for _, sch := range schemas {
+			for _, col := range sch {
+				if !strings.EqualFold(col.Name, gf.Name()) {
+					continue
+				}
+				if gf.Table() != "" && !strings.EqualFold(col.Source, gf.Table()) {
+					continue
+				}
+				found = true
+				colType, ok := col.Type.(*pgtypes.DoltgresType)
+				if !ok {
+					return nil, true
+				}
+				if dt != nil && !dt.Equals(colType) {
+					return nil, true
+				}
+				dt = colType
+			}
+		}
+		return dt, found
+	}
+
+	children := n.Children()
+	childSchemas := make([]sql.Schema, 0, len(children))
+	for _, child := range children {
+		childSchemas = append(childSchemas, child.Schema(ctx))
+	}
+	if dt, found := matchSchema(childSchemas...); found {
+		return dt
+	}
+	if !scope.IsEmpty() {
+		if dt, _ := matchSchema(scope.Schema(ctx)); dt != nil {
+			return dt
+		}
+	}
+	return nil
 }
 
 // getFieldSourceIsSystemTable reports whether the given GetField refers to a column supplied by a Dolt
