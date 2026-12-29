@@ -212,6 +212,10 @@ func transformValuesNode(ctx *sql.Context, n sql.Node) (sql.Node, transform.Tree
 			if exprType == nil {
 				columnTypes[colIdx][rowIdx] = pgtypes.Unknown
 			} else if pgType, ok := exprType.(*pgtypes.DoltgresType); ok {
+				// Casts are defined on a domain's base type, not on the domain itself.
+				if pgType.TypType == pgtypes.TypeType_Domain {
+					pgType = pgType.DomainUnderlyingBaseType()
+				}
 				columnTypes[colIdx][rowIdx] = pgType
 			} else {
 				return nil, transform.NewTree, errors.Errorf("VALUES: non-Doltgres type found in row %d, column %d: %s", rowIdx, colIdx, exprType.String())

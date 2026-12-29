@@ -249,6 +249,57 @@ func TestDomain(t *testing.T) {
 			},
 		},
 		{
+			Name: "DEFAULT keyword uses the domain default",
+			SetUpScript: []string{
+				`CREATE DOMAIN dom7 AS INT DEFAULT 7;`,
+				`CREATE TABLE t (pk INT PRIMARY KEY, v dom7, nn dom7 NOT NULL, own dom7 DEFAULT 9);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: `INSERT INTO t VALUES (1, DEFAULT, DEFAULT, DEFAULT), (2, NULL, 1, NULL), (3, 1, 1, 1);`,
+				},
+				{
+					Query: `INSERT INTO t (pk) VALUES (4);`,
+				},
+				{
+					Query: `UPDATE t SET v = DEFAULT, nn = DEFAULT, own = DEFAULT WHERE pk = 3;`,
+				},
+				{
+					Query: `INSERT INTO t VALUES (4, 1, 1, 1) ON CONFLICT (pk) DO UPDATE SET v = NULL, nn = DEFAULT;`,
+				},
+				{
+					Query:    `SELECT * FROM t ORDER BY pk;`,
+					Expected: []sql.Row{{1, 7, 7, 9}, {2, nil, 1, nil}, {3, 7, 7, 9}, {4, nil, 7, 9}},
+				},
+			},
+		},
+		{
+			Name: "domain default is not stored on an added column",
+			SetUpScript: []string{
+				`CREATE DOMAIN dom7 AS INT DEFAULT 7;`,
+				`CREATE TABLE t (pk INT PRIMARY KEY);`,
+				`INSERT INTO t VALUES (1);`,
+				`ALTER TABLE t ADD COLUMN v dom7, ADD COLUMN own dom7 DEFAULT 9;`,
+				`INSERT INTO t (pk) VALUES (2);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT column_name, column_default FROM information_schema.columns WHERE table_name = 't' ORDER BY ordinal_position;`,
+					Expected: []sql.Row{{"pk", nil}, {"v", nil}, {"own", "9"}},
+				},
+				{
+					Query: `ALTER TABLE t ALTER COLUMN v TYPE INT;`,
+				},
+				{
+					Query: `INSERT INTO t (pk) VALUES (3);`,
+				},
+				{
+					Query:    `SELECT * FROM t ORDER BY pk;`,
+					Expected: []sql.Row{{1, 7, 9}, {2, 7, 9}, {3, nil, 9}},
+				},
+			},
+		},
+		{
 			Name: "create table with domain type with not null constraint",
 			SetUpScript: []string{
 				`CREATE DOMAIN year AS integer NOT NULL;`,

@@ -64,7 +64,7 @@ func ResolveTypeForNodes(ctx *sql.Context, a *analyzer.Analyzer, node sql.Node, 
 				same = transform.NewTree
 				col.Type = dt
 			}
-			// Inherit domain default so ADD COLUMN backfills existing rows.
+			// Inherit domain default so ADD COLUMN backfills existing rows, then drop it since it belongs to the domain.
 			if dt, ok := col.Type.(*pgtypes.DoltgresType); ok && dt.TypType == pgtypes.TypeType_Domain &&
 				dt.Default != "" && col.Default == nil && col.Generated == nil {
 				def, err := getDomainDefault(ctx, a, dt.Default, dt, col.Nullable)
@@ -72,7 +72,11 @@ func ResolveTypeForNodes(ctx *sql.Context, a *analyzer.Analyzer, node sql.Node, 
 					return nil, transform.NewTree, err
 				}
 				col.Default = def
-				same = transform.NewTree
+				if _, err = resolveDefaultColumnType(ctx, db, def); err != nil {
+					return nil, transform.NewTree, err
+				}
+				dropDefault := plan.NewAlterDefaultDrop(n.Database(), n.Table, col.Name)
+				return plan.NewBlock([]sql.Node{n, dropDefault}), transform.NewTree, nil
 			}
 			// Defaults retain their own output type, which must be resolved before validation.
 			resolvedDefault, err := resolveDefaultColumnType(ctx, db, col.Default)

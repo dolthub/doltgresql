@@ -58,6 +58,7 @@ func (cfg *DoltgresConfig) Overrides() sql.EngineOverrides {
 			}),
 			ValidateDistinctWindow: validateDistinctWindow,
 			FunctionProvider:       &framework.FunctionProvider{},
+			ColumnDefault:          analyzer.DomainColumnDefault,
 		},
 		Hooks: sql.ExecutionHooks{
 			RenameTable: sql.RenameTable{
