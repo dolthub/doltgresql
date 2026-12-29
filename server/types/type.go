@@ -290,6 +290,10 @@ func (t *DoltgresType) Compare(ctx context.Context, v1 interface{}, v2 interface
 		return -1, nil
 	}
 
+	if t.TypType == TypeType_Domain && t.BaseTypeType != nil && t.BaseTypeType.ID != id.NullType {
+		return t.DomainUnderlyingBaseType().Compare(ctx, v1, v2)
+	}
+
 	if t.TypType == TypeType_Enum {
 		// TODO: temporary solution to getting the enum type (which has label info) into the 'enum_cmp' function
 		// ctx is not guaranteed to be a *sql.Context when called from index comparator goroutines.
@@ -457,7 +461,26 @@ func (t *DoltgresType) Compare(ctx context.Context, v1 interface{}, v2 interface
 		bDims, bFlattened := ArrayDims(v2.([]any), baseType), FlattenArray(v2.([]any), baseType)
 		minLength := utils.Min(len(aFlattened), len(bFlattened))
 		for i := 0; i < minLength; i++ {
-			res, err := baseType.Compare(ctx, aFlattened[i], bFlattened[i])
+			aElem, err := sql.UnwrapAny(ctx, aFlattened[i])
+			if err != nil {
+				return 0, err
+			}
+			bElem, err := sql.UnwrapAny(ctx, bFlattened[i])
+			if err != nil {
+				return 0, err
+			}
+			// Per PostgreSQL's array_cmp, NULL array elements are equal to each other
+			// and sort greater than any non-NULL element.
+			if aElem == nil || bElem == nil {
+				if aElem == nil && bElem == nil {
+					continue
+				} else if aElem == nil {
+					return 1, nil
+				} else {
+					return -1, nil
+				}
+			}
+			res, err := baseType.Compare(ctx, aElem, bElem)
 			if err != nil {
 				return 0, err
 			}
@@ -487,7 +510,26 @@ func (t *DoltgresType) Compare(ctx context.Context, v1 interface{}, v2 interface
 			if dgType.ID != otherDgType.ID {
 				return 0, errors.New("record values in Compare must use the same type as the same index")
 			}
-			res, err := dgType.Compare(ctx, ab[i].Value, bb[i].Value)
+			aField, err := sql.UnwrapAny(ctx, ab[i].Value)
+			if err != nil {
+				return 0, err
+			}
+			bField, err := sql.UnwrapAny(ctx, bb[i].Value)
+			if err != nil {
+				return 0, err
+			}
+			// Per PostgreSQL's record_cmp, NULL composite fields are equal to each other
+			// and sort greater than any non-NULL field.
+			if aField == nil || bField == nil {
+				if aField == nil && bField == nil {
+					continue
+				} else if aField == nil {
+					return 1, nil
+				} else {
+					return -1, nil
+				}
+			}
+			res, err := dgType.Compare(ctx, aField, bField)
 			if err != nil {
 				return 0, err
 			}
