@@ -771,6 +771,18 @@ INNER JOIN t0 AS q1 ON q0.sq_c0 = q1.f1;`,
 					Expected: []sql.Row{{1, "init"}},
 				},
 				{
+					Query:    `SELECT h.id, l.message FROM h JOIN dolt_log l ON h.c = l.message;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT h.id, l.message FROM h JOIN dolt_log l ON h.id = l.commit_order WHERE h.id = 2;`,
+					Expected: []sql.Row{{2, "CREATE DATABASE"}},
+				},
+				{
+					Query:    `SELECT id, message FROM dolt_blame_h ORDER BY id;`,
+					Expected: []sql.Row{{1, "c2"}, {2, "c2"}},
+				},
+				{
 					Query: `EXPLAIN SELECT l.message, c.message FROM dolt_log l JOIN dolt_commits c ON c.commit_hash = l.commit_hash;`,
 					Expected: []sql.Row{
 						{"Project"},
