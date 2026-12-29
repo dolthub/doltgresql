@@ -30,7 +30,6 @@ import (
 	"strings"
 
 	"github.com/cockroachdb/errors"
-	"golang.org/x/text/language"
 
 	"github.com/dolthub/doltgresql/postgres/parser/errorutil/unimplemented"
 	"github.com/dolthub/doltgresql/postgres/parser/hlc"
@@ -529,8 +528,7 @@ func (expr *AnnotateTypeExpr) TypeCheck(
 func (expr *CollateExpr) TypeCheck(
 	ctx context.Context, semaCtx *SemaContext, desired *types.T,
 ) (TypedExpr, error) {
-	_, err := language.Parse(expr.Locale)
-	if err != nil {
+	if err := validateCollationLocale(expr.Locale); err != nil {
 		return nil, pgerror.Wrapf(err, pgcode.InvalidParameterValue,
 			"invalid locale %s", expr.Locale)
 	}

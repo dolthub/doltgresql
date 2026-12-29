@@ -38,7 +38,6 @@ import (
 	"strings"
 
 	"github.com/cockroachdb/errors"
-	"golang.org/x/text/language"
 
 	"github.com/dolthub/doltgresql/postgres/parser/pgcode"
 	"github.com/dolthub/doltgresql/postgres/parser/pgerror"
@@ -350,8 +349,7 @@ func NewColumnTableDef(
 	}
 	d.Nullable.Nullability = SilentNull
 	if collation != "" {
-		_, err := language.Parse(collation)
-		if err != nil {
+		if err := validateCollationLocale(collation); err != nil {
 			return nil, pgerror.Wrapf(err, pgcode.Syntax, "invalid locale %s", collation)
 		}
 		collatedTyp, err := processCollationOnType(name, d.Type, collation)
