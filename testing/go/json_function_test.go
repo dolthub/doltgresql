@@ -499,6 +499,40 @@ func TestJsonExtractPath(t *testing.T) {
 				},
 			},
 		},
+		{
+			Name: "integer path elements larger than a uint32",
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT '{"9999999999":"id"}'::jsonb #> '{9999999999}';`,
+					Expected: []sql.Row{{`"id"`}},
+				},
+				{
+					Query:    `SELECT '[1,2]'::jsonb #> '{9999999999}';`,
+					Expected: []sql.Row{{nil}},
+				},
+			},
+		},
+		{
+			Name: "keys with backslashes and control characters",
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT '{"a\\b":1}'::jsonb #> ARRAY['a\b'];`,
+					Expected: []sql.Row{{`1`}},
+				},
+				{
+					Query:    `SELECT '{"C:\\dir":1}'::jsonb #> ARRAY['C:\dir'];`,
+					Expected: []sql.Row{{`1`}},
+				},
+				{
+					Query:    `SELECT '{"a\nb":1}'::jsonb #> ARRAY[E'a\nb'];`,
+					Expected: []sql.Row{{`1`}},
+				},
+				{
+					Query:    `SELECT '{"a\"b":1}'::jsonb #> ARRAY['a"b'];`,
+					Expected: []sql.Row{{`1`}},
+				},
+			},
+		},
 	})
 }
 
