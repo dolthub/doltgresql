@@ -118,25 +118,11 @@ func sanitizeExprType(ctx *sql.Context, n sql.Node, scope *plan.Scope, expr sql.
 			return expr.WithType(dt), transform.NewTree, nil
 		}
 		switch n := n.(type) {
-		case *plan.Project, *plan.Filter, *plan.GroupBy:
+		case *plan.Project, *plan.Filter, *plan.GroupBy, *plan.JoinNode:
 			// Dolt system tables and table functions do not have doltgres types for their columns, so we
 			// convert them here.
-			if getFieldSourceIsSystemTable(n.Children()[0], expr) {
-				return pgexprs.NewGMSCast(expr), transform.NewTree, nil
-			}
-		case *plan.JoinNode:
-			// Dolt system tables and table functions do not have doltgres types for their columns.
-			// When joining them against a Doltgres-typed relation (e.g. a regular table or a sanitized CTE
-			// such as dolt_blame_*), HashLookup requires both join keys to be ExtendedTypes. Wrapping the
-			// join key in GMSCast hides the bare GetField from GMS's join planner (getEquivs/isInjectiveLookup),
-			// losing LookupJoins on indexed columns such as dolt_log.commit_hash. For GMS types whose
-			// runtime Go value already matches Doltgres, retype the GetField in place to keep it bare;
-			// otherwise wrap in GMSCast to convert values at eval time.
 			for _, child := range n.Children() {
 				if getFieldSourceIsSystemTable(child, expr) {
-					if dt := directJoinDoltgresType(expr.Type(ctx)); dt != nil {
-						return expr.WithType(dt), transform.NewTree, nil
-					}
 					return pgexprs.NewGMSCast(expr), transform.NewTree, nil
 				}
 			}
@@ -348,21 +334,6 @@ func matchSanitizedSchema(gf *expression.GetField, schemas ...sql.Schema) *pgtyp
 		}
 	}
 	return dt
-}
-
-// directJoinDoltgresType returns the corresponding *pgtypes.DoltgresType when |typ|'s GMS runtime Go value
-// already matches the representation expected by Doltgres (so a JoinNode GetField can be retyped in place
-// without needing a GMSCast wrapper), or nil when runtime value conversion via GMSCast is required.
-func directJoinDoltgresType(typ sql.Type) *pgtypes.DoltgresType {
-	switch typ.Type() {
-	case query.Type_CHAR, query.Type_VARCHAR, query.Type_TEXT,
-		query.Type_INT32, query.Type_INT64,
-		query.Type_FLOAT32, query.Type_FLOAT64,
-		query.Type_DATE, query.Type_DATETIME, query.Type_TIMESTAMP:
-		return pgtypes.FromGmsType(typ)
-	default:
-		return nil
-	}
 }
 
 // getFieldSourceIsSystemTable reports whether the given GetField refers to a column supplied by a Dolt

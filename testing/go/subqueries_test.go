@@ -795,8 +795,12 @@ INNER JOIN t0 AS q1 ON q0.sq_c0 = q1.f1;`,
 						{"     └─ TableAlias(c)"},
 						{"         └─ IndexedTableAccess(dolt_commits)"},
 						{"             ├─ index: [dolt_commits.commit_hash]"},
-						{"             └─ keys: l.commit_hash"},
+						{"             └─ keys: commit_hash"},
 					},
+				},
+				{
+					Query:    `SELECT count(*) FROM dolt_log l JOIN dolt_commits c ON c.commit_hash = l.commit_hash;`,
+					Expected: []sql.Row{{6}},
 				},
 				{
 					Query:    `SELECT (SELECT l.message FROM dolt_log l WHERE l.message = 'init' GROUP BY l.message) FROM (SELECT 1 AS message) l;`,
