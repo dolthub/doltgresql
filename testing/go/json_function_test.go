@@ -301,6 +301,64 @@ func TestJsonExtractPath(t *testing.T) {
 					Query:    `SELECT '{"a":1}'::jsonb #> '{a,b}';`,
 					Expected: []sql.Row{{nil}},
 				},
+				{
+					// Index 0 must not auto-wrap non-arrays as in MySQL JSON paths.
+					Query:    `SELECT '{"a":1}'::jsonb #> '{a,0}';`,
+					Expected: []sql.Row{{nil}},
+				},
+				{
+					Query:    `SELECT '{"a":{"b":2}}'::jsonb #> '{a,0}';`,
+					Expected: []sql.Row{{nil}},
+				},
+				{
+					Query:    `SELECT '{"a":{"0":"zero"}}'::jsonb #> '{a,0}';`,
+					Expected: []sql.Row{{`"zero"`}},
+				},
+				{
+					Query:    `SELECT '{"a":{"0":"zero"}}'::jsonb #>> '{a,0}';`,
+					Expected: []sql.Row{{`zero`}},
+				},
+				{
+					Query:    `SELECT '{"a":[10,20]}'::jsonb #> '{a,0}';`,
+					Expected: []sql.Row{{`10`}},
+				},
+				{
+					Query:    `SELECT '{"0":"zero"}'::jsonb #> '{0}';`,
+					Expected: []sql.Row{{`"zero"`}},
+				},
+				{
+					Query:    `SELECT '42'::jsonb #> '{0}';`,
+					Expected: []sql.Row{{nil}},
+				},
+				{
+					Query:    `SELECT '{"a":1}'::jsonb #> '{a,00}';`,
+					Expected: []sql.Row{{nil}},
+				},
+				{
+					Query:    `SELECT '{"a":{"00":"dbl"}}'::jsonb #> '{a,00}';`,
+					Expected: []sql.Row{{`"dbl"`}},
+				},
+				{
+					Query:    `SELECT '{"a":[10,20]}'::jsonb #> ARRAY['a','0',NULL];`,
+					Expected: []sql.Row{{nil}},
+				},
+			},
+		},
+		{
+			Name: "jsonb_extract_path index 0 on stored table rows",
+			SetUpScript: []string{
+				`CREATE TABLE jp_zero (id INT PRIMARY KEY, doc JSONB);`,
+				`INSERT INTO jp_zero VALUES (1, '{"a":1}'), (2, '{"a":{"b":2}}'), (3, '{"a":{"0":"zero"}}'), (4, '{"a":[10,20]}');`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT id, doc #> '{a,0}' FROM jp_zero ORDER BY id;`,
+					Expected: []sql.Row{{1, nil}, {2, nil}, {3, `"zero"`}, {4, `10`}},
+				},
+				{
+					Query:    `SELECT id, doc #>> '{a,0}' FROM jp_zero ORDER BY id;`,
+					Expected: []sql.Row{{1, nil}, {2, nil}, {3, `zero`}, {4, `10`}},
+				},
 			},
 		},
 		{
@@ -336,6 +394,14 @@ func TestJsonExtractPath(t *testing.T) {
 				{
 					Query:    `SELECT '{"a":1}'::json #> '{missing}';`,
 					Expected: []sql.Row{{nil}},
+				},
+				{
+					Query:    `SELECT '{"a":1}'::json #> '{a,0}';`,
+					Expected: []sql.Row{{nil}},
+				},
+				{
+					Query:    `SELECT '{"a":{"0":"zero"}}'::json #> '{a,0}';`,
+					Expected: []sql.Row{{`"zero"`}},
 				},
 			},
 		},
@@ -430,6 +496,40 @@ func TestJsonExtractPath(t *testing.T) {
 				{
 					Query:    `SELECT '{"a":{"b":42}}'::json #>> ARRAY[NULL,'b'];`,
 					Expected: []sql.Row{{nil}},
+				},
+			},
+		},
+		{
+			Name: "integer path elements larger than a uint32",
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT '{"9999999999":"id"}'::jsonb #> '{9999999999}';`,
+					Expected: []sql.Row{{`"id"`}},
+				},
+				{
+					Query:    `SELECT '[1,2]'::jsonb #> '{9999999999}';`,
+					Expected: []sql.Row{{nil}},
+				},
+			},
+		},
+		{
+			Name: "keys with backslashes and control characters",
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT '{"a\\b":1}'::jsonb #> ARRAY['a\b'];`,
+					Expected: []sql.Row{{`1`}},
+				},
+				{
+					Query:    `SELECT '{"C:\\dir":1}'::jsonb #> ARRAY['C:\dir'];`,
+					Expected: []sql.Row{{`1`}},
+				},
+				{
+					Query:    `SELECT '{"a\nb":1}'::jsonb #> ARRAY[E'a\nb'];`,
+					Expected: []sql.Row{{`1`}},
+				},
+				{
+					Query:    `SELECT '{"a\"b":1}'::jsonb #> ARRAY['a"b'];`,
+					Expected: []sql.Row{{`1`}},
 				},
 			},
 		},

@@ -435,3 +435,78 @@ func TestMerge(t *testing.T) {
 		},
 	})
 }
+
+func TestMergeJoin(t *testing.T) {
+	RunScripts(t, []ScriptTest{
+		{
+			// https://github.com/dolthub/doltgresql/issues/4271
+			Name: "merge join on indexed extended type column of keyless table",
+			SetUpScript: []string{
+				"CREATE TABLE t0 (f1 BOOLEAN, n NUMERIC NOT NULL);",
+				"CREATE INDEX idx_t0_f1 ON t0 (f1);",
+				"INSERT INTO t0 VALUES (FALSE, 1), (FALSE, 2), (FALSE, 3);",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					// The panic is specific to merge joins, so make sure that this query is still planned as one
+					Query: "EXPLAIN SELECT a.f1 FROM t0 AS a LEFT JOIN t0 AS b ON a.f1 = b.f1;",
+					Expected: []sql.Row{
+						{"Project"},
+						{" ├─ columns: [a.f1]"},
+						{" └─ LeftOuterMergeJoin"},
+						{"     ├─ cmp: a.f1 = b.f1"},
+						{"     ├─ TableAlias(a)"},
+						{"     │   └─ IndexedTableAccess(t0)"},
+						{"     │       ├─ index: [t0.f1]"},
+						{"     │       ├─ filters: [{[NULL, ∞)}]"},
+						{"     │       └─ columns: [f1]"},
+						{"     └─ TableAlias(b)"},
+						{"         └─ IndexedTableAccess(t0)"},
+						{"             ├─ index: [t0.f1]"},
+						{"             ├─ filters: [{[NULL, ∞)}]"},
+						{"             └─ columns: [f1]"},
+					},
+				},
+				{
+					Query: "SELECT a.f1 FROM t0 AS a LEFT JOIN t0 AS b ON a.f1 = b.f1;",
+					Expected: []sql.Row{
+						{"f"}, {"f"}, {"f"}, {"f"}, {"f"}, {"f"}, {"f"}, {"f"}, {"f"},
+					},
+				},
+				{
+					Query: "SELECT /*+ MERGE_JOIN(a,b) */ a.n, b.n FROM t0 AS a JOIN t0 AS b ON a.f1 = b.f1 WHERE a.n = 1 ORDER BY b.n;",
+					Expected: []sql.Row{
+						{Numeric("1"), Numeric("1")},
+						{Numeric("1"), Numeric("2")},
+						{Numeric("1"), Numeric("3")},
+					},
+				},
+			},
+		},
+		{
+			Name: "merge join on extended type column between keyless and keyed tables",
+			SetUpScript: []string{
+				"CREATE TABLE t2 (v TEXT, b BOOLEAN);",
+				"CREATE INDEX idx_t2 ON t2 (b);",
+				"CREATE TABLE t3 (pk INT PRIMARY KEY, b BOOLEAN);",
+				"CREATE INDEX idx_t3 ON t3 (b);",
+				"INSERT INTO t2 VALUES ('a', FALSE), ('b', TRUE), ('c', TRUE), ('d', NULL);",
+				"INSERT INTO t3 VALUES (1, TRUE), (2, FALSE), (3, NULL);",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: "SELECT /*+ MERGE_JOIN(t2,t3) */ t2.v, t3.pk FROM t2 LEFT JOIN t3 ON t2.b = t3.b ORDER BY 1;",
+					Expected: []sql.Row{
+						{"a", 2}, {"b", 1}, {"c", 1}, {"d", nil},
+					},
+				},
+				{
+					Query: "SELECT /*+ MERGE_JOIN(t3,t2) */ t3.pk, t2.v FROM t3 LEFT JOIN t2 ON t2.b = t3.b ORDER BY 1, 2;",
+					Expected: []sql.Row{
+						{1, "b"}, {1, "c"}, {2, "a"}, {3, nil},
+					},
+				},
+			},
+		},
+	})
+}
