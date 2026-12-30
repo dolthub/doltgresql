@@ -906,6 +906,69 @@ FROM pg_constraint c JOIN pg_class cl ON c.conrelid = cl.oid WHERE cl.relname = 
 				},
 			},
 		},
+		{
+			Name: "Issue #4274",
+			SetUpScript: []string{
+				"CREATE TABLE t0 (f1 BOOLEAN);",
+				"INSERT INTO t0 VALUES (FALSE);",
+				"CREATE TABLE t1 (i INT);",
+				"INSERT INTO t1 VALUES (1), (2), (3);",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "SELECT FALSE = ANY (SELECT (TRUE AND FALSE));",
+					Expected: []sql.Row{{"t"}},
+				},
+				{
+					Query:    "SELECT f1 FROM t0 WHERE f1 = ANY (SELECT (f1 AND TRUE) FROM t0);",
+					Expected: []sql.Row{{"f"}},
+				},
+				{
+					Query:    "SELECT FALSE < ANY (SELECT (TRUE OR FALSE));",
+					Expected: []sql.Row{{"t"}},
+				},
+				{
+					Query:    "SELECT FALSE = ALL (SELECT (f1 OR FALSE) FROM t0);",
+					Expected: []sql.Row{{"t"}},
+				},
+				{
+					Query:    "SELECT FALSE = ANY (SELECT NOT f1 FROM t0);",
+					Expected: []sql.Row{{"f"}},
+				},
+				{
+					Query:    "SELECT 1 = ANY (SELECT COUNT(*) FROM t0);",
+					Expected: []sql.Row{{"t"}},
+				},
+				{
+					Query:    "SELECT 1 = ALL (SELECT COUNT(*) FROM t1 GROUP BY i);",
+					Expected: []sql.Row{{"t"}},
+				},
+				{
+					Query:    "SELECT i FROM t1 WHERE 2 = ANY (SELECT COUNT(*) FROM t1 b WHERE b.i <= t1.i);",
+					Expected: []sql.Row{{2}},
+				},
+				{
+					Query:    "SELECT '2020-01-01'::date = ANY (SELECT COALESCE(NULL, '2020-01-01'::date));",
+					Expected: []sql.Row{{"t"}},
+				},
+				{
+					Query:       "SELECT 1 = ANY (SELECT f1 AND TRUE FROM t0);",
+					ExpectedErr: "operator does not exist: integer = boolean",
+				},
+				{
+					Query:    "SELECT GREATEST(COUNT(*), 0), LEAST(COUNT(*), 0), ARRAY[COUNT(*), 0] FROM t0;",
+					Expected: []sql.Row{{1, 0, "{1,0}"}},
+				},
+				{
+					Query:    "SELECT i, GREATEST(COUNT(*), 0), ARRAY[COUNT(*), MAX(i)] FROM t1 GROUP BY i ORDER BY i;",
+					Expected: []sql.Row{{1, 1, "{1,1}"}, {2, 1, "{1,2}"}, {3, 1, "{1,3}"}},
+				},
+				{
+					Query:    "SELECT GREATEST(COALESCE(i, 1), 2) FROM t1 ORDER BY i;",
+					Expected: []sql.Row{{2}, {2}, {3}},
+				},
+			},
+		},
 	})
 }
 

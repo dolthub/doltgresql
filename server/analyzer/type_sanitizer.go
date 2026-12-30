@@ -159,6 +159,11 @@ func sanitizeExprType(ctx *sql.Context, n sql.Node, scope *plan.Scope, expr sql.
 		return typeSanitizerLiterals(ctx, expr)
 	case *expression.Not, *expression.And, *expression.Or, *expression.Like:
 		return pgexprs.NewGMSCast(expr), transform.NewTree, nil
+	case *pgexprs.Array, *pgexprs.Greatest, *pgexprs.Least:
+		// These require every child to have a Doltgres type, but references to aggregate results (such as COUNT) retain
+		// their GMS type. This can't be done when the expressions are created, as some GMS expressions (such as COALESCE)
+		// report an unrelated type until they've been replaced by this function.
+		return castGMSChildren(ctx, expr)
 	case sql.FunctionExpression:
 		// Compiled functions are Doltgres functions. We're only concerned with GMS functions.
 		if _, ok := expr.(framework.Function); !ok {
@@ -232,6 +237,27 @@ func sanitizeExprType(ctx *sql.Context, n sql.Node, scope *plan.Scope, expr sql.
 		}
 	}
 	return expr, transform.SameTree, nil
+}
+
+// castGMSChildren wraps each child of |expr| that has a GMS type in a GMSCast. Deferred types (bind variables) are left
+// as-is so that their types can still be inferred.
+func castGMSChildren(ctx *sql.Context, expr sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
+	var newChildren []sql.Expression
+	for i, child := range expr.Children() {
+		typ := child.Type(ctx)
+		if _, ok := typ.(*pgtypes.DoltgresType); ok || types.IsDeferredType(typ) {
+			continue
+		}
+		if newChildren == nil {
+			newChildren = append(newChildren, expr.Children()...)
+		}
+		newChildren[i] = pgexprs.NewGMSCast(child)
+	}
+	if newChildren == nil {
+		return expr, transform.SameTree, nil
+	}
+	newExpr, err := expr.WithChildren(ctx, newChildren...)
+	return newExpr, transform.NewTree, err
 }
 
 // sanitizedFieldType returns the unambiguous *pgtypes.DoltgresType for |gf| from |n|'s children (or from outer |scope|

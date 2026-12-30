@@ -22,6 +22,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/plan"
+	"github.com/dolthub/go-mysql-server/sql/types"
 
 	"github.com/dolthub/doltgresql/core"
 	"github.com/dolthub/doltgresql/core/casts"
@@ -45,6 +46,7 @@ type AnyExpr struct {
 // subqueryAnyExpr represents the resolved comparison functions for a plan.Subquery.
 type subqueryAnyExpr struct {
 	rightSub      *plan.Subquery
+	rightTypes    []sql.Type // original column types of rightSub, which may be GMS types
 	staticLiteral *expression.Literal
 	arrayLiterals []*expression.Literal
 	compFuncs     []framework.Function
@@ -156,6 +158,17 @@ func (a *subqueryAnyExpr) eval(ctx *sql.Context, subOperator string, row sql.Row
 	// Note that the compiled function has a reference to the staticLiteral and arrayLiterals, so we must alter them in place
 	a.staticLiteral.Val = left
 	for i, rightValue := range rightValues {
+		// A single-column subquery has one type shared by all of its rows
+		rightType := a.rightTypes[0]
+		if len(a.rightTypes) > 1 {
+			rightType = a.rightTypes[i]
+		}
+		if _, ok := rightType.(*pgtypes.DoltgresType); !ok {
+			rightValue, err = framework.ConvertGMSValueToDoltgresValue(ctx, rightType, rightValue)
+			if err != nil {
+				return nil, err
+			}
+		}
 		a.arrayLiterals[i].Val = rightValue
 	}
 
@@ -395,11 +408,22 @@ func (a *AnyExpr) DebugString(ctx *sql.Context) string {
 // anySubqueryWithChildren resolves the comparison functions for a plan.Subquery.
 func anySubqueryWithChildren(ctx *sql.Context, anyExpr *AnyExpr, sub *plan.Subquery) (sql.Expression, error) {
 	schema := sub.Query.Schema(ctx)
+	rightTypes := make([]sql.Type, len(schema))
 	subTypes := make([]*pgtypes.DoltgresType, len(schema))
 	for i, col := range schema {
+		rightTypes[i] = col.Type
 		dgType, ok := col.Type.(*pgtypes.DoltgresType)
 		if !ok {
-			return nil, errors.Errorf("expected right child to be a DoltgresType but got `%T`", sub)
+			// The subquery may project GMS expressions. Some (such as AND) are given Doltgres types later in analysis,
+			// which resolves this expression again, but others (such as COUNT) always retain their GMS type.
+			if types.IsDeferredType(col.Type) {
+				return nil, errors.Errorf("expected right child to be a DoltgresType but got `%T`", sub)
+			}
+			var err error
+			dgType, err = pgtypes.FromGmsTypeToDoltgresType(col.Type)
+			if err != nil {
+				return nil, err
+			}
 		}
 		subTypes[i] = dgType
 	}
@@ -417,10 +441,16 @@ func anySubqueryWithChildren(ctx *sql.Context, anyExpr *AnyExpr, sub *plan.Subqu
 		compFuncs := make([]framework.Function, len(subTypes))
 		for i, rightType := range subTypes {
 			arrayLiterals[i] = expression.NewLiteral(nil, rightType)
-			compFuncs[i] = framework.GetBinaryFunction(op).Compile(ctx, "internal_any_comparison", staticLiteral, arrayLiterals[i])
-			if compFuncs[i] == nil {
-				return nil, errors.Errorf("operator does not exist: %s = %s", leftType.String(), rightType.String())
+			compFunc := framework.GetBinaryFunction(op).Compile(ctx, "internal_any_comparison", staticLiteral, arrayLiterals[i])
+			if compFunc == nil || compFunc.StashedError() != nil {
+				if _, ok := rightTypes[i].(*pgtypes.DoltgresType); !ok {
+					// Some GMS expressions (such as COALESCE) report an unrelated type until they've been given their
+					// Doltgres type, so we leave this unresolved as the comparison may exist for the final type.
+					return anyExpr, nil
+				}
+				return nil, errors.Errorf("operator does not exist: %s %s %s", leftType.String(), anyExpr.operatorString(), rightType.String())
 			}
+			compFuncs[i] = compFunc
 			if compFuncs[i].Type(ctx).(*pgtypes.DoltgresType).ID != pgtypes.Bool.ID {
 				// This should never happen, but this is just to be safe
 				return nil, errors.Errorf("%T: found equality comparison that does not return a bool", anyExpr)
@@ -429,6 +459,7 @@ func anySubqueryWithChildren(ctx *sql.Context, anyExpr *AnyExpr, sub *plan.Subqu
 
 		anyExpr.subqueryAnyExpr = &subqueryAnyExpr{
 			rightSub:      sub,
+			rightTypes:    rightTypes,
 			staticLiteral: staticLiteral,
 			arrayLiterals: arrayLiterals,
 			compFuncs:     compFuncs,
