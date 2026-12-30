@@ -649,5 +649,168 @@ func TestExistSubquery(t *testing.T) {
 				},
 			},
 		},
+		{
+			Name: "Join and reference sanitized subquery/CTE columns",
+			SetUpScript: []string{
+				`CREATE TABLE t0 (f1 BOOLEAN, i INT);`,
+				`INSERT INTO t0 VALUES (FALSE, 1), (TRUE, 2);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: `SELECT COALESCE(q0.sq_c0, TRUE) AS f1
+FROM (SELECT ((CAST(NULL AS INT) IS DISTINCT FROM 2) AND (q1.f1 IS NOT NULL)) AS sq_c0 FROM t0 AS q1) AS q0(sq_c0)
+INNER JOIN t0 AS q1 ON q0.sq_c0 = q1.f1;`,
+					Expected: []sql.Row{{"t"}, {"t"}},
+				},
+				{
+					Query:    `SELECT q0.sq_c0 FROM (SELECT (q1.f1 AND TRUE) AS sq_c0 FROM t0 AS q1) AS q0 INNER JOIN t0 AS q1 ON q0.sq_c0 = q1.f1 ORDER BY 1;`,
+					Expected: []sql.Row{{"f"}, {"t"}},
+				},
+				{
+					Query:    `SELECT q0.sq_c0 FROM (SELECT (q1.f1 OR FALSE) AS sq_c0 FROM t0 AS q1) AS q0 INNER JOIN t0 AS q1 ON q0.sq_c0 = q1.f1 ORDER BY 1;`,
+					Expected: []sql.Row{{"f"}, {"t"}},
+				},
+				{
+					Query:    `SELECT q0.sq_c0 FROM (SELECT (NOT q1.f1) AS sq_c0 FROM t0 AS q1) AS q0 INNER JOIN t0 AS q1 ON q0.sq_c0 = q1.f1 ORDER BY 1;`,
+					Expected: []sql.Row{{"f"}, {"t"}},
+				},
+				{
+					Query:    `SELECT q0.sq_c0 FROM (SELECT ('a' LIKE 'a') AS sq_c0 FROM t0 AS q1) AS q0 INNER JOIN t0 AS q1 ON q0.sq_c0 = q1.f1;`,
+					Expected: []sql.Row{{"t"}, {"t"}},
+				},
+				{
+					Query:    `SELECT q0.sq_c0 FROM t0 AS q1 INNER JOIN (SELECT (q1.f1 AND TRUE) AS sq_c0 FROM t0 AS q1) AS q0 ON q1.f1 = q0.sq_c0 ORDER BY 1;`,
+					Expected: []sql.Row{{"f"}, {"t"}},
+				},
+				{
+					Query:    `WITH q0 AS (SELECT (f1 AND TRUE) AS sq_c0 FROM t0) SELECT q0.sq_c0 FROM q0 INNER JOIN t0 AS q1 ON q0.sq_c0 = q1.f1 ORDER BY 1;`,
+					Expected: []sql.Row{{"f"}, {"t"}},
+				},
+				{
+					Query:    `SELECT b.sq_c0 FROM (SELECT a.sq_c0 FROM (SELECT (f1 AND TRUE) AS sq_c0 FROM t0) AS a) AS b INNER JOIN t0 ON b.sq_c0 = t0.f1 ORDER BY 1;`,
+					Expected: []sql.Row{{"f"}, {"t"}},
+				},
+				{
+					Query:    `SELECT q0.sq_c0 FROM (SELECT (f1 AND TRUE) AS sq_c0 FROM t0 UNION ALL SELECT (f1 OR FALSE) FROM t0) AS q0 INNER JOIN t0 ON q0.sq_c0 = t0.f1 ORDER BY 1;`,
+					Expected: []sql.Row{{"f"}, {"f"}, {"t"}, {"t"}},
+				},
+				{
+					Query:    `SELECT q0.c FROM (SELECT COALESCE(NULL, i) AS c FROM t0) AS q0 INNER JOIN t0 ON q0.c = t0.i ORDER BY 1;`,
+					Expected: []sql.Row{{1}, {2}},
+				},
+				{
+					Query:    `SELECT pg_typeof(COALESCE(q0.sq_c0, TRUE)) FROM (SELECT (f1 AND TRUE) AS sq_c0 FROM t0) AS q0 LIMIT 1;`,
+					Expected: []sql.Row{{"boolean"}},
+				},
+				{
+					Query:    `SELECT f1 FROM t0 WHERE f1 IN (SELECT (f1 AND TRUE) FROM t0) ORDER BY 1;`,
+					Expected: []sql.Row{{"f"}, {"t"}},
+				},
+				{
+					Query:    `SELECT q0.sq_c0, (SELECT count(*) FROM t0 AS t2 WHERE t2.f1 = q0.sq_c0) FROM (SELECT (f1 AND TRUE) AS sq_c0 FROM t0) AS q0 ORDER BY 1;`,
+					Expected: []sql.Row{{"f", 1}, {"t", 1}},
+				},
+				{
+					Query:    `SELECT (SELECT (SELECT count(*) FROM t0 AS t2 WHERE t2.f1 = q0.sq_c0) FROM (SELECT (f1 AND TRUE) AS sq_c0 FROM t0 WHERE i = 2) AS q0) FROM (SELECT 123 AS sq_c0) AS q0;`,
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    `SELECT q0.sq_c0, lat.cnt FROM (SELECT (f1 AND TRUE) AS sq_c0 FROM t0) AS q0, LATERAL (SELECT count(*) AS cnt FROM t0 AS t2 WHERE t2.f1 = q0.sq_c0) AS lat ORDER BY 1;`,
+					Expected: []sql.Row{{"f", 1}, {"t", 1}},
+				},
+			},
+		},
+		{
+			Name: "System table joins keep index lookups and local columns are not shadowed by outer scope",
+			SetUpScript: []string{
+				`CREATE TABLE h (id INT PRIMARY KEY, c TEXT);`,
+				`CREATE INDEX idx_h_c ON h (c);`,
+				`SELECT dolt_commit('-Am', 'init');`,
+				`INSERT INTO h SELECT 1, commit_hash FROM dolt_log WHERE message = 'init';`,
+				`INSERT INTO h VALUES (2, 'other');`,
+				`SELECT dolt_commit('-Am', 'c2');`,
+				`SELECT dolt_commit('--allow-empty', '-m', 'c3');`,
+				`SELECT dolt_commit('--allow-empty', '-m', 'c4');`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: `EXPLAIN SELECT h.id, l.message FROM h JOIN dolt_log l ON h.c = l.commit_hash;`,
+					Expected: []sql.Row{
+						{"Project"},
+						{" ├─ columns: [h.id, message]"},
+						{" └─ LookupJoin"},
+						{"     ├─ Table"},
+						{"     │   ├─ name: h"},
+						{"     │   └─ columns: [id c]"},
+						{"     └─ TableAlias(l)"},
+						{"         └─ IndexedTableAccess(dolt_log)"},
+						{"             ├─ index: [dolt_log.commit_hash]"},
+						{"             ├─ columns: [commit_hash message]"},
+						{"             └─ keys: h.c"},
+					},
+				},
+				{
+					Query: `EXPLAIN SELECT h.id, l.message FROM h JOIN dolt_log l ON h.c = l.commit_hash WHERE h.id = 1;`,
+					Expected: []sql.Row{
+						{"Project"},
+						{" ├─ columns: [h.id, message]"},
+						{" └─ LookupJoin"},
+						{"     ├─ IndexedTableAccess(h)"},
+						{"     │   ├─ index: [h.id]"},
+						{"     │   ├─ filters: [{[1, 1]}]"},
+						{"     │   └─ columns: [id c]"},
+						{"     └─ TableAlias(l)"},
+						{"         └─ IndexedTableAccess(dolt_log)"},
+						{"             ├─ index: [dolt_log.commit_hash]"},
+						{"             ├─ columns: [commit_hash message]"},
+						{"             └─ keys: h.c"},
+					},
+				},
+				{
+					Query:    `SELECT h.id, l.message FROM h JOIN dolt_log l ON h.c = l.commit_hash WHERE h.id = 1;`,
+					Expected: []sql.Row{{1, "init"}},
+				},
+				{
+					Query:    `SELECT h.id, l.message FROM h JOIN dolt_log l ON h.c = l.message;`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT h.id, l.message FROM h JOIN dolt_log l ON h.id = l.commit_order WHERE h.id = 2;`,
+					Expected: []sql.Row{{2, "CREATE DATABASE"}},
+				},
+				{
+					Query:    `SELECT id, message FROM dolt_blame_h ORDER BY id;`,
+					Expected: []sql.Row{{1, "c2"}, {2, "c2"}},
+				},
+				{
+					Query: `EXPLAIN SELECT l.message, c.message FROM dolt_log l JOIN dolt_commits c ON c.commit_hash = l.commit_hash;`,
+					Expected: []sql.Row{
+						{"Project"},
+						{" ├─ columns: [message, message]"},
+						{" └─ LookupJoin"},
+						{"     ├─ TableAlias(l)"},
+						{"     │   └─ Table"},
+						{"     │       ├─ name: dolt_log"},
+						{"     │       └─ columns: [commit_hash message]"},
+						{"     └─ TableAlias(c)"},
+						{"         └─ IndexedTableAccess(dolt_commits)"},
+						{"             ├─ index: [dolt_commits.commit_hash]"},
+						{"             └─ keys: commit_hash"},
+					},
+				},
+				{
+					Query:    `SELECT count(*) FROM dolt_log l JOIN dolt_commits c ON c.commit_hash = l.commit_hash;`,
+					Expected: []sql.Row{{6}},
+				},
+				{
+					Query:    `SELECT (SELECT l.message FROM dolt_log l WHERE l.message = 'init' GROUP BY l.message) FROM (SELECT 1 AS message) l;`,
+					Expected: []sql.Row{{"init"}},
+				},
+				{
+					Query:    `SELECT l.message FROM (SELECT 1 AS message) l WHERE EXISTS (SELECT l.message FROM dolt_log l GROUP BY l.message HAVING l.message = 'init');`,
+					Expected: []sql.Row{},
+				},
+			},
+		},
 	})
 }
