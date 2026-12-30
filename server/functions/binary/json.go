@@ -16,6 +16,7 @@ package binary
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -27,17 +28,42 @@ import (
 	pgtypes "github.com/dolthub/doltgresql/server/types"
 )
 
-// makeObjectKeyPath builds a JSON path that selects the given top-level
-// object key, quoting and escaping the key so any characters are allowed.
-func makeObjectKeyPath(key string) string {
-	return "$" + objectKeyPathSegment(key)
+// maxPathArrayIndex is the largest array index allowed in a MySQL JSON path.
+const maxPathArrayIndex = math.MaxUint32
+
+// lookupObjectKey returns the value of a top-level key in |wrapper|, which must be a JSON object, or nil if the key
+// doesn't exist.
+func lookupObjectKey(ctx *sql.Context, wrapper sql.JSONWrapper, key string) (sql.JSONWrapper, error) {
+	if !keyNeedsPathEscaping(key) {
+		return types.LookupJSONValue(ctx, wrapper, "$"+objectKeyPathSegment(key))
+	}
+	v, err := wrapper.ToInterface(ctx)
+	if err != nil {
+		return nil, err
+	}
+	obj, ok := v.(map[string]any)
+	if !ok {
+		return nil, nil
+	}
+	val, ok := obj[key]
+	if !ok {
+		return nil, nil
+	}
+	return types.JSONDocument{Val: val}, nil
 }
 
-// objectKeyPathSegment builds a single object-key step (e.g. `."key"`), quoting
-// and escaping the key so any characters are allowed. Used both on its own and
-// when composing a multi-step JSON path.
+// keyNeedsPathEscaping reports whether |key| contains characters that must be escaped in a quoted JSON path member.
+// JSON path implementations disagree on how to decode those escapes, so such keys can't be looked up by path.
+func keyNeedsPathEscaping(key string) bool {
+	return strings.ContainsFunc(key, func(r rune) bool {
+		return r == '"' || r == '\\' || r < 0x20
+	})
+}
+
+// objectKeyPathSegment builds a single object-key step (e.g. `."key"`). The key must not need escaping, see
+// keyNeedsPathEscaping.
 func objectKeyPathSegment(key string) string {
-	return `."` + strings.ReplaceAll(key, `"`, `\"`) + `"`
+	return `."` + key + `"`
 }
 
 // makeArrayIndexPath builds a JSON path that selects the given top-level
@@ -269,7 +295,7 @@ var jsonb_object_field = framework.Function2{
 		if isObj, err := isComparableJsonObject(ctx, wrapper); err != nil {
 			return nil, err
 		} else if isObj {
-			result, err := types.LookupJSONValue(ctx, wrapper, makeObjectKeyPath(key))
+			result, err := lookupObjectKey(ctx, wrapper, key)
 			if err != nil {
 				return nil, err
 			}
@@ -478,13 +504,23 @@ func extractJsonPathBySingleLookup(ctx *sql.Context, doc sql.JSONWrapper, paths 
 		}
 
 		if idx, err := strconv.Atoi(textPath); err == nil {
+			// MySQL JSON path auto-wraps non-arrays as single-element arrays for
+			// index 0, so [0] can falsely match scalars or objects instead of
+			// returning NULL or resolving key "0". Fall back to the step-by-step walk.
+			// Indexes too large for a path are errors, but can still be object keys.
+			if idx == 0 || int64(idx) > maxPathArrayIndex {
+				return nil, false, nil
+			}
 			// An integer element could be an array index or a numeric object
 			// key (or a negative index), so the lookup result isn't conclusive.
 			ambiguous = true
-			if idx >= 0 {
+			if idx > 0 {
 				sb.WriteString(arrayIndexPathSegment(idx))
 				continue
 			}
+		}
+		if keyNeedsPathEscaping(textPath) {
+			return nil, false, nil
 		}
 		sb.WriteString(objectKeyPathSegment(textPath))
 	}
@@ -524,10 +560,13 @@ func extractOneJsonPathStep(ctx *sql.Context, cur sql.JSONWrapper, textPath stri
 		}
 		switch jt {
 		case "OBJECT":
-			return types.LookupJSONValue(ctx, cur, makeObjectKeyPath(textPath))
+			return lookupObjectKey(ctx, cur, textPath)
 		case "ARRAY":
 			idx, err := strconv.Atoi(textPath)
 			if err != nil {
+				return nil, nil
+			}
+			if int64(idx) > maxPathArrayIndex {
 				return nil, nil
 			}
 			if idx >= 0 {
@@ -652,7 +691,7 @@ var jsonb_exists = framework.Function2{
 		if isObj, err := isComparableJsonObject(ctx, wrapper); err != nil {
 			return nil, err
 		} else if isObj {
-			found, err := types.LookupJSONValue(ctx, wrapper, makeObjectKeyPath(key))
+			found, err := lookupObjectKey(ctx, wrapper, key)
 			if err != nil {
 				return nil, err
 			}
@@ -721,7 +760,7 @@ var jsonb_exists_any = framework.Function2{
 			return nil, err
 		} else if isObj {
 			for _, key := range keyStrs {
-				found, err := types.LookupJSONValue(ctx, wrapper, makeObjectKeyPath(key))
+				found, err := lookupObjectKey(ctx, wrapper, key)
 				if err != nil {
 					return nil, err
 				}
@@ -791,7 +830,7 @@ var jsonb_exists_all = framework.Function2{
 			return nil, err
 		} else if isObj {
 			for _, key := range keyStrs {
-				found, err := types.LookupJSONValue(ctx, wrapper, makeObjectKeyPath(key))
+				found, err := lookupObjectKey(ctx, wrapper, key)
 				if err != nil {
 					return nil, err
 				}
