@@ -722,6 +722,32 @@ func TestSubscript(t *testing.T) {
 func TestCoalesce(t *testing.T) {
 	RunScripts(t, []ScriptTest{
 		{
+			// https://github.com/dolthub/doltgresql/issues/4276
+			Name: "COALESCE folded to NULL in filter conditions",
+			SetUpScript: []string{
+				`CREATE TABLE t0 (k INT PRIMARY KEY)`,
+				`INSERT INTO t0 VALUES (1)`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT a.k, b.k FROM t0 AS a LEFT JOIN t0 AS b ON COALESCE((CAST(NULL AS BOOLEAN) OR FALSE), CAST(NULL AS BOOLEAN))`,
+					Expected: []sql.Row{{1, nil}},
+				},
+				{
+					Query:    `SELECT a.k, b.k FROM t0 AS a INNER JOIN t0 AS b ON COALESCE((CAST(NULL AS BOOLEAN) OR FALSE), CAST(NULL AS BOOLEAN))`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT k FROM t0 WHERE COALESCE((CAST(NULL AS BOOLEAN) OR FALSE), CAST(NULL AS BOOLEAN))`,
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    `SELECT a.k, b.k FROM t0 AS a LEFT JOIN t0 AS b ON COALESCE((CAST(NULL AS BOOLEAN) OR FALSE), TRUE)`,
+					Expected: []sql.Row{{1, 1}},
+				},
+			},
+		},
+		{
 			// https://github.com/dolthub/doltgresql/issues/2332
 			Name: "COALESCE(NULL, col) in UPDATE",
 			SetUpScript: []string{

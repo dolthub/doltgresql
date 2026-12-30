@@ -286,6 +286,11 @@ func typeSanitizerLiterals(ctx *sql.Context, gmsLiteral *expression.Literal) (sq
 	if doltgresType, ok := gmsLiteral.Type(ctx).(*pgtypes.DoltgresType); ok {
 		return pgexprs.NewUnsafeLiteral(gmsLiteral.Value(), doltgresType), transform.NewTree, nil
 	}
+	// GMS may fold an expression to NULL while retaining the expression's GMS type (such as COALESCE in a filter, which
+	// may be typed as LONGTEXT), so a NULL value is possible for every type.
+	if gmsLiteral.Value() == nil {
+		return pgexprs.NewNullLiteral(), transform.NewTree, nil
+	}
 	// GMS has no distinct boolean type: types.Boolean is an INT8, so only the value tells the two apart.
 	if boolVal, ok := gmsLiteral.Value().(bool); ok {
 		return pgexprs.NewRawLiteralBool(boolVal), transform.NewTree, nil
@@ -296,17 +301,11 @@ func typeSanitizerLiterals(ctx *sql.Context, gmsLiteral *expression.Literal) (sq
 		if err != nil {
 			return nil, transform.NewTree, err
 		}
-		if newVal == nil {
-			return pgexprs.NewNullLiteral(), transform.NewTree, nil
-		}
 		return pgexprs.NewRawLiteralInt32(newVal.(int32)), transform.NewTree, nil
 	case query.Type_INT64, query.Type_ENUM:
 		newVal, _, err := types.Int64.Convert(ctx, gmsLiteral.Value())
 		if err != nil {
 			return nil, transform.NewTree, err
-		}
-		if newVal == nil {
-			return pgexprs.NewNullLiteral(), transform.NewTree, nil
 		}
 		return pgexprs.NewRawLiteralInt64(newVal.(int64)), transform.NewTree, nil
 	case query.Type_UINT8, query.Type_UINT16, query.Type_UINT24, query.Type_UINT32:
@@ -314,17 +313,11 @@ func typeSanitizerLiterals(ctx *sql.Context, gmsLiteral *expression.Literal) (sq
 		if err != nil {
 			return nil, transform.NewTree, err
 		}
-		if newVal == nil {
-			return pgexprs.NewNullLiteral(), transform.NewTree, nil
-		}
 		return pgexprs.NewRawLiteralInt64(int64(newVal.(uint32))), transform.NewTree, nil
 	case query.Type_UINT64, query.Type_SET:
 		newVal, _, err := types.Uint64.Convert(ctx, gmsLiteral.Value())
 		if err != nil {
 			return nil, transform.NewTree, err
-		}
-		if newVal == nil {
-			return pgexprs.NewNullLiteral(), transform.NewTree, nil
 		}
 		newLiteral, err := pgexprs.NewNumericLiteral(strconv.FormatUint(newVal.(uint64), 10))
 		return newLiteral, transform.NewTree, err
@@ -333,17 +326,11 @@ func typeSanitizerLiterals(ctx *sql.Context, gmsLiteral *expression.Literal) (sq
 		if err != nil {
 			return nil, transform.NewTree, err
 		}
-		if newVal == nil {
-			return pgexprs.NewNullLiteral(), transform.NewTree, nil
-		}
 		return pgexprs.NewRawLiteralFloat32(newVal.(float32)), transform.NewTree, nil
 	case query.Type_FLOAT64:
 		newVal, _, err := types.Float64.Convert(ctx, gmsLiteral.Value())
 		if err != nil {
 			return nil, transform.NewTree, err
-		}
-		if newVal == nil {
-			return pgexprs.NewNullLiteral(), transform.NewTree, nil
 		}
 		return pgexprs.NewRawLiteralFloat64(newVal.(float64)), transform.NewTree, nil
 	case query.Type_DECIMAL:
@@ -357,9 +344,6 @@ func typeSanitizerLiterals(ctx *sql.Context, gmsLiteral *expression.Literal) (sq
 		if err != nil {
 			return nil, transform.NewTree, err
 		}
-		if newVal == nil {
-			return pgexprs.NewNullLiteral(), transform.NewTree, nil
-		}
 		return pgexprs.NewRawLiteralTimestamp(newVal.(time.Time)), transform.NewTree, nil
 	case query.Type_CHAR, query.Type_VARCHAR, query.Type_TEXT:
 		str, ok := gmsLiteral.Value().(string)
@@ -369,9 +353,7 @@ func typeSanitizerLiterals(ctx *sql.Context, gmsLiteral *expression.Literal) (sq
 		return pgexprs.NewUnknownLiteral(str), transform.NewTree, nil
 	case query.Type_BINARY, query.Type_VARBINARY, query.Type_BLOB:
 		newVal := gmsLiteral.Value()
-		if newVal == nil {
-			return pgexprs.NewNullLiteral(), transform.NewTree, nil
-		} else if str, ok := newVal.(string); ok {
+		if str, ok := newVal.(string); ok {
 			return pgexprs.NewUnknownLiteral(str), transform.NewTree, nil
 		} else if b, ok := newVal.([]byte); ok {
 			return pgexprs.NewUnknownLiteral(string(b)), transform.NewTree, nil
@@ -379,9 +361,6 @@ func typeSanitizerLiterals(ctx *sql.Context, gmsLiteral *expression.Literal) (sq
 		return nil, transform.NewTree, errors.Errorf("SANITIZER: invalid binary type: %T", gmsLiteral.Value())
 	case query.Type_JSON:
 		newVal := gmsLiteral.Value()
-		if newVal == nil {
-			return pgexprs.NewNullLiteral(), transform.NewTree, nil
-		}
 		str, ok := newVal.(string)
 		if !ok {
 			return nil, transform.NewTree, errors.Errorf("SANITIZER: expected string type: %T", gmsLiteral.Value())
