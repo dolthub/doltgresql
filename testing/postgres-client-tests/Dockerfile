@@ -182,7 +182,8 @@ RUN cpanm --force DBD::Pg
 
 # r dependencies
 COPY testing/postgres-client-tests/r/ /postgres-client-tests/r/
-RUN Rscript -e 'install.packages(c("RPostgres", "RPostgreSQL"), repos="https://cloud.r-project.org")'
+# install.packages only warns when an install fails, so load each package to fail the build if it is missing.
+RUN Rscript -e 'install.packages(c("RPostgres", "RPostgreSQL"), repos="https://cran.r-project.org"); library(RPostgres); library(RPostgreSQL)'
 
 ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64/
 ENV GEM_HOME="/usr/local/bundle"
