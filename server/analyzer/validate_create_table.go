@@ -186,7 +186,7 @@ func resolveAlterColumn(ctx *sql.Context, a *analyzer.Analyzer, n sql.Node, scop
 	keyedColumns := make(map[string]bool)
 	var err error
 	transform.Inspect(n, func(n sql.Node) bool {
-		if st, ok := n.(sql.SchemaTarget); ok {
+		if st, ok := n.(sql.SchemaTarget); ok && len(st.TargetSchema()) > 0 {
 			sch = st.TargetSchema()
 		}
 		switch n := n.(type) {

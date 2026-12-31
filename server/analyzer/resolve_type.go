@@ -75,7 +75,10 @@ func ResolveTypeForNodes(ctx *sql.Context, a *analyzer.Analyzer, node sql.Node, 
 				if _, err = resolveDefaultColumnType(ctx, db, def); err != nil {
 					return nil, transform.NewTree, err
 				}
-				dropDefault := plan.NewAlterDefaultDrop(n.Database(), n.Table, col.Name)
+				dropDefault, err := plan.NewAlterDefaultDrop(n.Database(), n.Table, col.Name).WithTargetSchema(n.TargetSchema())
+				if err != nil {
+					return nil, transform.NewTree, err
+				}
 				return plan.NewBlock([]sql.Node{n, dropDefault}), transform.NewTree, nil
 			}
 			// Defaults retain their own output type, which must be resolved before validation.

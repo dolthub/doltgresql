@@ -279,13 +279,17 @@ func TestDomain(t *testing.T) {
 				`CREATE DOMAIN dom7 AS INT DEFAULT 7;`,
 				`CREATE TABLE t (pk INT PRIMARY KEY);`,
 				`INSERT INTO t VALUES (1);`,
-				`ALTER TABLE t ADD COLUMN v dom7, ADD COLUMN own dom7 DEFAULT 9;`,
+				`ALTER TABLE t ADD COLUMN v dom7, ADD COLUMN own dom7 DEFAULT 9, ADD COLUMN w dom7;`,
 				`INSERT INTO t (pk) VALUES (2);`,
 			},
 			Assertions: []ScriptTestAssertion{
 				{
 					Query:    `SELECT column_name, column_default FROM information_schema.columns WHERE table_name = 't' ORDER BY ordinal_position;`,
-					Expected: []sql.Row{{"pk", nil}, {"v", nil}, {"own", "9"}},
+					Expected: []sql.Row{{"pk", nil}, {"v", nil}, {"own", "9"}, {"w", nil}},
+				},
+				{
+					Query:       `ALTER TABLE t ADD COLUMN v dom7;`,
+					ExpectedErr: `already exists`,
 				},
 				{
 					Query: `ALTER TABLE t ALTER COLUMN v TYPE INT;`,
@@ -295,7 +299,7 @@ func TestDomain(t *testing.T) {
 				},
 				{
 					Query:    `SELECT * FROM t ORDER BY pk;`,
-					Expected: []sql.Row{{1, 7, 9}, {2, 7, 9}, {3, nil, 9}},
+					Expected: []sql.Row{{1, 7, 9, 7}, {2, 7, 9, 7}, {3, nil, 9, 7}},
 				},
 			},
 		},
