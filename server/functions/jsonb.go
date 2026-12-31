@@ -121,20 +121,43 @@ var jsonb_cmp = framework.Function2{
 	},
 }
 
-// jsonb_build_array represents the PostgreSQL function jsonb_build_array.
-var jsonb_build_array = framework.Function1{
+// jsonb_build_array represents the PostgreSQL function jsonb_build_array(VARIADIC "any").
+var jsonb_build_array = framework.Function1N{
 	Name:       "jsonb_build_array",
 	Return:     pgtypes.JsonB,
-	Parameters: [1]*pgtypes.DoltgresType{pgtypes.AnyArray},
-	Variadic:   true,
-	Callable:   json_build_array_callable,
+	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Any},
+	Callable: func(ctx *sql.Context, t []*pgtypes.DoltgresType, val1 any, vals []any) (any, error) {
+		elements := make([]any, len(vals)+1)
+		for i, val := range append([]any{val1}, vals...) {
+			var err error
+			if elements[i], err = valueToJsonInterface(ctx, t[i], val); err != nil {
+				return nil, err
+			}
+		}
+		return types.JSONDocument{Val: elements}, nil
+	},
 }
 
-// jsonb_build_object represents the PostgreSQL function jsonb_build_object.
-var jsonb_build_object = framework.Function1{
+// jsonb_build_object represents the PostgreSQL function jsonb_build_object(VARIADIC "any").
+var jsonb_build_object = framework.Function1N{
 	Name:       "jsonb_build_object",
 	Return:     pgtypes.JsonB,
-	Parameters: [1]*pgtypes.DoltgresType{pgtypes.AnyArray},
-	Variadic:   true,
-	Callable:   json_build_object_callable,
+	Parameters: [1]*pgtypes.DoltgresType{pgtypes.Any},
+	Callable: func(ctx *sql.Context, t []*pgtypes.DoltgresType, val1 any, vals []any) (any, error) {
+		args := append([]any{val1}, vals...)
+		if len(args)%2 != 0 {
+			return nil, errOddJsonObjectArguments
+		}
+		object := make(map[string]any, len(args)/2)
+		for i := 0; i < len(args); i += 2 {
+			key, err := jsonObjectKey(ctx, t[i], args[i], i+1)
+			if err != nil {
+				return nil, err
+			}
+			if object[key], err = valueToJsonInterface(ctx, t[i+1], args[i+1]); err != nil {
+				return nil, err
+			}
+		}
+		return types.JSONDocument{Val: object}, nil
+	},
 }

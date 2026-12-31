@@ -2733,6 +2733,10 @@ func TestJsonFunctions(t *testing.T) {
 					Expected:         []sql.Row{{`[1,"2",3]`}},
 				},
 				{
+					Query:    `SELECT json_build_array(1, 'x', true, NULL, 1.50, ARRAY['a','<b>'], DATE '2024-02-29')::text;`,
+					Expected: []sql.Row{{`[1, "x", true, null, 1.50, ["a","<b>"], "2024-02-29"]`}},
+				},
+				{
 					Query:            `SELECT json_build_array();`,
 					Skip:             true, // variadic functions can't handle 0 arguments right now
 					ExpectedColNames: []string{"json_build_array"},
@@ -2742,6 +2746,10 @@ func TestJsonFunctions(t *testing.T) {
 		},
 		{
 			Name: "json_build_object",
+			SetUpScript: []string{
+				`CREATE TABLE build_test (id INT8 PRIMARY KEY, name TEXT, active BOOL, price NUMERIC(10,2), created TIMESTAMP, doc JSONB);`,
+				`INSERT INTO build_test VALUES (9007199254740993, 'a "b" <c>', true, 10.50, '2024-01-02 03:04:05', '{"z": 1, "k": [1, 2]}'), (2, NULL, NULL, NULL, NULL, NULL);`,
+			},
 			Assertions: []ScriptTestAssertion{
 				{
 					Query:            `SELECT json_build_object('a', 2, 'b', 4);`,
@@ -2757,6 +2765,32 @@ func TestJsonFunctions(t *testing.T) {
 					ExpectedColNames: []string{"json_build_object"},
 					Expected:         []sql.Row{{`{"1":2,"b":3}`}},
 				},
+				{
+					Query: `SELECT json_build_object('name', name, 'id', id, 'active', active, 'price', price, 'created', created, 'doc', doc)::text FROM build_test ORDER BY id;`,
+					Expected: []sql.Row{
+						{`{"name" : null, "id" : 2, "active" : null, "price" : null, "created" : null, "doc" : null}`},
+						{`{"name" : "a \"b\" <c>", "id" : 9007199254740993, "active" : true, "price" : 10.50, "created" : "2024-01-02T03:04:05", "doc" : {"k": [1, 2], "z": 1}}`},
+					},
+				},
+				{
+					Query: `SELECT jsonb_build_object('name', name, 'id', id, 'active', active, 'price', price, 'created', created, 'doc', doc)::text FROM build_test ORDER BY id;`,
+					Expected: []sql.Row{
+						{`{"id": 2, "doc": null, "name": null, "price": null, "active": null, "created": null}`},
+						{`{"id": 9007199254740993, "doc": {"k": [1, 2], "z": 1}, "name": "a \"b\" <c>", "price": 10.50, "active": true, "created": "2024-01-02T03:04:05"}`},
+					},
+				},
+				{
+					Query:    `SELECT json_build_object(true, 1, 1.50, 2, DATE '2024-02-29', 3)::text;`,
+					Expected: []sql.Row{{`{"true" : 1, "1.50" : 2, "2024-02-29" : 3}`}},
+				},
+				{
+					Query:       `SELECT json_build_object(NULL, 2);`,
+					ExpectedErr: "argument 1 cannot be null",
+				},
+				{
+					Query:       `SELECT json_build_object('a', 1, ARRAY[1, 2], 2);`,
+					ExpectedErr: "key value must be scalar, not array, composite, or json",
+				},
 			},
 		},
 		{
@@ -2771,6 +2805,10 @@ func TestJsonFunctions(t *testing.T) {
 					Query:            `SELECT jsonb_build_array(1, '2', 3);`,
 					ExpectedColNames: []string{"jsonb_build_array"},
 					Expected:         []sql.Row{{`[1, "2", 3]`}},
+				},
+				{
+					Query:    `SELECT jsonb_build_array(1, 'x', true, NULL, 1.50, ARRAY['a','<b>'], DATE '2024-02-29')::text;`,
+					Expected: []sql.Row{{`[1, "x", true, null, 1.50, ["a", "<b>"], "2024-02-29"]`}},
 				},
 				{
 					Query:            `SELECT jsonb_build_array();`,
@@ -2817,6 +2855,10 @@ func TestJsonFunctions(t *testing.T) {
 				{
 					Query:    `SELECT to_json(E'quote " slash \\ newline\n'::text)`,
 					Expected: []sql.Row{{`"quote \" slash \\ newline\n"`}},
+				},
+				{
+					Query:    `SELECT to_json('<a> & b'::text), to_json(ARRAY['<a> & b'])`,
+					Expected: []sql.Row{{`"<a> & b"`, `["<a> & b"]`}},
 				},
 				{
 					Query:    `SELECT to_json(42::int4)`,

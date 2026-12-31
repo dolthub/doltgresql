@@ -465,7 +465,6 @@ func TestCreateFunctionsLanguageSQL(t *testing.T) {
 					Expected: []sql.Row{},
 				},
 				{
-					Skip:     true, // TODO support json_build_object() function
 					Query:    `SELECT public.match_default();`,
 					Expected: []sql.Row{{`{"k": 6, "m": 2048, "tokenizer": {"kind": "ngram", "token_length": 3}, "token_filters": [{"kind": "downcase"}], "include_original": true}`}},
 				},

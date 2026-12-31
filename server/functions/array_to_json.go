@@ -92,7 +92,13 @@ func arrayElementsToJsonRaw(ctx *sql.Context, elemType *pgtypes.DoltgresType, ar
 		}
 		elements[i] = raw
 	}
-	return json.Marshal(elements)
+	return marshalJson(elements)
+}
+
+// marshalJson returns the value as JSON. Unlike the default behavior of json.Marshal, PostgreSQL does not escape the
+// characters `<`, `>`, and `&`.
+func marshalJson(val any) (json.RawMessage, error) {
+	return json.MarshalWithOption(val, json.DisableHTMLEscape())
 }
 
 // valueToJsonRaw converts a single value to a JSON byte slice.
@@ -140,13 +146,13 @@ func valueToJsonRaw(ctx *sql.Context, elemType *pgtypes.DoltgresType, val any) (
 	}
 	switch v := val.(type) {
 	case types.JSONDocument:
-		return json.Marshal(v.Val)
+		return marshalJson(v.Val)
 	case sql.JSONWrapper:
 		jsonVal, err := v.ToInterface(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return json.Marshal(jsonVal)
+		return marshalJson(jsonVal)
 	case []pgtypes.RecordValue:
 		result, err := rowToJson(ctx, conversionType, v, false)
 		return json.RawMessage(result), err
@@ -198,7 +204,7 @@ func marshalJsonTypeOutput(ctx *sql.Context, typ *pgtypes.DoltgresType, val any)
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(output)
+	return marshalJson(output)
 }
 
 // arrayToJsonPretty produces a pretty-printed JSON array where dimension-1 elements are
