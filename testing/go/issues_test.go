@@ -906,6 +906,27 @@ FROM pg_constraint c JOIN pg_class cl ON c.conrelid = cl.oid WHERE cl.relname = 
 				},
 			},
 		},
+		{
+			Name: "Issue #4277 (semi and anti joins over a left join with an always false condition)",
+			SetUpScript: []string{
+				"CREATE TABLE t0 (a INT, b INT);",
+				"INSERT INTO t0 VALUES (1, 2), (2, 3);",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "SELECT q0.a FROM (t0 AS q0 LEFT JOIN t0 AS q1 ON (COALESCE(CAST(NULL AS INT), 109) = 1)) WHERE NOT EXISTS (SELECT 1 FROM t0 AS q2 WHERE q2.b = q0.a);",
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    "SELECT q0.a, q1.a, q1.b, q0.b FROM t0 AS q0 LEFT JOIN t0 AS q1 ON FALSE WHERE EXISTS (SELECT 1 FROM t0 AS q2 WHERE q2.b = q0.a);",
+					Expected: []sql.Row{{2, nil, nil, 3}},
+				},
+				{
+					Query:    "SELECT q0.a, q1.a FROM t0 AS q0 LEFT JOIN t0 AS q1 ON FALSE WHERE NOT EXISTS (SELECT 1 FROM t0 AS q2 WHERE q2.b = COALESCE(q1.a, q0.a));",
+					Expected: []sql.Row{{1, nil}},
+				},
+			},
+		},
 	})
 }
 
