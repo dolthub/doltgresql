@@ -3939,3 +3939,81 @@ func TestDoltFunctionSmokeTests(t *testing.T) {
 		},
 	})
 }
+
+func TestDoltSquashHistory(t *testing.T) {
+	RunScripts(t, []ScriptTest{
+		{
+			Name: "unstaged new schema blocks squash",
+			SetUpScript: []string{
+				"CREATE TABLE t1 (pk int primary key);",
+				"SELECT DOLT_COMMIT('-Am', 'create t1');",
+				"INSERT INTO t1 VALUES (1);",
+				"SELECT DOLT_COMMIT('-am', 'insert into t1');",
+				"CREATE SCHEMA newschema;",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "SELECT * FROM dolt.status;",
+					Expected: []sql.Row{{"newschema", "f", "new schema"}},
+				},
+				{
+					Query:       "SELECT DOLT_SQUASH_HISTORY('--message', 'squashed');",
+					ExpectedErr: "cannot squash history with uncommitted changes",
+				},
+				{
+					Query:    "SELECT count(*) FROM dolt.log;",
+					Expected: []sql.Row{{4}},
+				},
+			},
+		},
+		{
+			Name: "staged new schema blocks squash",
+			SetUpScript: []string{
+				"CREATE TABLE t1 (pk int primary key);",
+				"SELECT DOLT_COMMIT('-Am', 'create t1');",
+				"INSERT INTO t1 VALUES (1);",
+				"SELECT DOLT_COMMIT('-am', 'insert into t1');",
+				"CREATE SCHEMA newschema;",
+				"SELECT DOLT_ADD('-A');",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "SELECT * FROM dolt.status;",
+					Expected: []sql.Row{{"newschema", "t", "new schema"}},
+				},
+				{
+					Query:       "SELECT DOLT_SQUASH_HISTORY('--message', 'squashed');",
+					ExpectedErr: "cannot squash history with uncommitted changes",
+				},
+				{
+					Query:    "SELECT count(*) FROM dolt.log;",
+					Expected: []sql.Row{{4}},
+				},
+			},
+		},
+		{
+			Name: "dropped schema blocks squash",
+			SetUpScript: []string{
+				"CREATE TABLE t1 (pk int primary key);",
+				"SELECT DOLT_COMMIT('-Am', 'create t1');",
+				"CREATE SCHEMA newschema;",
+				"SELECT DOLT_COMMIT('-Am', 'create newschema');",
+				"DROP SCHEMA newschema;",
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    "SELECT * FROM dolt.status;",
+					Expected: []sql.Row{{"newschema", "f", "deleted schema"}},
+				},
+				{
+					Query:       "SELECT DOLT_SQUASH_HISTORY('--message', 'squashed');",
+					ExpectedErr: "cannot squash history with uncommitted changes",
+				},
+				{
+					Query:    "SELECT count(*) FROM dolt.log;",
+					Expected: []sql.Row{{4}},
+				},
+			},
+		},
+	})
+}
