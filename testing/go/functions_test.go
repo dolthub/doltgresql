@@ -1006,6 +1006,107 @@ func TestAggregateFunctions(t *testing.T) {
 func TestFunctionsMath(t *testing.T) {
 	RunScripts(t, []ScriptTest{
 		{
+			Name: "width_bucket",
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT width_bucket(5.35::numeric, 0.024, 10.06, 5);`,
+					Expected: []sql.Row{{3}},
+				},
+				{
+					Query:    `SELECT width_bucket(2::numeric, 0, 10, 5);`,
+					Expected: []sql.Row{{2}},
+				},
+				{
+					Query:    `SELECT width_bucket(1.9::numeric, 0, 10, 5);`,
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    `SELECT width_bucket(0::numeric, 0, 10, 5);`,
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    `SELECT width_bucket(10::numeric, 0, 10, 5);`,
+					Expected: []sql.Row{{6}},
+				},
+				{
+					Query:    `SELECT width_bucket(-1::numeric, 0, 10, 5);`,
+					Expected: []sql.Row{{0}},
+				},
+				{
+					Query:    `SELECT width_bucket(11::numeric, 0, 10, 5);`,
+					Expected: []sql.Row{{6}},
+				},
+				{
+					Query:    `SELECT width_bucket(5.35::numeric, 10.06, 0.024, 5);`,
+					Expected: []sql.Row{{3}},
+				},
+				{
+					Query:    `SELECT width_bucket(2::numeric, 10, 0, 5);`,
+					Expected: []sql.Row{{5}},
+				},
+				{
+					Query:    `SELECT width_bucket(11::numeric, 10, 0, 5);`,
+					Expected: []sql.Row{{0}},
+				},
+				{
+					Query:    `SELECT width_bucket(0::numeric, 10, 0, 5);`,
+					Expected: []sql.Row{{6}},
+				},
+				{
+					Query:    `SELECT width_bucket(5.35::float8, 0.024, 10.06, 5);`,
+					Expected: []sql.Row{{3}},
+				},
+				{
+					Query:    `SELECT width_bucket(2::float8, 0, 10, 5);`,
+					Expected: []sql.Row{{2}},
+				},
+				{
+					Query:    `SELECT width_bucket(1.9::float8, 0, 10, 5);`,
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    `SELECT width_bucket(0::float8, 0, 10, 5);`,
+					Expected: []sql.Row{{1}},
+				},
+				{
+					Query:    `SELECT width_bucket(10::float8, 0, 10, 5);`,
+					Expected: []sql.Row{{6}},
+				},
+				{
+					Query:    `SELECT width_bucket(-1::float8, 0, 10, 5);`,
+					Expected: []sql.Row{{0}},
+				},
+				{
+					Query:    `SELECT width_bucket(11::float8, 0, 10, 5);`,
+					Expected: []sql.Row{{6}},
+				},
+				{
+					Query:    `SELECT width_bucket(5.35::float8, 10.06, 0.024, 5);`,
+					Expected: []sql.Row{{3}},
+				},
+				{
+					Query:    `SELECT width_bucket(2::float8, 10, 0, 5);`,
+					Expected: []sql.Row{{5}},
+				},
+				{
+					Query:    `SELECT width_bucket(11::float8, 10, 0, 5);`,
+					Expected: []sql.Row{{0}},
+				},
+				{
+					Query:    `SELECT width_bucket(0::float8, 10, 0, 5);`,
+					Expected: []sql.Row{{6}},
+				},
+				{
+					Query:    `SELECT width_bucket(50::numeric, 0, 100, 10);`,
+					Expected: []sql.Row{{6}},
+				},
+				{
+					Query:    `SELECT width_bucket(1::numeric, 0, 3, 3);`,
+					Expected: []sql.Row{{2}},
+				},
+			},
+		},
+		{
 			Name: "abs",
 			Assertions: []ScriptTestAssertion{
 				{

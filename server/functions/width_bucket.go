@@ -48,18 +48,15 @@ var width_bucket_float64_float64_float64_int64 = framework.Function4{
 		if count <= 0 {
 			return nil, errors.Errorf("count must be greater than zero")
 		}
-		if operand == high {
+		// Buckets include their lower bound and exclude their upper bound. The bounds may be given in descending order.
+		ascending := low < high
+		if (ascending && operand < low) || (!ascending && operand > low) {
+			return int32(0), nil
+		} else if (ascending && operand >= high) || (!ascending && operand <= high) {
 			return count + 1, nil
-		} else if operand == low {
-			return int32(1), nil
 		}
-		bucket := (high - low) / float64(count)
-		result := math.Ceil((operand - low) / bucket)
-		if result < 0 {
-			result = 0
-		} else if result > float64(count+1) {
-			result = float64(count + 1)
-		}
+		// Rounding must not push a value just short of the upper bound out of the last bucket.
+		result := min(math.Floor((operand-low)/(high-low)*float64(count))+1, float64(count))
 		return int32(result), nil
 	},
 }
@@ -81,42 +78,36 @@ var width_bucket_numeric_numeric_numeric_int64 = framework.Function4{
 		if count <= 0 {
 			return nil, errors.Errorf("count must be greater than zero")
 		}
-		if operand.Cmp(high) == 0 {
+		// Buckets include their lower bound and exclude their upper bound. The bounds may be given in descending order.
+		direction := high.Cmp(low)
+		if operand.Cmp(low) == -direction {
+			return int32(0), nil
+		} else if cmp := operand.Cmp(high); cmp == 0 || cmp == direction {
 			return count + 1, nil
-		} else if operand.Cmp(low) == 0 {
-			return int32(1), nil
 		}
-		bucket := new(apd.Decimal)
-		_, err := sql.DecimalCtx.Sub(bucket, high, low)
-		if err != nil {
-			return nil, err
-		}
-		_, err = sql.DecimalCtx.Quo(bucket, bucket, apd.New(int64(count), 0))
+		width := new(apd.Decimal)
+		_, err := sql.DecimalHighPrecisionCtx.Sub(width, high, low)
 		if err != nil {
 			return nil, err
 		}
 		result := new(apd.Decimal)
-		_, err = sql.DecimalCtx.Sub(result, operand, low)
+		_, err = sql.DecimalHighPrecisionCtx.Sub(result, operand, low)
 		if err != nil {
 			return nil, err
 		}
-		_, err = sql.DecimalCtx.Sub(result, result, bucket)
+		// Multiply before dividing so that a value on a bucket boundary is not rounded into the bucket below.
+		_, err = sql.DecimalHighPrecisionCtx.Mul(result, result, apd.New(int64(count), 0))
 		if err != nil {
 			return nil, err
 		}
-		_, err = sql.DecimalCtx.Ceil(result, result)
+		_, err = sql.DecimalHighPrecisionCtx.QuoInteger(result, result, width)
 		if err != nil {
 			return nil, err
-		}
-		if result.Sign() < 0 {
-			result = apd.New(0, 0)
-		} else if c1 := apd.New(int64(count+1), 0); result.Cmp(c1) > 0 {
-			result = c1
 		}
 		i64, err := result.Int64()
 		if err != nil {
 			return nil, err
 		}
-		return int32(i64), nil
+		return int32(i64) + 1, nil
 	},
 }
