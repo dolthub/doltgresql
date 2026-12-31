@@ -62,14 +62,6 @@ func loadDomainConstraints(ctx *sql.Context, a *analyzer.Analyzer, c sql.CheckCo
 			if dt.NotNull {
 				col.Nullable = false
 			}
-			// An explicit column default takes precedence over the domain default.
-			if col.Default == nil {
-				defVal, err := getDomainDefault(ctx, a, dt.Default, col.Type, col.Nullable)
-				if err != nil {
-					return nil, transform.SameTree, err
-				}
-				col.Default = defVal
-			}
 			// get domain checks
 			// GMS ColumnIds are 1-based; assignExecIndexes maps exprId (or table.column name) to the row index.
 			colRef := sqlexpr.NewGetFieldWithTable(i+1, 0, col.Type, col.DatabaseSource, col.Source, col.Name, col.Nullable)
@@ -108,6 +100,14 @@ func getDomainDefault(ctx *sql.Context, a *analyzer.Analyzer, defExpr string, ty
 	}
 	builder := planbuilder.New(ctx, a.Catalog, nil)
 	return builder.BuildColumnDefaultValueWithTable(ae.Expr, nil, typ, nullable), nil
+}
+
+// DomainColumnDefault returns the default that a column inherits from its domain type, or nil.
+func DomainColumnDefault(ctx *sql.Context, col *sql.Column) *sql.ColumnDefaultValue {
+	if dt, ok := col.Type.(*pgtypes.DoltgresType); ok && dt.TypType == pgtypes.TypeType_Domain && dt.Default != "" {
+		return sql.NewUnresolvedColumnDefaultValue(dt.Default)
+	}
+	return nil
 }
 
 // AddDomainConstraintsToCasts adds domain type's constraints to cast expressions.

@@ -249,6 +249,61 @@ func TestDomain(t *testing.T) {
 			},
 		},
 		{
+			Name: "DEFAULT keyword uses the domain default",
+			SetUpScript: []string{
+				`CREATE DOMAIN dom7 AS INT DEFAULT 7;`,
+				`CREATE TABLE t (pk INT PRIMARY KEY, v dom7, nn dom7 NOT NULL, own dom7 DEFAULT 9);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: `INSERT INTO t VALUES (1, DEFAULT, DEFAULT, DEFAULT), (2, NULL, 1, NULL), (3, 1, 1, 1);`,
+				},
+				{
+					Query: `INSERT INTO t (pk) VALUES (4);`,
+				},
+				{
+					Query: `UPDATE t SET v = DEFAULT, nn = DEFAULT, own = DEFAULT WHERE pk = 3;`,
+				},
+				{
+					Query: `INSERT INTO t VALUES (4, 1, 1, 1) ON CONFLICT (pk) DO UPDATE SET v = NULL, nn = DEFAULT;`,
+				},
+				{
+					Query:    `SELECT * FROM t ORDER BY pk;`,
+					Expected: []sql.Row{{1, 7, 7, 9}, {2, nil, 1, nil}, {3, 7, 7, 9}, {4, nil, 7, 9}},
+				},
+			},
+		},
+		{
+			Name: "domain default is not stored on an added column",
+			SetUpScript: []string{
+				`CREATE DOMAIN dom7 AS INT DEFAULT 7;`,
+				`CREATE TABLE t (pk INT PRIMARY KEY);`,
+				`INSERT INTO t VALUES (1);`,
+				`ALTER TABLE t ADD COLUMN v dom7, ADD COLUMN own dom7 DEFAULT 9, ADD COLUMN w dom7;`,
+				`INSERT INTO t (pk) VALUES (2);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:    `SELECT column_name, column_default FROM information_schema.columns WHERE table_name = 't' ORDER BY ordinal_position;`,
+					Expected: []sql.Row{{"pk", nil}, {"v", nil}, {"own", "9"}, {"w", nil}},
+				},
+				{
+					Query:       `ALTER TABLE t ADD COLUMN v dom7;`,
+					ExpectedErr: `already exists`,
+				},
+				{
+					Query: `ALTER TABLE t ALTER COLUMN v TYPE INT;`,
+				},
+				{
+					Query: `INSERT INTO t (pk) VALUES (3);`,
+				},
+				{
+					Query:    `SELECT * FROM t ORDER BY pk;`,
+					Expected: []sql.Row{{1, 7, 9, 7}, {2, 7, 9, 7}, {3, nil, 9, 7}},
+				},
+			},
+		},
+		{
 			Name: "create table with domain type with not null constraint",
 			SetUpScript: []string{
 				`CREATE DOMAIN year AS integer NOT NULL;`,
@@ -604,6 +659,51 @@ func TestDomain(t *testing.T) {
 				{
 					Query:    `SELECT i, array_ndims(i) FROM domarr ORDER BY pk;`,
 					Expected: []sql.Row{{"{3,4}", 1}, {"{{1,2},{3,4}}", 2}},
+				},
+			},
+		},
+		{
+			Name: "domain defaults that need a cast",
+			SetUpScript: []string{
+				`CREATE SEQUENCE seq1;`,
+				`CREATE DOMAIN dom_seq AS INT DEFAULT nextval('seq1');`,
+				`CREATE DOMAIN dom_date AS DATE DEFAULT '2020-01-02';`,
+				`CREATE DOMAIN dom_json AS JSONB DEFAULT '{"a": 1}';`,
+				`CREATE DOMAIN dom_arr AS INT[] DEFAULT '{1,2}';`,
+				`CREATE TABLE t (pk INT PRIMARY KEY, s dom_seq, d dom_date, j dom_json, a dom_arr);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query: `INSERT INTO t (pk) VALUES (1), (2);`,
+				},
+				{
+					Query: `SELECT pk, s, d::text, j::text, a::text FROM t ORDER BY pk;`,
+					Expected: []sql.Row{
+						{1, 1, "2020-01-02", `{"a": 1}`, "{1,2}"},
+						{2, 2, "2020-01-02", `{"a": 1}`, "{1,2}"},
+					},
+				},
+			},
+		},
+		{
+			Name: "domain check on a table with its own check",
+			SetUpScript: []string{
+				`CREATE DOMAIN dom_neg AS INT CONSTRAINT neg CHECK (VALUE < 0);`,
+				`CREATE TABLE t (pk INT PRIMARY KEY CHECK (pk > 0), v dom_neg);`,
+				`INSERT INTO t VALUES (1, -1);`,
+			},
+			Assertions: []ScriptTestAssertion{
+				{
+					Query:       `INSERT INTO t VALUES (2, 1);`,
+					ExpectedErr: `Check constraint "neg" violated`,
+				},
+				{
+					Query:       `UPDATE t SET v = 1;`,
+					ExpectedErr: `Check constraint "neg" violated`,
+				},
+				{
+					Query:    `SELECT * FROM t;`,
+					Expected: []sql.Row{{1, -1}},
 				},
 			},
 		},
